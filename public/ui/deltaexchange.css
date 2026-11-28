@@ -124,14 +124,18 @@
   font-size: 0.9rem;
 }
 
-.breakout-chart-controls select {
-  max-width: 100%;
-  min-width: min(420px, 100%);
+.breakout-chart-controls select,
+.pivot-lookback-control select {
   padding: 8px 10px;
   border: 1px solid var(--border, #293342);
   border-radius: 6px;
   background: #101722;
   color: inherit;
+}
+
+.breakout-chart-controls select {
+  max-width: 100%;
+  min-width: min(420px, 100%);
 }
 
 .breakout-chart-wrap {
@@ -222,6 +226,18 @@
   margin: 0;
   color: var(--text-muted, #aab4c3);
   font-size: 0.8rem;
+}
+
+.pivot-lookback-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted, #aab4c3);
+  font-size: 0.8rem;
+}
+
+.pivot-lookback-control select {
+  font: inherit;
 }
 
 .quick-range-button,

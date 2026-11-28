@@ -102,7 +102,7 @@ DELTA_EXCHANGE_API_SECRET=your-api-secret</code></pre>
         </div>
 
         <p class="help-text" id="liquidity-description">
-          Confirmed swing highs and lows from the past 24 hours, using a five-candle pivot lookback.
+          Confirmed swing highs and lows from the past 24 hours, using the selected candle pivot lookback.
         </p>
         <p class="empty-state" id="liquidity-empty" aria-live="polite">Calculating liquidity swings…</p>
         <div class="table-scroll delta-liquidity-scroll" id="liquidity-table-wrap" hidden>
@@ -224,6 +224,14 @@ DELTA_EXCHANGE_API_SECRET=your-api-secret</code></pre>
               <button class="quick-range-button" type="button" data-breakout-days="90" aria-pressed="false">90d</button>
               <button class="quick-range-button" type="button" data-breakout-days="120" aria-pressed="false">120d</button>
               <button class="quick-range-button" type="button" data-breakout-days="180" aria-pressed="false">180d</button>
+            </div>
+            <div class="pivot-lookback-control">
+              <label for="pivot-lookback">Pivot lookback</label>
+              <select id="pivot-lookback">
+                <option value="5" selected>5 candles</option>
+                <option value="7">7 candles</option>
+                <option value="14">14 candles</option>
+              </select>
             </div>
           </div>
           <p class="help-text">

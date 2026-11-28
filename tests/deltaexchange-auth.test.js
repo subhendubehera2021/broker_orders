@@ -192,6 +192,32 @@ test("fetches supported candle intervals and scales swing context by interval", 
   }
 });
 
+test("applies the selected pivot lookback to swing context", async () => {
+  const now = 1_700_000_000_000;
+  const end = Math.floor(now / 1000);
+  for (const pivotLookback of [5, 7, 14]) {
+    const requestUrls = [];
+    const result = await getRecentBtcUsdPerpetualCandles({
+      now,
+      pivotLookback,
+      fetchImpl: async (url) => {
+        requestUrls.push(new URL(url));
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: true, result: [] }),
+        };
+      },
+    });
+
+    assert.equal(result.pivotLookback, pivotLookback);
+    assert.equal(
+      Number(requestUrls[0].searchParams.get("start")),
+      end - 3 * 24 * 60 * 60 - pivotLookback * 60,
+    );
+  }
+});
+
 test("rejects unsupported candle intervals before fetching", async () => {
   await assert.rejects(
     getRecentBtcUsdPerpetualCandles({
@@ -202,6 +228,21 @@ test("rejects unsupported candle intervals before fetching", async () => {
     }),
     {
       message: "Candle resolution must be 1m, 3m, 5m, or 15m.",
+      statusCode: 400,
+    },
+  );
+});
+
+test("rejects unsupported pivot lookbacks before fetching", async () => {
+  await assert.rejects(
+    getRecentBtcUsdPerpetualCandles({
+      pivotLookback: 6,
+      fetchImpl: async () => {
+        throw new Error("The fetcher must not be called for an invalid pivot lookback.");
+      },
+    }),
+    {
+      message: "Pivot lookback must be one of 5, 7, 14 candles.",
       statusCode: 400,
     },
   );
@@ -395,6 +436,33 @@ test("backtests breakouts for a requested historical date", async () => {
   assert.equal(result.liquidityBreakouts[0].side, "high");
   assert.equal(result.liquidityBreakouts[0].breakoutTime, start + 11 * 60);
   assert.deepEqual(result.dailyLiquidityBreakouts, result.liquidityBreakouts);
+});
+
+test("uses the selected pivot lookback for historical date ranges", async () => {
+  const start = 1_700_000_000;
+  const end = start + 24 * 60 * 60;
+  const requestUrls = [];
+  const result = await getBtcUsdPerpetualBreakoutsForRange({
+    start,
+    end,
+    now: end * 1000,
+    resolution: "3m",
+    pivotLookback: 14,
+    fetchImpl: async (url) => {
+      requestUrls.push(new URL(url));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, result: [] }),
+      };
+    },
+  });
+
+  assert.equal(result.pivotLookback, 14);
+  assert.equal(
+    Number(requestUrls[0].searchParams.get("start")),
+    start - 24 * 60 * 60 - 14 * 3 * 60,
+  );
 });
 
 test("returns only candles within the selected historical date", async () => {

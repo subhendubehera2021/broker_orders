@@ -78,3 +78,15 @@ test("rejects unsupported candle resolutions", async () => {
     );
   }
 });
+
+test("rejects unsupported pivot lookbacks", async () => {
+  for (const pivotLookback of ["6", ["5"]]) {
+    const response = createResponse();
+    await getCandles({ query: { pivotLookback } }, response);
+    assert.equal(response.statusCode, 400);
+    assert.equal(
+      response.body.error,
+      "pivotLookback must be one of 5, 7, 14.",
+    );
+  }
+});

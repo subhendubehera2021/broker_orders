@@ -13,6 +13,7 @@ const candlesEmpty = document.querySelector("#candles-empty");
 const candlesTableWrap = document.querySelector("#candles-table-wrap");
 const candlesTableBody = document.querySelector("#candles-table-body");
 const liquidityStatus = document.querySelector("#liquidity-status");
+const liquidityDescription = document.querySelector("#liquidity-description");
 const liquidityEmpty = document.querySelector("#liquidity-empty");
 const liquidityTableWrap = document.querySelector("#liquidity-table-wrap");
 const liquidityTableBody = document.querySelector("#liquidity-table-body");
@@ -32,6 +33,7 @@ const backtestDateFromInput = document.querySelector("#backtest-date-from");
 const backtestDateToInput = document.querySelector("#backtest-date-to");
 const loadBacktestDateButton = document.querySelector("#load-backtest-date");
 const quickRangeButtons = [...document.querySelectorAll(".quick-range-button")];
+const pivotLookbackSelect = document.querySelector("#pivot-lookback");
 const dailyMoveChart = document.querySelector("#daily-move-chart");
 const dailyMoveDetails = document.querySelector("#daily-move-details");
 const dailyChartOlderButton = document.querySelector("#daily-chart-older");
@@ -64,6 +66,7 @@ let dailyMoveSessionBoundaries = [];
 let isHistoricalBacktest = false;
 let selectedBreakoutDays = 3;
 let selectedResolution = "1m";
+let selectedPivotLookback = 5;
 
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -168,6 +171,14 @@ function setCandleIntervalButtonsDisabled(disabled) {
   for (const button of candleIntervalButtons) {
     button.disabled = disabled;
   }
+}
+
+function setSelectedPivotLookback(pivotLookback) {
+  selectedPivotLookback = pivotLookback;
+  pivotLookbackSelect.value = String(pivotLookback);
+  liquidityDescription.textContent =
+    `Confirmed swing highs and lows from the past 24 hours, using a ` +
+    `${pivotLookback}-candle pivot lookback.`;
 }
 
 async function readResponse(response) {
@@ -778,11 +789,14 @@ function appendCandleRow(candle) {
 async function loadCandles(
   breakoutDays = selectedBreakoutDays,
   resolution = selectedResolution,
+  pivotLookback = selectedPivotLookback,
 ) {
   isHistoricalBacktest = false;
   selectedBreakoutDays = breakoutDays;
   setSelectedResolution(resolution);
+  setSelectedPivotLookback(pivotLookback);
   setCandleIntervalButtonsDisabled(true);
+  pivotLookbackSelect.disabled = true;
   for (const button of quickRangeButtons) {
     button.disabled = true;
     button.setAttribute(
@@ -793,7 +807,8 @@ async function loadCandles(
   loadCandlesButton.disabled = true;
   loadBacktestDateButton.disabled = true;
   breakoutRangeLabel.textContent =
-    `LAST ${selectedBreakoutDays} DAYS · ${selectedResolution} · LOCAL TIME`;
+    `LAST ${selectedBreakoutDays} DAYS · ${selectedResolution} · ` +
+    `PIVOT ${selectedPivotLookback} · LOCAL TIME`;
   candlesStatus.textContent = "Loading";
   candlesStatus.dataset.state = "";
   candlesEmpty.hidden = false;
@@ -831,6 +846,7 @@ async function loadCandles(
     const query = new URLSearchParams({
       days: String(selectedBreakoutDays),
       resolution: selectedResolution,
+      pivotLookback: String(selectedPivotLookback),
     });
     const response = await fetch(`/api/deltaexchange/market-data/candles?${query}`);
     const result = await readResponse(response);
@@ -857,7 +873,8 @@ async function loadCandles(
       result.end,
     );
     breakoutRangeLabel.textContent =
-      `LAST ${selectedBreakoutDays} DAYS · ${selectedResolution} · LOCAL TIME`;
+      `LAST ${selectedBreakoutDays} DAYS · ${selectedResolution} · ` +
+      `PIVOT ${selectedPivotLookback} · LOCAL TIME`;
     return true;
   } catch (error) {
     candlesStatus.textContent = "Request failed";
@@ -885,6 +902,7 @@ async function loadCandles(
     loadCandlesButton.disabled = false;
     loadBacktestDateButton.disabled = false;
     setCandleIntervalButtonsDisabled(false);
+    pivotLookbackSelect.disabled = false;
     quickRangeButtons.forEach((button) => {
       button.disabled = false;
     });
@@ -910,6 +928,7 @@ async function loadBacktestDate() {
   loadCandlesButton.disabled = true;
   backtestDateFromInput.disabled = true;
   backtestDateToInput.disabled = true;
+  pivotLookbackSelect.disabled = true;
   setCandleIntervalButtonsDisabled(true);
   quickRangeButtons.forEach((button) => {
     button.disabled = true;
@@ -924,7 +943,7 @@ async function loadBacktestDate() {
   breakoutRangeLabel.textContent =
     `${localDateFormatter.format(new Date(range.start * 1000))} – ` +
     `${localDateFormatter.format(new Date((range.end - 1) * 1000))} · ` +
-    `${selectedResolution} · LOCAL TIME`;
+    `${selectedResolution} · PIVOT ${selectedPivotLookback} · LOCAL TIME`;
   breakoutStatus.textContent = "Loading";
   breakoutStatus.dataset.state = "";
   breakoutEmpty.hidden = false;
@@ -947,6 +966,7 @@ async function loadBacktestDate() {
       start: String(range.start),
       end: String(range.end),
       resolution: selectedResolution,
+      pivotLookback: String(selectedPivotLookback),
     });
     const response = await fetch(`/api/deltaexchange/market-data/candles?${query}`);
     const result = await readResponse(response);
@@ -977,6 +997,7 @@ async function loadBacktestDate() {
     backtestDateFromInput.disabled = false;
     backtestDateToInput.disabled = false;
     setCandleIntervalButtonsDisabled(false);
+    pivotLookbackSelect.disabled = false;
     quickRangeButtons.forEach((button) => {
       button.disabled = false;
     });
@@ -1022,6 +1043,18 @@ loadCandlesButton.addEventListener(
   () => loadCandles(selectedBreakoutDays, selectedResolution),
 );
 loadBacktestDateButton.addEventListener("click", loadBacktestDate);
+pivotLookbackSelect.addEventListener("change", async () => {
+  const keepHistoricalRange = isHistoricalBacktest;
+  const pivotLookback = Number(pivotLookbackSelect.value);
+  const loaded = await loadCandles(
+    selectedBreakoutDays,
+    selectedResolution,
+    pivotLookback,
+  );
+  if (loaded && keepHistoricalRange) {
+    await loadBacktestDate();
+  }
+});
 for (const button of quickRangeButtons) {
   button.addEventListener("click", () => {
     loadCandles(Number(button.dataset.breakoutDays), selectedResolution);

@@ -5,6 +5,7 @@ import { findLiquiditySwings } from "../lib/liquidity-swings.js";
 const CANDLES_PATH = "/v2/history/candles";
 const CANDLE_RANGE_SECONDS = 24 * 60 * 60;
 const DEFAULT_BREAKOUT_RANGE_DAYS = 3;
+const DEFAULT_SWING_PIVOT_LOOKBACK = 5;
 export const SUPPORTED_BREAKOUT_RANGE_DAYS = Object.freeze([
   3,
   7,
@@ -15,7 +16,7 @@ export const SUPPORTED_BREAKOUT_RANGE_DAYS = Object.freeze([
   120,
   180,
 ]);
-const SWING_PIVOT_LOOKBACK = 5;
+export const SUPPORTED_SWING_PIVOT_LOOKBACKS = Object.freeze([5, 7, 14]);
 const MAX_CANDLES_PER_REQUEST = 2000;
 const MAX_CONCURRENT_CANDLE_REQUESTS = 5;
 const MAX_BACKTEST_RANGE_SECONDS = 31 * CANDLE_RANGE_SECONDS;
@@ -30,8 +31,15 @@ function getCandleIntervalSeconds(resolution) {
   return Number.parseInt(resolution, 10) * 60;
 }
 
-function getSwingContextSeconds(resolution) {
-  return SWING_PIVOT_LOOKBACK * getCandleIntervalSeconds(resolution);
+function getSwingContextSeconds(resolution, pivotLookback) {
+  if (!SUPPORTED_SWING_PIVOT_LOOKBACKS.includes(pivotLookback)) {
+    const error = new Error(
+      `Pivot lookback must be one of ${SUPPORTED_SWING_PIVOT_LOOKBACKS.join(", ")} candles.`,
+    );
+    error.statusCode = 400;
+    throw error;
+  }
+  return pivotLookback * getCandleIntervalSeconds(resolution);
 }
 
 function isValidCandle(candle) {
@@ -155,8 +163,9 @@ export async function getRecentBtcUsdPerpetualCandles({
   now = Date.now(),
   breakoutDays = DEFAULT_BREAKOUT_RANGE_DAYS,
   resolution = "1m",
+  pivotLookback = DEFAULT_SWING_PIVOT_LOOKBACK,
 } = {}) {
-  const swingContextSeconds = getSwingContextSeconds(resolution);
+  const swingContextSeconds = getSwingContextSeconds(resolution, pivotLookback);
   if (!SUPPORTED_BREAKOUT_RANGE_DAYS.includes(breakoutDays)) {
     const error = new Error(
       `Breakout range must be one of ${SUPPORTED_BREAKOUT_RANGE_DAYS.join(", ")} days.`,
@@ -183,7 +192,7 @@ export async function getRecentBtcUsdPerpetualCandles({
   };
   const recentSwings = findLiquiditySwings(
     recentAnalysisCandles.map(toSwingBar),
-    { pivotLookback: SWING_PIVOT_LOOKBACK },
+    { pivotLookback },
   );
   const liquiditySwings = {
     highs: recentSwings.highs.filter(isInWindow(recentStart)),
@@ -196,7 +205,7 @@ export async function getRecentBtcUsdPerpetualCandles({
 
   const breakoutSwings = findLiquiditySwings(
     analysisCandles.map(toSwingBar),
-    { pivotLookback: SWING_PIVOT_LOOKBACK },
+    { pivotLookback },
   );
   const dailySwings = {
     highs: breakoutSwings.highs.filter(isInWindow(breakoutStart)),
@@ -211,7 +220,7 @@ export async function getRecentBtcUsdPerpetualCandles({
     symbol: "BTCUSD.P",
     apiSymbol: "BTCUSD",
     resolution,
-    pivotLookback: SWING_PIVOT_LOOKBACK,
+    pivotLookback,
     start: recentStart,
     breakoutStart,
     end,
@@ -228,8 +237,9 @@ export async function getBtcUsdPerpetualBreakoutsForRange({
   fetchImpl = fetch,
   now = Date.now(),
   resolution = "1m",
+  pivotLookback = DEFAULT_SWING_PIVOT_LOOKBACK,
 } = {}) {
-  const swingContextSeconds = getSwingContextSeconds(resolution);
+  const swingContextSeconds = getSwingContextSeconds(resolution, pivotLookback);
   if (
     !Number.isSafeInteger(start) ||
     !Number.isSafeInteger(end) ||
@@ -263,7 +273,7 @@ export async function getBtcUsdPerpetualBreakoutsForRange({
   );
   const allSwings = findLiquiditySwings(
     analysisCandles.map(toSwingBar),
-    { pivotLookback: SWING_PIVOT_LOOKBACK },
+    { pivotLookback },
   );
   const isRelevantSwing = (swing) => {
     const pivotTime = Date.parse(swing.pivotTime) / 1000;
@@ -287,7 +297,7 @@ export async function getBtcUsdPerpetualBreakoutsForRange({
     symbol: "BTCUSD.P",
     apiSymbol: "BTCUSD",
     resolution,
-    pivotLookback: SWING_PIVOT_LOOKBACK,
+    pivotLookback,
     start,
     breakoutStart: start,
     end: rangeEnd,

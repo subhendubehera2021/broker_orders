@@ -3,6 +3,7 @@ import {
   getRecentBtcUsdPerpetualCandles,
   SUPPORTED_BREAKOUT_RANGE_DAYS,
   SUPPORTED_CANDLE_RESOLUTIONS,
+  SUPPORTED_SWING_PIVOT_LOOKBACKS,
 } from "../services/market-data.service.js";
 
 function getRequestedRange(query) {
@@ -59,20 +60,44 @@ function getRequestedResolution(query) {
   return resolution;
 }
 
+function getRequestedPivotLookback(query) {
+  const allowedLookbacks = SUPPORTED_SWING_PIVOT_LOOKBACKS.join(", ");
+  const pivotLookback = query.pivotLookback ?? "5";
+  if (
+    typeof pivotLookback !== "string" ||
+    !/^\d+$/.test(pivotLookback) ||
+    !SUPPORTED_SWING_PIVOT_LOOKBACKS.includes(Number(pivotLookback))
+  ) {
+    const error = new Error(`pivotLookback must be one of ${allowedLookbacks}.`);
+    error.statusCode = 400;
+    throw error;
+  }
+  return Number(pivotLookback);
+}
+
 export async function getCandles(request, response) {
   try {
     const range = getRequestedRange(request.query);
     const breakoutDays = getRequestedBreakoutDays(request.query);
     const resolution = getRequestedResolution(request.query);
+    const pivotLookback = getRequestedPivotLookback(request.query);
     if (range && breakoutDays !== undefined) {
       const error = new Error("Use either a historical date range or a quick breakout range, not both.");
       error.statusCode = 400;
       throw error;
     }
     const result = range
-      ? await getBtcUsdPerpetualBreakoutsForRange({ ...range, resolution })
+      ? await getBtcUsdPerpetualBreakoutsForRange({
+        ...range,
+        resolution,
+        pivotLookback,
+      })
       : await getRecentBtcUsdPerpetualCandles(
-        { ...(breakoutDays === undefined ? {} : { breakoutDays }), resolution },
+        {
+          ...(breakoutDays === undefined ? {} : { breakoutDays }),
+          resolution,
+          pivotLookback,
+        },
       );
     response.json(result);
   } catch (error) {
