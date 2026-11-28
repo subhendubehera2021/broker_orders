@@ -677,6 +677,30 @@ function createDailyMoveChart(chartLibrary) {
     lastValueVisible: false,
     priceLineVisible: false,
   });
+  series.createPriceLine({
+    price: 0.1,
+    color: "#f0b90b",
+    lineWidth: 1,
+    lineStyle: chartLibrary.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: "0.10%",
+  });
+  series.createPriceLine({
+    price: 0.5,
+    color: "#f0b90b",
+    lineWidth: 1,
+    lineStyle: chartLibrary.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: "0.50%",
+  });
+  series.createPriceLine({
+    price: 1,
+    color: "#f0b90b",
+    lineWidth: 1,
+    lineStyle: chartLibrary.LineStyle.Dashed,
+    axisLabelVisible: true,
+    title: "1.00%",
+  });
   dailyMoveSessionLineLayer = document.createElement("div");
   dailyMoveSessionLineLayer.className = "daily-session-line-layer";
   dailyMoveSessionLineLayer.setAttribute("aria-hidden", "true");
