@@ -320,7 +320,8 @@
   background: rgb(16 23 34 / 85%);
   color: #aab4c3;
   font-size: 0.7rem;
-  white-space: nowrap;
+  line-height: 1.2;
+  white-space: pre-line;
 }
 
 .daily-move-details {

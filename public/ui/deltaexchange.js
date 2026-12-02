@@ -63,6 +63,9 @@ let dailyMovePointDetails = new Map();
 let dailyMovePointCount = 0;
 let dailyMoveSessionLineLayer;
 let dailyMoveSessionBoundaries = [];
+let dailyMoveCountsByDate = new Map();
+let dailyMoveChartTimesByDate = new Map();
+let dailyMoveRangeStartTime;
 let isHistoricalBacktest = false;
 let selectedBreakoutDays = 3;
 let selectedResolution = "1m";
@@ -509,6 +512,14 @@ function renderDailyMoveChart(events, startTime, endTime) {
     return;
   }
 
+  dailyMoveRangeStartTime = Number.isSafeInteger(startTime) ? startTime : undefined;
+  dailyMoveCountsByDate = new Map();
+  dailyMoveChartTimesByDate = new Map();
+  for (const event of analysis) {
+    const date = getLocalDateString(new Date(event.breakoutTime * 1000));
+    dailyMoveCountsByDate.set(date, (dailyMoveCountsByDate.get(date) ?? 0) + 1);
+  }
+
   const eventCount = analysis.length;
   dailyMoveChart.setAttribute(
     "aria-label",
@@ -525,6 +536,9 @@ function renderDailyMoveChart(events, startTime, endTime) {
   dailyMovePointCount = eventCount * 2;
   if (eventCount === 0) {
     dailyMoveSessionBoundaries = [];
+    dailyMoveCountsByDate = new Map();
+    dailyMoveChartTimesByDate = new Map();
+    dailyMoveRangeStartTime = undefined;
     dailyMoveSessionLineLayer?.replaceChildren();
     dailyMoveSeries?.setData([]);
     breakoutDailyStatus.textContent = isHistoricalBacktest
@@ -546,6 +560,18 @@ function renderDailyMoveChart(events, startTime, endTime) {
     dailyMoveChartInstance ??= createDailyMoveChart(chartLibrary);
     const data = [];
     dailyMoveSessionBoundaries = getLocalSessionBoundaries(startTime, endTime);
+    for (const time of [startTime, ...dailyMoveSessionBoundaries]) {
+      if (!Number.isSafeInteger(time)) {
+        continue;
+      }
+      const date = getLocalDateString(new Date(time * 1000));
+      if (!dailyMoveCountsByDate.has(date)) {
+        dailyMoveCountsByDate.set(date, 0);
+      }
+      if (!dailyMoveChartTimesByDate.has(date)) {
+        dailyMoveChartTimesByDate.set(date, []);
+      }
+    }
     const offsetsByBreakoutTime = new Map();
     for (const event of analysis) {
       const baseTime = event.breakoutTime;
@@ -553,6 +579,10 @@ function renderDailyMoveChart(events, startTime, endTime) {
       offsetsByBreakoutTime.set(baseTime, offset + 2);
       const favorableTime = baseTime + offset;
       const riskTime = favorableTime + 1;
+      const eventDate = getLocalDateString(new Date(baseTime * 1000));
+      const chartTimes = dailyMoveChartTimesByDate.get(eventDate) ?? [];
+      chartTimes.push(favorableTime);
+      dailyMoveChartTimesByDate.set(eventDate, chartTimes);
       const isUpside = event.side === "high";
       const direction = isUpside ? "Upside" : "Downside";
       const outcome = event.stopHitAt
@@ -578,12 +608,16 @@ function renderDailyMoveChart(events, startTime, endTime) {
       dailyMovePointDetails.set(favorableTime, { ...details, metric: "Favorable move", value: event.favorablePercent });
       dailyMovePointDetails.set(riskTime, { ...details, metric: "Stop risk", value: event.stopRiskPercent });
     }
+    for (const times of dailyMoveChartTimesByDate.values()) {
+      times.sort((left, right) => left - right);
+    }
 
     const dataTimes = new Set(data.map((point) => point.time));
-    const rangeAnchors = isHistoricalBacktest &&
-        Number.isSafeInteger(startTime) &&
-        Number.isSafeInteger(endTime)
-      ? [startTime, endTime - 1]
+    const rangeAnchors = Number.isSafeInteger(startTime)
+      ? [
+        startTime,
+        ...(isHistoricalBacktest && Number.isSafeInteger(endTime) ? [endTime - 1] : []),
+      ]
       : [];
     for (const time of [...dailyMoveSessionBoundaries, ...rangeAnchors]) {
       if (!dataTimes.has(time)) {
@@ -761,19 +795,54 @@ function updateDailySessionLines() {
 
   const timeScale = dailyMoveChartInstance.timeScale();
   const lines = [];
+  const visibleLabelPositions = new Map();
+  const getVisibleX = (time) => {
+    const x = timeScale.timeToCoordinate(time);
+    return x !== null && Number.isFinite(x) && x >= 0 && x <= dailyMoveChart.clientWidth
+      ? x
+      : undefined;
+  };
+  const formatDayLabel = (time) => {
+    const date = new Date(time * 1000);
+    const count = dailyMoveCountsByDate.get(getLocalDateString(date)) ?? 0;
+    return `${localSessionDateFormatter.format(date)}\n${count} breakout${count === 1 ? "" : "s"}`;
+  };
+  for (const [date, times] of dailyMoveChartTimesByDate) {
+    for (const time of times) {
+      const x = getVisibleX(time);
+      if (x !== undefined) {
+        visibleLabelPositions.set(date, { time, x });
+        break;
+      }
+    }
+  }
   for (const boundary of dailyMoveSessionBoundaries) {
-    const x = timeScale.timeToCoordinate(boundary);
-    if (x === null || !Number.isFinite(x) || x < 0 || x > dailyMoveChart.clientWidth) {
+    const x = getVisibleX(boundary);
+    if (x === undefined) {
       continue;
     }
     const line = document.createElement("span");
     line.className = "daily-session-line";
     line.style.left = `${x + 1}px`;
+    const date = getLocalDateString(new Date(boundary * 1000));
+    if (!visibleLabelPositions.has(date)) {
+      visibleLabelPositions.set(date, { time: boundary, x });
+    }
+    lines.push(line);
+  }
+  if (Number.isSafeInteger(dailyMoveRangeStartTime)) {
+    const date = getLocalDateString(new Date(dailyMoveRangeStartTime * 1000));
+    const x = getVisibleX(dailyMoveRangeStartTime);
+    if (x !== undefined && !visibleLabelPositions.has(date)) {
+      visibleLabelPositions.set(date, { time: dailyMoveRangeStartTime, x });
+    }
+  }
+  for (const { time, x } of visibleLabelPositions.values()) {
     const label = document.createElement("span");
     label.className = "daily-session-line-label";
-    label.textContent = localSessionDateFormatter.format(new Date(boundary * 1000));
-    line.append(label);
-    lines.push(line);
+    label.style.left = `${x + 4}px`;
+    label.textContent = formatDayLabel(time);
+    lines.push(label);
   }
   dailyMoveSessionLineLayer.replaceChildren(...lines);
 }

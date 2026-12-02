@@ -44,11 +44,13 @@
           <button class="chart-primary-button" id="chart-load" type="submit">Load 1m chart</button>
         </form>
 
+        <button class="chart-icon-button option-chain-toggle" id="option-chain-toggle" type="button" aria-controls="option-chain-panel" aria-expanded="false">
+          NIFTY options
+        </button>
+
         <button class="chart-icon-button chart-replay-toggle" id="replay-toggle" type="button" aria-label="Show replay controls" title="Show replay controls" aria-controls="replay-controls" aria-expanded="false">
           <svg class="chart-replay-icon" aria-hidden="true" viewBox="0 0 24 24">
-            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
-            <path d="M3 3v5h5"></path>
-            <path d="M12 7v5l4 2"></path>
+            <path d="M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6c0-1.01.25-1.97.7-2.8L5.2 8.7A7.94 7.94 0 0 0 4 13c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z"></path>
           </svg>
         </button>
 
@@ -57,6 +59,47 @@
           <svg class="appearance-icon appearance-icon-moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.2 15.6A8.5 8.5 0 0 1 8.4 3.8 8.5 8.5 0 1 0 20.2 15.6Z"></path></svg>
         </button>
       </section>
+
+      <dialog class="option-chain-panel" id="option-chain-panel" aria-labelledby="option-chain-title">
+        <div class="option-chain-heading">
+          <div>
+            <h2 id="option-chain-title">NIFTY option chain</h2>
+            <p id="option-chain-summary" aria-live="polite">Open the chain to load current Fyers data.</p>
+          </div>
+          <button class="indicator-dialog-close option-chain-close" id="option-chain-close" type="button" aria-label="Close NIFTY option chain">×</button>
+          <div class="option-chain-controls">
+            <label class="chart-control" for="option-chain-expiry">
+              Expiry
+              <select id="option-chain-expiry" disabled>
+                <option value="">Loading…</option>
+              </select>
+            </label>
+            <label class="chart-control" for="option-chain-strikes">
+              Strikes each side
+              <select id="option-chain-strikes">
+                <option value="5">5</option>
+                <option value="10" selected>10</option>
+                <option value="20">20</option>
+                <option value="50">50</option>
+              </select>
+            </label>
+            <button class="chart-icon-button" id="option-chain-refresh" type="button">Refresh</button>
+          </div>
+        </div>
+        <p class="option-chain-status" id="option-chain-status" role="status">Option chain not loaded.</p>
+        <div class="option-chain-table-wrap">
+          <table class="option-chain-table">
+            <thead>
+              <tr>
+                <th scope="col">CALL</th>
+                <th scope="col">STRIKE</th>
+                <th scope="col">PUT</th>
+              </tr>
+            </thead>
+            <tbody id="option-chain-rows"></tbody>
+          </table>
+        </div>
+      </dialog>
 
       <dialog class="indicator-settings-dialog" id="indicator-settings-dialog" aria-labelledby="indicator-settings-title">
         <div class="indicator-dialog-header">

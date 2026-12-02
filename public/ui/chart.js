@@ -7,6 +7,8 @@ import { mapFyersCandles } from "/ui/chart-data.js";
 import { createLiveCandleAggregator } from "/ui/live-candles.js";
 
 const historyEndpoint = "/api/fyers/market-data/historical-data";
+const optionChainEndpoint = "/api/fyers/market-data/option-chain";
+const niftySymbol = "NSE:NIFTY50-INDEX";
 const chartPalettes = {
   dark: {
     background: "#080808",
@@ -36,6 +38,8 @@ const chartPalettes = {
 const appearanceToggle = document.querySelector("#chart-appearance-toggle");
 let currentAppearance = localStorage.getItem("chart-appearance") === "light" ? "light" : "dark";
 let chartPalette = chartPalettes[currentAppearance];
+let optionChainRequestId = 0;
+let hasLoadedOptionChain = false;
 document.body.dataset.theme = currentAppearance;
 document.querySelector('meta[name="theme-color"]').content = chartPalette.background;
 
@@ -54,6 +58,15 @@ const quickIntervalButtons = [...document.querySelectorAll(".chart-interval-butt
 const fromDateInput = document.querySelector("#chart-from-date");
 const toDateInput = document.querySelector("#chart-to-date");
 const loadButton = document.querySelector("#chart-load");
+const optionChainToggle = document.querySelector("#option-chain-toggle");
+const optionChainPanel = document.querySelector("#option-chain-panel");
+const optionChainClose = document.querySelector("#option-chain-close");
+const optionChainExpiry = document.querySelector("#option-chain-expiry");
+const optionChainStrikes = document.querySelector("#option-chain-strikes");
+const optionChainRefresh = document.querySelector("#option-chain-refresh");
+const optionChainStatus = document.querySelector("#option-chain-status");
+const optionChainSummary = document.querySelector("#option-chain-summary");
+const optionChainRows = document.querySelector("#option-chain-rows");
 const internalOrderBlocksEnabled = document.querySelector("#internal-ob-enabled");
 const internalOrderBlocksCount = document.querySelector("#internal-ob-count");
 const swingOrderBlocksEnabled = document.querySelector("#swing-ob-enabled");
@@ -727,6 +740,140 @@ function refreshOrderBlocks(candles = indicatorCandles) {
   scheduleOrderBlockOverlayRender();
 }
 
+function formatOptionMetric(value) {
+  return Number.isFinite(value)
+    ? new Intl.NumberFormat(navigator.language, { maximumFractionDigits: 0 }).format(value)
+    : "—";
+}
+
+function createOptionContractButton(contract) {
+  const button = document.createElement("button");
+  button.className = `option-contract-button option-contract-${contract.option_type.toLowerCase()}`;
+  button.type = "button";
+  button.dataset.optionSymbol = contract.symbol;
+  button.setAttribute(
+    "aria-label",
+    `Load ${contract.option_type} ${formatOptionMetric(contract.strike_price)}, last price ${formatNumber(contract.ltp)}`,
+  );
+  const title = document.createElement("span");
+  title.className = "option-contract-title";
+  title.textContent = `${contract.option_type} · ${formatOptionMetric(contract.strike_price)}`;
+  const metrics = document.createElement("span");
+  metrics.className = "option-contract-metrics";
+  metrics.textContent = `LTP ${formatNumber(contract.ltp)} · OI ${formatOptionMetric(contract.oi)} · Vol ${formatOptionMetric(contract.volume)}`;
+  button.append(title, metrics);
+  return button;
+}
+
+function renderOptionChain(data) {
+  const contractsByStrike = new Map();
+  for (const contract of data.optionsChain) {
+    if (!["CE", "PE"].includes(contract.option_type) || !Number.isFinite(contract.strike_price)) {
+      continue;
+    }
+    const contracts = contractsByStrike.get(contract.strike_price) ?? {};
+    contracts[contract.option_type] = contract;
+    contractsByStrike.set(contract.strike_price, contracts);
+  }
+
+  const rows = [...contractsByStrike.entries()].sort(([left], [right]) => left - right);
+  optionChainRows.replaceChildren();
+  for (const [strike, contracts] of rows) {
+    const row = document.createElement("tr");
+    const callCell = document.createElement("td");
+    const strikeCell = document.createElement("th");
+    const putCell = document.createElement("td");
+    strikeCell.scope = "row";
+    strikeCell.textContent = formatOptionMetric(strike);
+    if (contracts.CE) {
+      callCell.append(createOptionContractButton(contracts.CE));
+    } else {
+      callCell.textContent = "—";
+    }
+    if (contracts.PE) {
+      putCell.append(createOptionContractButton(contracts.PE));
+    } else {
+      putCell.textContent = "—";
+    }
+    row.append(callCell, strikeCell, putCell);
+    optionChainRows.append(row);
+  }
+
+  const chainExpiry = data.expiry === undefined || data.expiry === null
+    ? ""
+    : String(data.expiry);
+  const activeExpiry = data.expiryData.find((expiry) => expiry.expiry === chainExpiry)
+    ?? data.expiryData.find((expiry) => expiry.expiry === optionChainExpiry.value)
+    ?? data.expiryData[0];
+  if (data.expiryData.length > 0) {
+    optionChainExpiry.replaceChildren();
+    for (const expiry of data.expiryData) {
+      const option = document.createElement("option");
+      option.value = expiry.expiry;
+      option.textContent = `${expiry.date}${expiry.expiry_flag ? ` · ${expiry.expiry_flag}` : ""}`;
+      optionChainExpiry.append(option);
+    }
+    optionChainExpiry.value = activeExpiry.expiry;
+  }
+
+  optionChainSummary.textContent =
+    `Call OI ${formatOptionMetric(data.callOi)} · Put OI ${formatOptionMetric(data.putOi)} · ` +
+    `India VIX ${formatNumber(data.indiavixData?.ltp)}`;
+  optionChainStatus.textContent = `${rows.length} strikes · ${activeExpiry?.date ?? "current expiry"} · Select a call or put to load its chart.`;
+  optionChainStatus.dataset.state = rows.length > 0 ? "success" : "error";
+  if (rows.length === 0) {
+    optionChainStatus.textContent = "Fyers returned no option contracts for this expiry.";
+  }
+}
+
+async function loadOptionChain(expiry = optionChainExpiry.value) {
+  const requestId = ++optionChainRequestId;
+  optionChainRows.replaceChildren();
+  optionChainStatus.textContent = "Loading NIFTY option chain…";
+  optionChainStatus.dataset.state = "";
+  optionChainRefresh.disabled = true;
+  optionChainExpiry.disabled = true;
+  optionChainStrikes.disabled = true;
+
+  try {
+    const params = new URLSearchParams({
+      symbol: niftySymbol,
+      strikecount: optionChainStrikes.value,
+      greeks: "0",
+    });
+    if (expiry) {
+      params.set("timestamp", expiry);
+    }
+    const response = await fetch(`${optionChainEndpoint}?${params.toString()}`, {
+      headers: { Accept: "application/json" },
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.error ?? `Fyers request failed with HTTP ${response.status}.`);
+    }
+    if (requestId !== optionChainRequestId) {
+      return;
+    }
+    renderOptionChain(data);
+    hasLoadedOptionChain = true;
+  } catch (error) {
+    if (requestId !== optionChainRequestId) {
+      return;
+    }
+    optionChainRows.replaceChildren();
+    optionChainSummary.textContent = "";
+    optionChainStatus.textContent = error.message;
+    optionChainStatus.dataset.state = "error";
+    hasLoadedOptionChain = false;
+  } finally {
+    if (requestId === optionChainRequestId) {
+      optionChainRefresh.disabled = false;
+      optionChainExpiry.disabled = !optionChainExpiry.value;
+      optionChainStrikes.disabled = false;
+    }
+  }
+}
+
 async function fetchFyersCandles() {
   const params = new URLSearchParams({
     symbol: symbolInput.value.trim(),
@@ -1149,6 +1296,47 @@ async function loadChart() {
 form.addEventListener("input", invalidateChartData);
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  loadChart();
+});
+optionChainToggle.addEventListener("click", () => {
+  const isOpening = !optionChainPanel.open;
+  if (isOpening) {
+    optionChainPanel.showModal();
+  } else {
+    optionChainPanel.close();
+  }
+  optionChainToggle.setAttribute("aria-expanded", String(isOpening));
+  if (isOpening && !hasLoadedOptionChain) {
+    loadOptionChain("");
+  }
+});
+optionChainClose.addEventListener("click", () => {
+  optionChainPanel.close();
+});
+optionChainPanel.addEventListener("close", () => {
+  optionChainToggle.setAttribute("aria-expanded", "false");
+});
+optionChainPanel.addEventListener("click", (event) => {
+  if (event.target === optionChainPanel) {
+    optionChainPanel.close();
+  }
+});
+optionChainExpiry.addEventListener("change", () => {
+  loadOptionChain(optionChainExpiry.value);
+});
+optionChainStrikes.addEventListener("change", () => {
+  loadOptionChain(optionChainExpiry.value);
+});
+optionChainRefresh.addEventListener("click", () => {
+  loadOptionChain(optionChainExpiry.value);
+});
+optionChainRows.addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-option-symbol]");
+  if (!button) {
+    return;
+  }
+  symbolInput.value = button.dataset.optionSymbol;
+  optionChainPanel.close();
   loadChart();
 });
 chartResolutionInput.addEventListener("input", updateQuickIntervalButtons);
