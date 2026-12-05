@@ -18,12 +18,15 @@ const PAPER_STRATEGIES = Object.freeze([
   }),
   Object.freeze({
     resolution: "1m",
-    pivotLookback: 7,
+    pivotLookback: 14,
     refreshIntervalMs: 60_000,
     breakEvenAtPercent: null,
     trailingStartAtPercent: 0.2,
     trailingDistancePercent: 0.2
   })
+]);
+const LEGACY_PAPER_STRATEGIES = Object.freeze([
+  Object.freeze({ ...PAPER_STRATEGIES[1], pivotLookback: 7 })
 ]);
 const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
@@ -53,6 +56,8 @@ function paperStrategyKey(strategy) {
 
 function findPaperStrategy(resolution, pivotLookback) {
   return PAPER_STRATEGIES.find(strategy =>
+    strategy.resolution === resolution && strategy.pivotLookback === pivotLookback
+  ) ?? LEGACY_PAPER_STRATEGIES.find(strategy =>
     strategy.resolution === resolution && strategy.pivotLookback === pivotLookback
   );
 }
@@ -751,6 +756,12 @@ export class BtcLtpDurableObject {
       remarkPivot,
       `${remarkMinute}.0`,
       `${remarkPivot}.0`
+    );
+    this.sql.exec(
+      `UPDATE paper_orders SET status = 'cancelled', updated_at = ?
+       WHERE order_type = 'entry' AND status = 'pending'
+         AND resolution = '1m' AND pivot_lookback = 7`,
+      Date.now()
     );
   }
 
@@ -1982,7 +1993,7 @@ const PAPER_HTML = `<!doctype html>
     <div class="notice">
       No exchange orders are submitted. Two independent setups run: 15-minute/14-pivot uses the
       trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
-      best LTP after +0.90%; 1-minute/7-pivot uses its trigger candle's low/high and trails 0.20%
+      best LTP after +0.90%; 1-minute/14-pivot uses its trigger candle's low/high and trails 0.20%
       from best LTP after +0.20%. Only the latest unbroken high and low per setup remain pending;
       older pending entries are canceled. Existing positions continue independently. There is no
       fixed target; each full position exits by its stop. Each signal uses 0.118 BTC (118 contracts)
