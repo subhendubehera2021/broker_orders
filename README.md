@@ -9,7 +9,9 @@ npm install
 npm run dev
 ```
 
-Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, and the paper-trading dashboard is at `/paper`. Candle JSON is at `/api/candles`, paper-trading state is at `/api/paper/state`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
+Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, the paper-trading dashboard is at `/paper`, and the password-protected SQLite browser is at `/database`. Candle JSON is at `/api/candles`, paper-trading state is at `/api/paper/state`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
+
+The database browser shows all application tables with pagination and supports deleting individual rows. Its API requires the `ADMIN_TOKEN` secret. For local development, create `.dev.vars` with `ADMIN_TOKEN=your-password`; for Cloudflare, run `npx wrangler secret put ADMIN_TOKEN` and enter your password when prompted. Then enter that same password on `/database`. The secret is not stored in the repository or browser storage. Deleting positions, orders, or runtime rows can affect the paper engine.
 
 The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute. Its liquidity-swings section analyzes the last 24 hours of candles with selectable 1-, 3-, 5-, or 15-minute intervals and 5, 7, or 14 pivot points. The defaults are 15 minutes and 14 pivot points. The swing logic is attributed to LuxAlgo and licensed for noncommercial use under CC BY-NC-SA 4.0.
 

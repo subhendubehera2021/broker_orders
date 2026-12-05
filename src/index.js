@@ -27,6 +27,23 @@ const PAPER_STRATEGIES = Object.freeze([
 ]);
 const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
+const ADMIN_TABLES = Object.freeze({
+  paper_runtime: Object.freeze({ primaryKey: "id", keyType: "number", label: "Paper runtime" }),
+  paper_strategy_runtime: Object.freeze({
+    primaryKey: "strategy_key",
+    keyType: "string",
+    label: "Strategy runtime"
+  }),
+  paper_orders: Object.freeze({ primaryKey: "id", keyType: "string", label: "Orders" }),
+  paper_positions: Object.freeze({ primaryKey: "id", keyType: "string", label: "Positions" }),
+  paper_trades: Object.freeze({ primaryKey: "id", keyType: "string", label: "Trades" }),
+  paper_events: Object.freeze({ primaryKey: "id", keyType: "number", label: "Events" })
+});
+const ADMIN_API_PATHS = new Set([
+  "/api/admin/tables",
+  "/api/admin/table",
+  "/api/admin/row"
+]);
 
 function paperStrategyKey(strategy) {
   return `${strategy.resolution}_${strategy.pivotLookback}`;
@@ -50,9 +67,49 @@ function latestUnbrokenSwing(swings) {
   }, null);
 }
 
+function adminTokenMatches(request, expectedToken) {
+  const authorization = request.headers.get("authorization") ?? "";
+  const match = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (!match || match[1].length > 1024) return false;
+
+  const encoder = new TextEncoder();
+  const supplied = encoder.encode(match[1]);
+  const expected = encoder.encode(expectedToken);
+  let difference = supplied.length ^ expected.length;
+  for (let index = 0; index < Math.max(supplied.length, expected.length); index += 1) {
+    difference |= (supplied[index] ?? 0) ^ (expected[index] ?? 0);
+  }
+  return difference === 0;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/database") {
+      return new Response(DATABASE_HTML, {
+        headers: {
+          "content-type": "text/html;charset=UTF-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      });
+    }
+
+    if (ADMIN_API_PATHS.has(url.pathname)) {
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
+      }
+      if (!adminTokenMatches(request, expectedToken)) {
+        return jsonResponse({ error: "Admin password is incorrect" }, 401);
+      }
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + url.pathname.replace("/api", "") + url.search, request));
+    }
 
     if (url.pathname === "/api/candles") {
       return getCandles();
@@ -219,6 +276,113 @@ export class BtcLtpDurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/admin/tables") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      const tables = Object.entries(ADMIN_TABLES).map(([name, config]) => ({
+        name,
+        label: config.label,
+        primaryKey: config.primaryKey,
+        count: this.sql.exec(`SELECT COUNT(*) AS count FROM ${name}`).toArray()[0].count
+      }));
+      return jsonResponse({ tables });
+    }
+
+    if (url.pathname === "/admin/table") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      const tableName = url.searchParams.get("name");
+      const config = Object.hasOwn(ADMIN_TABLES, tableName)
+        ? ADMIN_TABLES[tableName]
+        : null;
+      if (!config) return jsonResponse({ error: "Unknown table" }, 400);
+
+      const requestedLimit = Number(url.searchParams.get("limit") ?? "50");
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      if (
+        !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 ||
+        !Number.isSafeInteger(offset) || offset < 0
+      ) {
+        return jsonResponse({ error: "Invalid pagination values" }, 400);
+      }
+      const limit = Math.min(requestedLimit, 100);
+      const count = this.sql.exec(
+        `SELECT COUNT(*) AS count FROM ${tableName}`
+      ).toArray()[0].count;
+      const columns = this.sql.exec(`PRAGMA table_info(${tableName})`)
+        .toArray()
+        .map(column => column.name);
+      const rows = this.sql.exec(
+        `SELECT * FROM ${tableName} ORDER BY ${config.primaryKey} DESC LIMIT ? OFFSET ?`,
+        limit,
+        offset
+      ).toArray();
+      return jsonResponse({
+        table: tableName,
+        primaryKey: config.primaryKey,
+        columns,
+        rows,
+        count,
+        limit,
+        offset
+      });
+    }
+
+    if (url.pathname === "/admin/row") {
+      if (request.method !== "DELETE") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      const tableName = body?.table;
+      const config = Object.hasOwn(ADMIN_TABLES, tableName)
+        ? ADMIN_TABLES[tableName]
+        : null;
+      if (!config) return jsonResponse({ error: "Unknown table" }, 400);
+      const rowKey = config.keyType === "number" ? Number(body.id) : body.id;
+      if (
+        (config.keyType === "number" && !Number.isSafeInteger(rowKey)) ||
+        (config.keyType === "string" && (typeof rowKey !== "string" || !rowKey))
+      ) {
+        return jsonResponse({ error: "Invalid row key" }, 400);
+      }
+
+      let deleted = 0;
+      this.state.storage.transactionSync(() => {
+        deleted = this.sql.exec(
+          `DELETE FROM ${tableName} WHERE ${config.primaryKey} = ?`,
+          rowKey
+        ).rowsWritten;
+        if (deleted && tableName === "paper_runtime") {
+          this.sql.exec("INSERT OR IGNORE INTO paper_runtime (id) VALUES (1)");
+        }
+        if (deleted && tableName === "paper_strategy_runtime") {
+          this.sql.exec(
+            "INSERT OR IGNORE INTO paper_strategy_runtime (strategy_key) VALUES (?)",
+            rowKey
+          );
+        }
+      });
+      if (!deleted) return jsonResponse({ error: "Row not found" }, 404);
+      if (tableName === "paper_runtime") {
+        this.runtime = this.readRuntime();
+        this.latest = null;
+        this.lastLtpUpdatedAt = 0;
+      }
+      return jsonResponse({
+        deleted: true,
+        table: tableName,
+        id: rowKey,
+        reset: tableName === "paper_runtime" || tableName === "paper_strategy_runtime"
+      });
+    }
 
     if (url.pathname === "/ltp") {
       this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
@@ -1372,7 +1536,7 @@ const INDEX_HTML = `<!doctype html>
   <main>
     <div class="eyebrow">Delta Exchange</div>
     <h1>BTCUSD Perpetual LTP</h1>
-    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a></nav>
+    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
     <p class="ltp" id="ltp">Connecting...</p>
     <div class="meta">
       <span id="mark"></span>
@@ -1453,7 +1617,7 @@ const CANDLES_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">Delta Exchange · BTCUSD Perpetual</div>
         <h1>Last 24 hours · 1-minute candles</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
       </div>
       <div class="actions">
         <span id="updated" aria-live="polite">Loading candles…</span>
@@ -1680,7 +1844,7 @@ const PAPER_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
         <h1>Paper trading</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/database">SQLite data</a></nav>
       </div>
       <span class="badge"><span class="dot"></span>SIMULATION ONLY</span>
     </header>
@@ -1817,6 +1981,279 @@ const PAPER_HTML = `<!doctype html>
 
     refresh();
     setInterval(refresh, 3000);
+  </script>
+</body>
+</html>`;
+
+const DATABASE_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SQLite data · BTCUSD</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: #080d14; color: #eef6ff; }
+    main { width: min(1500px, calc(100% - 32px)); margin: 0 auto; padding: 32px 0; }
+    header, .toolbar, .pagination { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
+    header { justify-content: space-between; margin-bottom: 24px; }
+    .eyebrow { color: #87a4c2; letter-spacing: .14em; font-size: 12px; text-transform: uppercase; }
+    h1 { margin: 6px 0 0; font-size: clamp(24px, 5vw, 34px); }
+    nav { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+    a { color: #85c7ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    section, .notice { padding: 18px; border: 1px solid #ffffff20; border-radius: 12px; background: #101b2a; }
+    .notice { margin-bottom: 18px; color: #f5d38b; line-height: 1.5; }
+    #login { max-width: 520px; }
+    label { display: block; margin-bottom: 8px; color: #a9bdd3; }
+    input, select, button { min-height: 40px; padding: 8px 12px; border: 1px solid #ffffff2a; border-radius: 8px; background: #0b1420; color: #eef6ff; font: inherit; }
+    input { width: 100%; margin-bottom: 12px; }
+    button { cursor: pointer; background: #18324d; }
+    button:hover { background: #244666; }
+    button.danger { border-color: #ff777755; color: #ff9a9a; }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    .toolbar { margin-bottom: 14px; }
+    .toolbar label { margin: 0; }
+    .toolbar select { min-width: 230px; }
+    .toolbar #logout { margin-left: auto; }
+    .muted, #status { color: #a9bdd3; }
+    #error { min-height: 1.5em; margin: 10px 0; color: #ff9a9a; }
+    .table-wrap { overflow: auto; max-height: 70vh; border: 1px solid #ffffff20; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { min-width: 110px; max-width: 360px; padding: 9px 10px; border-bottom: 1px solid #ffffff14; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+    th { position: sticky; top: 0; background: #142337; color: #a9bdd3; font-size: 11px; text-transform: uppercase; }
+    td pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    th:last-child, td:last-child { min-width: 90px; }
+    .pagination { justify-content: flex-end; margin-top: 12px; }
+    @media (max-width: 600px) { main { width: calc(100% - 20px); padding-top: 20px; } section { padding: 12px; } .toolbar #logout { margin-left: 0; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
+        <h1>Database records</h1>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a></nav>
+      </div>
+    </header>
+    <div class="notice">
+      Deleting a record is permanent. Removing an open position stops the engine managing it;
+      removing an order can allow the same swing level to be armed again. Runtime rows are reset
+      to empty defaults because the engine requires them.
+    </div>
+    <section id="login">
+      <h2>Admin access</h2>
+      <p class="muted">Enter the admin password configured for this Worker. It is held only in this page's memory.</p>
+      <form id="login-form">
+        <label for="password">Admin password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Unlock database</button>
+      </form>
+      <div id="login-error" role="alert"></div>
+    </section>
+    <section id="browser" hidden>
+      <div class="toolbar">
+        <label for="table-select">Table</label>
+        <select id="table-select"></select>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="logout" type="button">Lock</button>
+      </div>
+      <div id="status" role="status" aria-live="polite"></div>
+      <div id="error" role="alert"></div>
+      <div class="table-wrap">
+        <table><thead id="table-head"></thead><tbody id="table-body"></tbody></table>
+      </div>
+      <div class="pagination">
+        <button id="previous" type="button">Previous</button>
+        <span id="page-label" class="muted"></span>
+        <button id="next" type="button">Next</button>
+      </div>
+    </section>
+  </main>
+  <script>
+    let adminToken = "";
+    let offset = 0;
+    let currentTable = "";
+    let currentPrimaryKey = "";
+    const pageSize = 50;
+    const login = document.querySelector("#login");
+    const browser = document.querySelector("#browser");
+    const error = document.querySelector("#error");
+    const loginError = document.querySelector("#login-error");
+    const status = document.querySelector("#status");
+    const tableSelect = document.querySelector("#table-select");
+
+    async function api(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        cache: "no-store",
+        headers: {
+          ...(options.headers || {}),
+          authorization: "Bearer " + adminToken
+        }
+      });
+      let result;
+      try {
+        result = await response.json();
+      } catch {
+        throw new Error("The server returned an invalid response");
+      }
+      if (!response.ok) throw new Error(result.error || "Database request failed");
+      return result;
+    }
+
+    async function loadTables() {
+      const result = await api("/api/admin/tables");
+      const previousTable = currentTable;
+      tableSelect.replaceChildren();
+      for (const table of result.tables) {
+        const option = document.createElement("option");
+        option.value = table.name;
+        option.textContent = table.label + " (" + table.count + ")";
+        tableSelect.append(option);
+      }
+      currentTable = result.tables.some(table => table.name === previousTable)
+        ? previousTable
+        : result.tables[0]?.name || "";
+      tableSelect.value = currentTable;
+      return result.tables;
+    }
+
+    function displayValue(value) {
+      if (value === null) return "NULL";
+      if (typeof value === "object") return JSON.stringify(value);
+      return String(value);
+    }
+
+    async function loadTable() {
+      if (!currentTable) return;
+      error.textContent = "";
+      const query = new URLSearchParams({
+        name: currentTable,
+        limit: String(pageSize),
+        offset: String(offset)
+      });
+      const result = await api("/api/admin/table?" + query);
+      if (offset > 0 && offset >= result.count) {
+        offset = result.count === 0 ? 0 : Math.floor((result.count - 1) / pageSize) * pageSize;
+        return loadTable();
+      }
+      currentPrimaryKey = result.primaryKey;
+      const head = document.querySelector("#table-head");
+      const body = document.querySelector("#table-body");
+      head.replaceChildren();
+      body.replaceChildren();
+      const heading = document.createElement("tr");
+      for (const column of [...result.columns, "Actions"]) {
+        const cell = document.createElement("th");
+        cell.textContent = column;
+        heading.append(cell);
+      }
+      head.append(heading);
+
+      for (const rowData of result.rows) {
+        const row = document.createElement("tr");
+        for (const column of result.columns) {
+          const cell = document.createElement("td");
+          const value = document.createElement("pre");
+          value.textContent = displayValue(rowData[column]);
+          cell.append(value);
+          row.append(cell);
+        }
+        const actionCell = document.createElement("td");
+        const action = document.createElement("button");
+        const isRuntime = currentTable === "paper_runtime" || currentTable === "paper_strategy_runtime";
+        action.type = "button";
+        action.className = "danger";
+        action.textContent = isRuntime ? "Reset" : "Delete";
+        action.addEventListener("click", () => removeRow(rowData, isRuntime));
+        actionCell.append(action);
+        row.append(actionCell);
+        body.append(row);
+      }
+
+      const first = result.count === 0 ? 0 : offset + 1;
+      const last = Math.min(offset + result.rows.length, result.count);
+      status.textContent = result.count + " rows · " + currentTable;
+      document.querySelector("#page-label").textContent =
+        first + "–" + last + " of " + result.count;
+      document.querySelector("#previous").disabled = offset === 0;
+      document.querySelector("#next").disabled = offset + pageSize >= result.count;
+    }
+
+    async function removeRow(row, isRuntime) {
+      const rowKey = row[currentPrimaryKey];
+      const action = isRuntime ? "reset" : "permanently delete";
+      if (!window.confirm("Are you sure you want to " + action + " this " + currentTable + " row?\\n\\n" + currentPrimaryKey + ": " + displayValue(rowKey))) return;
+      try {
+        await api("/api/admin/row", {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ table: currentTable, id: rowKey })
+        });
+        await loadTables();
+        await loadTable();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+      }
+    }
+
+    document.querySelector("#login-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      adminToken = document.querySelector("#password").value;
+      loginError.textContent = "";
+      try {
+        await loadTables();
+        await loadTable();
+        login.hidden = true;
+        browser.hidden = false;
+      } catch (requestError) {
+        adminToken = "";
+        browser.hidden = true;
+        login.hidden = false;
+        document.querySelector("#password").value = "";
+        loginError.textContent = requestError.message;
+      }
+    });
+
+    document.querySelector("#table-select").addEventListener("change", async () => {
+      currentTable = tableSelect.value;
+      offset = 0;
+      try {
+        await loadTable();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+      }
+    });
+    document.querySelector("#refresh").addEventListener("click", async () => {
+      try {
+        await loadTables();
+        await loadTable();
+      } catch (requestError) {
+        error.textContent = requestError.message;
+      }
+    });
+    document.querySelector("#previous").addEventListener("click", async () => {
+      offset = Math.max(0, offset - pageSize);
+      await loadTable().catch(requestError => { error.textContent = requestError.message; });
+    });
+    document.querySelector("#next").addEventListener("click", async () => {
+      offset += pageSize;
+      await loadTable().catch(requestError => { error.textContent = requestError.message; });
+    });
+    document.querySelector("#logout").addEventListener("click", () => {
+      adminToken = "";
+      currentTable = "";
+      offset = 0;
+      browser.hidden = true;
+      login.hidden = false;
+      document.querySelector("#password").value = "";
+      document.querySelector("#table-body").replaceChildren();
+      status.textContent = "";
+      error.textContent = "";
+    });
   </script>
 </body>
 </html>`;
