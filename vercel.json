@@ -1,5 +1,12 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build",
+  "rewrites": [
+    {
+      "source": "/api/:path((?!live-chart$).*)",
+      "destination": "/api/index?__vercel_route=:path"
+    }
+  ],
   "functions": {
     "api/live-chart.js": {
       "includeFiles": "node_modules/fyers-api-v3/HSM_Package/**"
