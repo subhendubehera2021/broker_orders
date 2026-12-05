@@ -27,6 +27,8 @@ const PAPER_STRATEGIES = Object.freeze([
 ]);
 const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
+const ADMIN_SESSION_COOKIE = "broker_admin_session";
+const ADMIN_SESSION_TTL_MS = 60 * 60 * 1000;
 const ADMIN_TABLES = Object.freeze({
   paper_runtime: Object.freeze({ primaryKey: "id", keyType: "number", label: "Paper runtime" }),
   paper_strategy_runtime: Object.freeze({
@@ -67,14 +69,10 @@ function latestUnbrokenSwing(swings) {
   }, null);
 }
 
-function adminTokenMatches(request, expectedToken) {
-  const authorization = request.headers.get("authorization") ?? "";
-  const match = /^Bearer\s+(.+)$/i.exec(authorization);
-  if (!match || match[1].length > 1024) return false;
-
+function constantTimeStringEquals(leftText, rightText) {
   const encoder = new TextEncoder();
-  const supplied = encoder.encode(match[1]);
-  const expected = encoder.encode(expectedToken);
+  const supplied = encoder.encode(leftText);
+  const expected = encoder.encode(rightText);
   let difference = supplied.length ^ expected.length;
   for (let index = 0; index < Math.max(supplied.length, expected.length); index += 1) {
     difference |= (supplied[index] ?? 0) ^ (expected[index] ?? 0);
@@ -82,11 +80,143 @@ function adminTokenMatches(request, expectedToken) {
   return difference === 0;
 }
 
+function bytesToBase64Url(bytes) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+function base64UrlToBytes(value) {
+  try {
+    const base64 = value.replaceAll("-", "+").replaceAll("_", "/");
+    const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+    return Uint8Array.from(binary, character => character.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+async function signAdminSession(token, expiresAt) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(token),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`admin-session:${expiresAt}`)
+  );
+  return new Uint8Array(signature);
+}
+
+async function adminSessionMatches(request, expectedToken) {
+  const cookie = (request.headers.get("cookie") ?? "")
+    .split(";")
+    .map(part => part.trim())
+    .find(part => part.startsWith(`${ADMIN_SESSION_COOKIE}=`));
+  if (!cookie) return false;
+
+  const [expiresText, signatureText, ...extra] = cookie
+    .slice(ADMIN_SESSION_COOKIE.length + 1)
+    .split(".");
+  const expiresAt = Number(expiresText);
+  const now = Date.now();
+  if (
+    extra.length ||
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= now ||
+    expiresAt > now + ADMIN_SESSION_TTL_MS + 60_000
+  ) {
+    return false;
+  }
+  const supplied = base64UrlToBytes(signatureText);
+  if (!supplied) return false;
+  const expected = await signAdminSession(expectedToken, expiresAt);
+  let difference = supplied.length ^ expected.length;
+  for (let index = 0; index < Math.max(supplied.length, expected.length); index += 1) {
+    difference |= (supplied[index] ?? 0) ^ (expected[index] ?? 0);
+  }
+  return difference === 0;
+}
+
+function adminSessionCookie(value, request, maxAge) {
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return `${ADMIN_SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/api/admin/login") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      if (
+        typeof body?.password !== "string" ||
+        body.password.length > 1024 ||
+        !constantTimeStringEquals(body.password, expectedToken)
+      ) {
+        return jsonResponse({ error: "Admin password is incorrect" }, 401);
+      }
+      const expiresAt = Date.now() + ADMIN_SESSION_TTL_MS;
+      const signature = await signAdminSession(expectedToken, expiresAt);
+      const session = `${expiresAt}.${bytesToBase64Url(signature)}`;
+      return jsonResponse(
+        { ok: true },
+        200,
+        { "set-cookie": adminSessionCookie(session, request, ADMIN_SESSION_TTL_MS / 1000) }
+      );
+    }
+
+    if (url.pathname === "/api/admin/logout") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "cache-control": "no-store",
+          "set-cookie": adminSessionCookie("", request, 0)
+        }
+      });
+    }
+
+    if (url.pathname === "/login") {
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (expectedToken && await adminSessionMatches(request, expectedToken)) {
+        return Response.redirect(new URL("/database", url), 302);
+      }
+      return new Response(LOGIN_HTML, {
+        headers: {
+          "content-type": "text/html;charset=UTF-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      });
+    }
+
     if (url.pathname === "/database") {
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken || !await adminSessionMatches(request, expectedToken)) {
+        return Response.redirect(new URL("/login", url), 302);
+      }
       return new Response(DATABASE_HTML, {
         headers: {
           "content-type": "text/html;charset=UTF-8",
@@ -104,8 +234,8 @@ export default {
       if (!expectedToken) {
         return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
       }
-      if (!adminTokenMatches(request, expectedToken)) {
-        return jsonResponse({ error: "Admin password is incorrect" }, 401);
+      if (!await adminSessionMatches(request, expectedToken)) {
+        return jsonResponse({ error: "Admin session is missing or expired" }, 401);
       }
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + url.pathname.replace("/api", "") + url.search, request));
@@ -1502,12 +1632,13 @@ function toIsoTimestamp(value) {
   return timestamp === null ? null : new Date(timestamp / 1000).toISOString();
 }
 
-function jsonResponse(value, status = 200) {
+function jsonResponse(value, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(value), {
     status,
     headers: {
       "content-type": "application/json; charset=UTF-8",
-      "cache-control": "no-store"
+      "cache-control": "no-store",
+      ...extraHeaders
     }
   });
 }
@@ -1985,6 +2116,72 @@ const PAPER_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const LOGIN_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin login · BTCUSD</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #080d14; color: #eef6ff; }
+    main { width: min(440px, calc(100% - 32px)); padding: 28px; border: 1px solid #ffffff20; border-radius: 14px; background: #101b2a; }
+    .eyebrow { color: #87a4c2; letter-spacing: .14em; font-size: 12px; text-transform: uppercase; }
+    h1 { margin: 8px 0; font-size: 26px; }
+    p { color: #a9bdd3; line-height: 1.5; }
+    label { display: block; margin: 18px 0 8px; color: #a9bdd3; }
+    input, button { width: 100%; min-height: 42px; padding: 9px 12px; border: 1px solid #ffffff2a; border-radius: 8px; background: #0b1420; color: #eef6ff; font: inherit; }
+    button { margin-top: 12px; cursor: pointer; background: #18324d; }
+    button:hover { background: #244666; }
+    button:disabled { cursor: wait; opacity: .6; }
+    #error { min-height: 1.5em; margin-top: 12px; color: #ff9a9a; }
+    a { color: #85c7ff; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
+    <h1>Admin login</h1>
+    <p>Sign in to view and manage database records. Your session expires after one hour.</p>
+    <form id="login-form">
+      <label for="password">Admin password</label>
+      <input id="password" type="password" autocomplete="current-password" required autofocus>
+      <button id="submit" type="submit">Sign in</button>
+    </form>
+    <div id="error" role="alert" aria-live="polite"></div>
+    <a href="/">Back to live price</a>
+  </main>
+  <script>
+    const form = document.querySelector("#login-form");
+    const password = document.querySelector("#password");
+    const button = document.querySelector("#submit");
+    const error = document.querySelector("#error");
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      button.disabled = true;
+      error.textContent = "";
+      try {
+        const response = await fetch("/api/admin/login", {
+          method: "POST",
+          cache: "no-store",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ password: password.value })
+        });
+        const result = await response.json();
+        password.value = "";
+        if (!response.ok) throw new Error(result.error || "Login failed");
+        location.replace("/database");
+      } catch (loginError) {
+        error.textContent = loginError.message;
+      } finally {
+        button.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>`;
+
 const DATABASE_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -2005,7 +2202,6 @@ const DATABASE_HTML = `<!doctype html>
     a:hover { text-decoration: underline; }
     section, .notice { padding: 18px; border: 1px solid #ffffff20; border-radius: 12px; background: #101b2a; }
     .notice { margin-bottom: 18px; color: #f5d38b; line-height: 1.5; }
-    #login { max-width: 520px; }
     label { display: block; margin-bottom: 8px; color: #a9bdd3; }
     input, select, button { min-height: 40px; padding: 8px 12px; border: 1px solid #ffffff2a; border-radius: 8px; background: #0b1420; color: #eef6ff; font: inherit; }
     input { width: 100%; margin-bottom: 12px; }
@@ -2043,17 +2239,7 @@ const DATABASE_HTML = `<!doctype html>
       removing an order can allow the same swing level to be armed again. Runtime rows are reset
       to empty defaults because the engine requires them.
     </div>
-    <section id="login">
-      <h2>Admin access</h2>
-      <p class="muted">Enter the admin password configured for this Worker. It is held only in this page's memory.</p>
-      <form id="login-form">
-        <label for="password">Admin password</label>
-        <input id="password" type="password" autocomplete="current-password" required>
-        <button type="submit">Unlock database</button>
-      </form>
-      <div id="login-error" role="alert"></div>
-    </section>
-    <section id="browser" hidden>
+    <section id="browser">
       <div class="toolbar">
         <label for="table-select">Table</label>
         <select id="table-select"></select>
@@ -2073,15 +2259,11 @@ const DATABASE_HTML = `<!doctype html>
     </section>
   </main>
   <script>
-    let adminToken = "";
     let offset = 0;
     let currentTable = "";
     let currentPrimaryKey = "";
     const pageSize = 50;
-    const login = document.querySelector("#login");
-    const browser = document.querySelector("#browser");
     const error = document.querySelector("#error");
-    const loginError = document.querySelector("#login-error");
     const status = document.querySelector("#status");
     const tableSelect = document.querySelector("#table-select");
 
@@ -2089,16 +2271,17 @@ const DATABASE_HTML = `<!doctype html>
       const response = await fetch(path, {
         ...options,
         cache: "no-store",
-        headers: {
-          ...(options.headers || {}),
-          authorization: "Bearer " + adminToken
-        }
+        credentials: "same-origin"
       });
       let result;
       try {
         result = await response.json();
       } catch {
         throw new Error("The server returned an invalid response");
+      }
+      if (response.status === 401) {
+        location.replace("/login");
+        throw new Error("Your admin session expired. Please sign in again.");
       }
       if (!response.ok) throw new Error(result.error || "Database request failed");
       return result;
@@ -2200,24 +2383,6 @@ const DATABASE_HTML = `<!doctype html>
       }
     }
 
-    document.querySelector("#login-form").addEventListener("submit", async event => {
-      event.preventDefault();
-      adminToken = document.querySelector("#password").value;
-      loginError.textContent = "";
-      try {
-        await loadTables();
-        await loadTable();
-        login.hidden = true;
-        browser.hidden = false;
-      } catch (requestError) {
-        adminToken = "";
-        browser.hidden = true;
-        login.hidden = false;
-        document.querySelector("#password").value = "";
-        loginError.textContent = requestError.message;
-      }
-    });
-
     document.querySelector("#table-select").addEventListener("change", async () => {
       currentTable = tableSelect.value;
       offset = 0;
@@ -2243,17 +2408,18 @@ const DATABASE_HTML = `<!doctype html>
       offset += pageSize;
       await loadTable().catch(requestError => { error.textContent = requestError.message; });
     });
-    document.querySelector("#logout").addEventListener("click", () => {
-      adminToken = "";
-      currentTable = "";
-      offset = 0;
-      browser.hidden = true;
-      login.hidden = false;
-      document.querySelector("#password").value = "";
-      document.querySelector("#table-body").replaceChildren();
-      status.textContent = "";
-      error.textContent = "";
+    document.querySelector("#logout").addEventListener("click", async () => {
+      await fetch("/api/admin/logout", {
+        method: "POST",
+        cache: "no-store",
+        credentials: "same-origin"
+      });
+      location.replace("/login");
     });
+
+    loadTables()
+      .then(loadTable)
+      .catch(requestError => { error.textContent = requestError.message; });
   </script>
 </body>
 </html>`;
