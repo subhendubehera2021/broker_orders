@@ -2,6 +2,19 @@ import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
 
 const DELTA_API = "https://api.india.delta.exchange";
 const DELTA_WS = "wss://public-socket.india.delta.exchange";
+const PAPER_CONFIG = Object.freeze({
+  resolution: "15m",
+  pivotLookback: 14,
+  positionSizeBtc: 0.118,
+  contractSizeBtc: 0.001,
+  leverage: 200,
+  breakEvenAtPercent: 0.5,
+  trailingStartAtPercent: 0.9,
+  trailingDistancePercent: 0.5
+});
+const PAPER_CANDLE_SECONDS = 15 * 60;
+const PAPER_REFRESH_MS = 15 * 60_000;
+const PAPER_ALARM_MS = 30_000;
 
 export default {
   async fetch(request, env) {
@@ -20,12 +33,22 @@ export default {
       return stub.fetch(new Request(url.origin + "/ltp", request));
     }
 
+    if (url.pathname === "/api/paper/state") {
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + "/paper-state", request));
+    }
+
     if (url.pathname === "/events") {
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + "/events", request));
     }
 
-    return new Response(url.pathname === "/candles" ? CANDLES_HTML : INDEX_HTML, {
+    const page = url.pathname === "/candles"
+      ? CANDLES_HTML
+      : url.pathname === "/paper"
+        ? PAPER_HTML
+        : INDEX_HTML;
+    return new Response(page, {
       headers: {
         "content-type": "text/html;charset=UTF-8",
         "cache-control": "no-store"
@@ -142,18 +165,36 @@ async function fetchDeltaCandles(resolution, start, end) {
 export class BtcLtpDurableObject {
   constructor(state) {
     this.state = state;
+    this.sql = state.storage.sql;
     this.clients = new Set();
-    this.latest = null;
     this.socket = null;
     this.keepAliveTimer = null;
     this.reconnectTimer = null;
+    this.startPromise = null;
+    this.initializeDatabase();
+    this.runtime = this.readRuntime();
+    this.latest = this.runtime.last_ltp === null ? null : {
+      symbol: "BTCUSD",
+      ltp: this.runtime.last_ltp,
+      mark_price: this.runtime.mark_price,
+      change_24h: this.runtime.change_24h,
+      timestamp: new Date(this.runtime.last_ltp_at).toISOString()
+    };
+    this.lastLtpUpdatedAt = this.runtime.last_ltp_at ?? 0;
+    this.lastSwingRefreshAt = this.runtime.last_swing_refresh_at ?? 0;
   }
 
   async fetch(request) {
     const url = new URL(request.url);
 
     if (url.pathname === "/ltp") {
+      this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
       return jsonResponse(this.latest ?? { symbol: "BTCUSD", status: "connecting" });
+    }
+
+    if (url.pathname === "/paper-state") {
+      await this.ensureConnected();
+      return jsonResponse(this.getPaperState());
     }
 
     if (url.pathname === "/events") {
@@ -163,35 +204,173 @@ export class BtcLtpDurableObject {
     return new Response("Not found", { status: 404 });
   }
 
-  async ensureConnected() {
-    if (this.socket?.readyState === WebSocket.OPEN) return;
-    if (this.reconnectTimer) return;
+  initializeDatabase() {
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_runtime (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        last_ltp REAL,
+        last_ltp_at INTEGER,
+        mark_price REAL,
+        change_24h REAL,
+        candle_start INTEGER,
+        candle_open REAL,
+        candle_high REAL,
+        candle_low REAL,
+        candle_close REAL,
+        last_swing_refresh_at INTEGER
+      )`);
+    this.sql.exec("INSERT OR IGNORE INTO paper_runtime (id) VALUES (1)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_orders (
+        id TEXT PRIMARY KEY,
+        level_key TEXT NOT NULL,
+        order_type TEXT NOT NULL,
+        trade_side TEXT NOT NULL,
+        order_side TEXT NOT NULL,
+        price REAL NOT NULL,
+        status TEXT NOT NULL,
+        pivot_time INTEGER NOT NULL,
+        zone_top REAL NOT NULL,
+        zone_bottom REAL NOT NULL,
+        quantity_btc REAL NOT NULL,
+        contract_count INTEGER NOT NULL,
+        leverage REAL NOT NULL,
+        position_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        executed_at INTEGER,
+        UNIQUE (level_key, order_type)
+      )`);
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS paper_orders_status_idx ON paper_orders (order_type, status)"
+    );
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_positions (
+        id TEXT PRIMARY KEY,
+        level_key TEXT NOT NULL UNIQUE,
+        entry_order_id TEXT NOT NULL,
+        trade_side TEXT NOT NULL,
+        quantity_btc REAL NOT NULL,
+        contract_count INTEGER NOT NULL,
+        leverage REAL NOT NULL,
+        entry_price REAL NOT NULL,
+        stop_price REAL NOT NULL,
+        best_price REAL,
+        stop_mode TEXT NOT NULL DEFAULT 'initial',
+        margin_usd REAL NOT NULL,
+        status TEXT NOT NULL,
+        opened_at INTEGER NOT NULL,
+        closed_at INTEGER,
+        exit_price REAL,
+        exit_reason TEXT,
+        realized_pnl_usd REAL
+      )`);
+    this.sql.exec(
+      "CREATE INDEX IF NOT EXISTS paper_positions_status_idx ON paper_positions (status)"
+    );
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_trades (
+        id TEXT PRIMARY KEY,
+        position_id TEXT NOT NULL UNIQUE,
+        trade_side TEXT NOT NULL,
+        quantity_btc REAL NOT NULL,
+        contract_count INTEGER NOT NULL,
+        leverage REAL NOT NULL,
+        entry_price REAL NOT NULL,
+        stop_price REAL NOT NULL,
+        exit_price REAL NOT NULL,
+        exit_reason TEXT NOT NULL,
+        gross_pnl_usd REAL NOT NULL,
+        outcome TEXT NOT NULL,
+        opened_at INTEGER NOT NULL,
+        closed_at INTEGER NOT NULL
+      )`);
+    const positionColumns = this.sql.exec("PRAGMA table_info(paper_positions)").toArray();
+    if (!positionColumns.some(column => column.name === "best_price")) {
+      this.sql.exec("ALTER TABLE paper_positions ADD COLUMN best_price REAL");
+    }
+    if (!positionColumns.some(column => column.name === "stop_mode")) {
+      this.sql.exec(
+        "ALTER TABLE paper_positions ADD COLUMN stop_mode TEXT NOT NULL DEFAULT 'initial'"
+      );
+    }
+    this.sql.exec(
+      "UPDATE paper_positions SET best_price = entry_price WHERE best_price IS NULL"
+    );
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_type TEXT NOT NULL,
+        level_key TEXT,
+        position_id TEXT,
+        details TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`);
+    const tradeColumns = this.sql.exec("PRAGMA table_info(paper_trades)").toArray();
+    if (!tradeColumns.some(column => column.name === "exit_reason")) {
+      this.sql.exec(
+        "ALTER TABLE paper_trades ADD COLUMN exit_reason TEXT NOT NULL DEFAULT 'stop_loss'"
+      );
+    }
+  }
 
-    await this.loadInitialTicker();
-    await this.connectWebSocket();
+  readRuntime() {
+    return this.sql.exec("SELECT * FROM paper_runtime WHERE id = 1").toArray()[0];
+  }
+
+  async ensureConnected() {
+    if (this.startPromise) return this.startPromise;
+
+    this.startPromise = (async () => {
+      if (!this.latest || Date.now() - this.lastLtpUpdatedAt > 30_000) {
+        await this.loadInitialTicker();
+      }
+      if (!this.lastSwingRefreshAt || Date.now() - this.lastSwingRefreshAt >= PAPER_REFRESH_MS) {
+        await this.refreshPaperLevels();
+      }
+      if (this.socket?.readyState !== WebSocket.OPEN && !this.reconnectTimer) {
+        await this.connectWebSocket();
+      }
+      await this.state.storage.setAlarm(Date.now() + PAPER_ALARM_MS);
+    })();
+
+    try {
+      await this.startPromise;
+    } finally {
+      this.startPromise = null;
+    }
   }
 
   async loadInitialTicker() {
-    if (this.latest) return;
-
     try {
-      const response = await fetch(`${DELTA_API}/v2/tickers/BTCUSD`);
-      if (response.ok) {
-        const body = await response.json();
-        if (body.result) this.updateTicker(body.result);
+      const response = await fetch(`${DELTA_API}/v2/tickers/BTCUSD`, {
+        headers: {
+          accept: "application/json",
+          "user-agent": "btc-ltp-dashboard/1.0"
+        }
+      });
+      if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
+        console.error("Delta REST bootstrap returned a non-JSON response", response.status);
+        return;
       }
+      const body = await response.json();
+      if (!body.success || !body.result) {
+        console.error("Delta REST bootstrap returned no BTCUSD ticker");
+        return;
+      }
+      this.updateTicker(body.result);
     } catch (error) {
       console.error("Delta REST bootstrap failed", error);
     }
   }
 
   async connectWebSocket() {
-    if (this.socket?.readyState === WebSocket.OPEN) return;
+    if (
+      this.socket?.readyState === WebSocket.OPEN ||
+      this.socket?.readyState === WebSocket.CONNECTING
+    ) return;
 
     try {
-      this.socket = new WebSocket(DELTA_WS);
-      this.socket.addEventListener("open", () => {
-        this.socket.send(JSON.stringify({
+      const socket = new WebSocket(DELTA_WS);
+      this.socket = socket;
+      socket.addEventListener("open", () => {
+        if (this.socket !== socket) return;
+        socket.send(JSON.stringify({
           type: "subscribe",
           payload: {
             channels: [
@@ -202,9 +381,15 @@ export class BtcLtpDurableObject {
         }));
         this.startKeepAlive();
       });
-      this.socket.addEventListener("message", event => this.handleMessage(event.data));
-      this.socket.addEventListener("close", () => this.scheduleReconnect());
-      this.socket.addEventListener("error", () => this.scheduleReconnect());
+      socket.addEventListener("message", event => {
+        if (this.socket === socket) this.handleMessage(event.data);
+      });
+      socket.addEventListener("close", () => {
+        if (this.socket === socket) this.scheduleReconnect();
+      });
+      socket.addEventListener("error", () => {
+        if (this.socket === socket) this.scheduleReconnect();
+      });
     } catch (error) {
       console.error("Delta WebSocket connection failed", error);
       this.scheduleReconnect();
@@ -220,19 +405,14 @@ export class BtcLtpDurableObject {
           symbol: message.sy,
           ltp: message.p,
           timestamp: message.t
-        });
+        }, true);
         return;
       }
 
       if (message.type === "ticker") {
         for (const ticker of message.d ?? []) {
           if (ticker.s !== "BTCUSD") continue;
-          this.updateTicker({
-            symbol: ticker.s,
-            close: ticker.ohlc?.[3],
-            mark_price: ticker.m,
-            timestamp: message.ts
-          });
+          this.updateMarkPrice(ticker.m);
         }
         return;
       }
@@ -250,7 +430,7 @@ export class BtcLtpDurableObject {
     }
   }
 
-  updateTicker(ticker) {
+  updateTicker(ticker, isTrade = false) {
     const ltp = firstNumber(
       ticker.ltp,
       ticker.last_price,
@@ -266,6 +446,541 @@ export class BtcLtpDurableObject {
       timestamp: toIsoTimestamp(ticker.timestamp) ?? new Date().toISOString()
     };
 
+    if (isTrade) {
+      this.processPaperTick(ltp);
+    } else {
+      this.persistPriceSnapshot(ltp);
+    }
+    this.lastLtpUpdatedAt = Date.now();
+    this.broadcastLatest();
+  }
+
+  updateMarkPrice(value) {
+    const markPrice = numberOrNull(value);
+    if (markPrice === null || !this.latest) return;
+
+    this.latest = { ...this.latest, mark_price: markPrice };
+    this.sql.exec(
+      "UPDATE paper_runtime SET mark_price = ? WHERE id = 1",
+      markPrice
+    );
+    this.broadcastLatest();
+  }
+
+  persistPriceSnapshot(ltp) {
+    const now = Date.now();
+    this.sql.exec(
+      `UPDATE paper_runtime
+       SET last_ltp = ?, last_ltp_at = ?, mark_price = ?, change_24h = ?
+       WHERE id = 1`,
+      ltp,
+      now,
+      this.latest.mark_price,
+      this.latest.change_24h
+    );
+    this.runtime = this.readRuntime();
+  }
+
+  processPaperTick(ltp) {
+    const now = Date.now();
+    const candleStart = Math.floor(now / (PAPER_CANDLE_SECONDS * 1000)) * PAPER_CANDLE_SECONDS;
+    const runtime = this.readRuntime();
+    const hasCurrentCandle = runtime.candle_start === candleStart;
+    const candle = hasCurrentCandle
+      ? {
+          open: runtime.candle_open,
+          high: Math.max(runtime.candle_high, ltp),
+          low: Math.min(runtime.candle_low, ltp),
+          close: ltp
+        }
+      : { open: ltp, high: ltp, low: ltp, close: ltp };
+    const previousLtp = runtime.last_ltp;
+
+    this.state.storage.transactionSync(() => {
+      if (previousLtp !== null) {
+        const pendingOrders = this.sql.exec(
+          "SELECT * FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
+        ).toArray();
+
+        for (const order of pendingOrders) {
+          const crossed = order.trade_side === "long"
+            ? previousLtp < order.price && ltp >= order.price
+            : previousLtp > order.price && ltp <= order.price;
+          if (crossed) this.openPaperPosition(order, candle, now);
+        }
+      }
+
+      const openPositions = this.sql.exec(
+        "SELECT * FROM paper_positions WHERE status = 'open'"
+      ).toArray();
+      for (const position of openPositions) {
+        const managedPosition = this.managePaperStop(position, ltp, now);
+        const stopped = managedPosition.trade_side === "long"
+          ? ltp <= managedPosition.stop_price
+          : ltp >= managedPosition.stop_price;
+        if (stopped) this.closePaperPosition(managedPosition, now);
+      }
+
+      this.sql.exec(
+        `UPDATE paper_runtime
+         SET last_ltp = ?, last_ltp_at = ?, mark_price = ?, change_24h = ?,
+             candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?, candle_close = ?
+         WHERE id = 1`,
+        ltp,
+        now,
+        this.latest.mark_price,
+        this.latest.change_24h,
+        candleStart,
+        candle.open,
+        candle.high,
+        candle.low,
+        candle.close
+      );
+    });
+
+    this.runtime = this.readRuntime();
+    this.lastLtpUpdatedAt = now;
+    this.broadcastLatest();
+  }
+
+  openPaperPosition(order, candle, now) {
+    const stopPrice = order.trade_side === "long" ? candle.low : candle.high;
+    const validStop = order.trade_side === "long"
+      ? stopPrice < order.price
+      : stopPrice > order.price;
+
+    if (!validStop) {
+      this.sql.exec(
+        "UPDATE paper_orders SET status = 'rejected', updated_at = ? WHERE id = ?",
+        now,
+        order.id
+      );
+      this.recordPaperEvent("entry_rejected", order.level_key, null, {
+        reason: "Trigger candle extreme did not provide a protective stop",
+        entryPrice: order.price,
+        stopPrice
+      }, now);
+      return;
+    }
+
+    const positionId = `position:${order.id}`;
+    const contractCount = Math.round(
+      PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.contractSizeBtc
+    );
+    const marginUsd = order.price * PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.leverage;
+    this.sql.exec(
+      `UPDATE paper_orders
+       SET status = 'filled', position_id = ?, executed_at = ?, updated_at = ?
+       WHERE id = ?`,
+      positionId,
+      now,
+      now,
+      order.id
+    );
+    this.sql.exec(
+      `INSERT INTO paper_positions (
+        id, level_key, entry_order_id, trade_side, quantity_btc, contract_count,
+        leverage, entry_price, stop_price, best_price, stop_mode, margin_usd, status, opened_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
+      positionId,
+      order.level_key,
+      order.id,
+      order.trade_side,
+      PAPER_CONFIG.positionSizeBtc,
+      contractCount,
+      PAPER_CONFIG.leverage,
+      order.price,
+      stopPrice,
+      order.price,
+      marginUsd,
+      now
+    );
+    this.sql.exec(
+      `INSERT INTO paper_orders (
+        id, level_key, order_type, trade_side, order_side, price, status,
+        pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
+        leverage, position_id, created_at, updated_at
+      ) VALUES (?, ?, 'stop', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `stop:${positionId}`,
+      order.level_key,
+      order.trade_side,
+      order.trade_side === "long" ? "sell" : "buy",
+      stopPrice,
+      order.pivot_time,
+      order.zone_top,
+      order.zone_bottom,
+      PAPER_CONFIG.positionSizeBtc,
+      contractCount,
+      PAPER_CONFIG.leverage,
+      positionId,
+      now,
+      now
+    );
+    this.recordPaperEvent("entry_filled", order.level_key, positionId, {
+      side: order.trade_side,
+      entryPrice: order.price,
+      stopPrice,
+      quantityBtc: PAPER_CONFIG.positionSizeBtc
+    }, now);
+  }
+
+  managePaperStop(position, ltp, now) {
+    const previousBestPrice = position.best_price ?? position.entry_price;
+    const isLong = position.trade_side === "long";
+    const bestPrice = isLong
+      ? Math.max(previousBestPrice, ltp)
+      : Math.min(previousBestPrice, ltp);
+    const favorableMovePercent =
+      (bestPrice - position.entry_price) / position.entry_price * (isLong ? 100 : -100);
+    const previousMode = position.stop_mode;
+    let stopMode = previousMode;
+    let stopPrice = position.stop_price;
+
+    if (
+      stopMode === "initial" &&
+      favorableMovePercent >= PAPER_CONFIG.breakEvenAtPercent
+    ) {
+      stopMode = "breakeven";
+      stopPrice = isLong
+        ? Math.max(stopPrice, position.entry_price)
+        : Math.min(stopPrice, position.entry_price);
+    }
+
+    if (favorableMovePercent >= PAPER_CONFIG.trailingStartAtPercent) {
+      stopMode = "trailing";
+      const trailDistance = PAPER_CONFIG.trailingDistancePercent / 100;
+      const trailingStop = isLong
+        ? bestPrice * (1 - trailDistance)
+        : bestPrice * (1 + trailDistance);
+      stopPrice = isLong
+        ? Math.max(stopPrice, trailingStop)
+        : Math.min(stopPrice, trailingStop);
+    }
+
+    const bestChanged = bestPrice !== position.best_price;
+    const stopChanged = stopPrice !== position.stop_price;
+    const modeChanged = stopMode !== previousMode;
+    if (!bestChanged && !stopChanged && !modeChanged) return position;
+
+    this.sql.exec(
+      `UPDATE paper_positions
+       SET best_price = ?, stop_price = ?, stop_mode = ?
+       WHERE id = ?`,
+      bestPrice,
+      stopPrice,
+      stopMode,
+      position.id
+    );
+    if (stopChanged) {
+      this.sql.exec(
+        `UPDATE paper_orders SET price = ?, updated_at = ?
+         WHERE id = ? AND order_type = 'stop' AND status = 'pending'`,
+        stopPrice,
+        now,
+        `stop:${position.id}`
+      );
+    }
+    if (
+      previousMode === "initial" &&
+      favorableMovePercent >= PAPER_CONFIG.breakEvenAtPercent
+    ) {
+      this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
+        stopPrice: position.entry_price,
+        bestPrice
+      }, now);
+    }
+    if (
+      previousMode !== "trailing" &&
+      favorableMovePercent >= PAPER_CONFIG.trailingStartAtPercent
+    ) {
+      this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
+        stopPrice,
+        bestPrice,
+        trailingDistancePercent: PAPER_CONFIG.trailingDistancePercent
+      }, now);
+    }
+
+    return { ...position, best_price: bestPrice, stop_price: stopPrice, stop_mode: stopMode };
+  }
+
+  closePaperPosition(position, now) {
+    const exitPrice = position.stop_price;
+    const direction = position.trade_side === "long" ? 1 : -1;
+    const grossPnlUsd = (exitPrice - position.entry_price) *
+      position.quantity_btc * direction;
+    const outcome = grossPnlUsd < 0 ? "loss" : grossPnlUsd > 0 ? "profit" : "breakeven";
+    const exitReason = position.stop_mode === "trailing"
+      ? "trailing_stop"
+      : position.stop_mode === "breakeven"
+        ? "breakeven_stop"
+        : "initial_stop";
+    const tradeId = `trade:${position.id}`;
+
+    this.sql.exec(
+      `UPDATE paper_positions
+       SET status = 'closed', closed_at = ?, exit_price = ?,
+           exit_reason = ?, realized_pnl_usd = ?
+       WHERE id = ?`,
+      now,
+      exitPrice,
+      exitReason,
+      grossPnlUsd,
+      position.id
+    );
+    this.sql.exec(
+      "UPDATE paper_orders SET status = 'filled', executed_at = ?, updated_at = ? WHERE id = ?",
+      now,
+      now,
+      `stop:${position.id}`
+    );
+    this.sql.exec(
+      `INSERT INTO paper_trades (
+        id, position_id, trade_side, quantity_btc, contract_count, leverage,
+        entry_price, stop_price, exit_price, exit_reason, gross_pnl_usd,
+        outcome, opened_at, closed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      tradeId,
+      position.id,
+      position.trade_side,
+      position.quantity_btc,
+      position.contract_count,
+      position.leverage,
+      position.entry_price,
+      position.stop_price,
+      exitPrice,
+      exitReason,
+      grossPnlUsd,
+      outcome,
+      position.opened_at,
+      now
+    );
+    this.recordPaperEvent("stop_filled", position.level_key, position.id, {
+      exitPrice,
+      grossPnlUsd,
+      outcome,
+      exitReason
+    }, now);
+  }
+
+  recordPaperEvent(eventType, levelKey, positionId, details, now = Date.now()) {
+    this.sql.exec(
+      `INSERT INTO paper_events (event_type, level_key, position_id, details, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      eventType,
+      levelKey,
+      positionId,
+      JSON.stringify(details),
+      now
+    );
+  }
+
+  async refreshPaperLevels() {
+    const now = Date.now();
+    const nowSeconds = Math.floor(now / 1000);
+    const currentCandleStart =
+      Math.floor(nowSeconds / PAPER_CANDLE_SECONDS) * PAPER_CANDLE_SECONDS;
+    const start = currentCandleStart - 24 * 60 * 60;
+    let sourceCandles;
+    try {
+      sourceCandles = await fetchDeltaCandles("15m", start, nowSeconds + 1);
+    } catch (error) {
+      console.error("Paper swing-level refresh request failed", error);
+      return;
+    }
+
+    if (!sourceCandles) {
+      console.error("Unable to refresh paper swing levels from Delta Exchange");
+      return;
+    }
+
+    const candles = sourceCandles.map(candle => ({
+      time: Number(candle.time),
+      open: Number(candle.open),
+      high: Number(candle.high),
+      low: Number(candle.low),
+      close: Number(candle.close),
+      volume: Number(candle.volume)
+    }));
+    if (candles.some(candle =>
+      !Number.isSafeInteger(candle.time) ||
+      ![candle.open, candle.high, candle.low, candle.close, candle.volume]
+        .every(Number.isFinite)
+    )) {
+      console.error("Delta Exchange returned invalid paper strategy candles");
+      return;
+    }
+
+    const completedCandles = candles.filter(candle => candle.time < currentCandleStart);
+    const currentCandle = candles.find(candle => candle.time === currentCandleStart);
+    const swings = findLiquiditySwings(completedCandles, PAPER_CONFIG.pivotLookback);
+    const currentLtp = this.latest?.ltp ?? this.runtime.last_ltp;
+    if (currentLtp === null) {
+      console.error("Cannot arm paper swing levels until a BTCUSD LTP is available");
+      return;
+    }
+    const candidates = [
+      ...swings.highs
+        .filter(swing => swing.status !== "broken" && currentLtp !== null && swing.level > currentLtp)
+        .map(swing => ({ ...swing, tradeSide: "long" })),
+      ...swings.lows
+        .filter(swing => swing.status !== "broken" && currentLtp !== null && swing.level < currentLtp)
+        .map(swing => ({ ...swing, tradeSide: "short" }))
+    ].map(swing => ({
+      ...swing,
+      levelKey: `BTCUSD:15m:14:${swing.side}:${swing.pivotTime}`,
+      orderId: `entry:BTCUSD:15m:14:${swing.side}:${swing.pivotTime}`
+    }));
+    const activeKeys = new Set(candidates.map(swing => swing.levelKey));
+
+    this.state.storage.transactionSync(() => {
+      const pendingOrders = this.sql.exec(
+        "SELECT id, level_key FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
+      ).toArray();
+      for (const order of pendingOrders) {
+        if (activeKeys.has(order.level_key)) continue;
+        this.sql.exec(
+          "UPDATE paper_orders SET status = 'cancelled', updated_at = ? WHERE id = ?",
+          now,
+          order.id
+        );
+        this.recordPaperEvent("entry_cancelled", order.level_key, null, {
+          reason: "Swing is no longer an active breakout level"
+        }, now);
+      }
+
+      for (const swing of candidates) {
+        const inserted = this.sql.exec(
+          `INSERT OR IGNORE INTO paper_orders (
+            id, level_key, order_type, trade_side, order_side, price, status,
+            pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
+            leverage, created_at, updated_at
+          ) VALUES (?, ?, 'entry', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          swing.orderId,
+          swing.levelKey,
+          swing.tradeSide,
+          swing.tradeSide === "long" ? "buy" : "sell",
+          swing.level,
+          swing.pivotTime,
+          swing.zoneTop,
+          swing.zoneBottom,
+          PAPER_CONFIG.positionSizeBtc,
+          Math.round(PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.contractSizeBtc),
+          PAPER_CONFIG.leverage,
+          now,
+          now
+        );
+        if (inserted.rowsWritten > 0) {
+          this.recordPaperEvent("entry_armed", swing.levelKey, null, {
+            side: swing.tradeSide,
+            level: swing.level
+          }, now);
+        }
+      }
+
+      if (currentCandle) {
+        const runtime = this.readRuntime();
+        const sameCandle = runtime.candle_start === currentCandleStart;
+        const candleHigh = sameCandle
+          ? Math.max(runtime.candle_high, currentCandle.high)
+          : currentCandle.high;
+        const candleLow = sameCandle
+          ? Math.min(runtime.candle_low, currentCandle.low)
+          : currentCandle.low;
+        this.sql.exec(
+          `UPDATE paper_runtime
+           SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?,
+               candle_close = ?, last_swing_refresh_at = ?
+           WHERE id = 1`,
+          currentCandleStart,
+          sameCandle ? runtime.candle_open : currentCandle.open,
+          candleHigh,
+          candleLow,
+          this.latest?.ltp ?? currentCandle.close,
+          now
+        );
+      } else {
+        this.sql.exec(
+          "UPDATE paper_runtime SET last_swing_refresh_at = ? WHERE id = 1",
+          now
+        );
+      }
+    });
+    this.runtime = this.readRuntime();
+    this.lastSwingRefreshAt = now;
+  }
+
+  getPaperState() {
+    const ltp = this.latest?.ltp ?? null;
+    const pendingOrders = this.sql.exec(
+      `SELECT * FROM paper_orders
+       WHERE order_type = 'entry' AND status = 'pending'
+       ORDER BY created_at DESC LIMIT 100`
+    ).toArray();
+    const openPositions = this.sql.exec(
+      "SELECT * FROM paper_positions WHERE status = 'open' ORDER BY opened_at DESC"
+    ).toArray().map(position => ({
+      ...position,
+      unrealized_pnl_usd: ltp === null
+        ? null
+        : (ltp - position.entry_price) * position.quantity_btc *
+          (position.trade_side === "long" ? 1 : -1)
+    }));
+    const recentTrades = this.sql.exec(
+      "SELECT * FROM paper_trades ORDER BY closed_at DESC LIMIT 100"
+    ).toArray();
+    const realized = this.sql.exec(
+      "SELECT COALESCE(SUM(gross_pnl_usd), 0) AS total FROM paper_trades"
+    ).toArray()[0];
+    const recentOrders = this.sql.exec(
+      "SELECT * FROM paper_orders ORDER BY created_at DESC LIMIT 100"
+    ).toArray();
+    const recentEvents = this.sql.exec(
+      "SELECT * FROM paper_events ORDER BY created_at DESC LIMIT 50"
+    ).toArray();
+    const realizedPnlUsd = realized.total;
+    const unrealizedPnlUsd = openPositions.reduce(
+      (total, position) => total + (position.unrealized_pnl_usd ?? 0),
+      0
+    );
+    const marginUsedUsd = openPositions.reduce((total, position) => total + position.margin_usd, 0);
+
+    return {
+      mode: "PAPER ONLY",
+      feed: this.socket?.readyState === WebSocket.OPEN ? "connected" : "connecting",
+      symbol: "BTCUSD",
+      ltp,
+      strategy: {
+        ...PAPER_CONFIG,
+        contractCount: Math.round(
+          PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.contractSizeBtc
+        ),
+        entryRules: "Long above swing highs; short below swing lows",
+        fill: "At swing level",
+        stop: "Initial candle extreme; move to entry at +0.50%, then trail 0.50% from best LTP at +0.90%",
+        target: "No fixed target; close the full position when the stop is hit",
+        reentry: "Once per swing level",
+        feesAndFundingIncluded: false
+      },
+      summary: {
+        pendingOrders: pendingOrders.length,
+        openPositions: openPositions.length,
+        realizedPnlUsd,
+        unrealizedPnlUsd,
+        marginUsedUsd
+      },
+      pendingOrders,
+      openPositions,
+      recentTrades,
+      recentOrders,
+      recentEvents
+    };
+  }
+
+  async alarm() {
+    await this.ensureConnected();
+  }
+
+  broadcastLatest() {
     for (const send of this.clients) {
       try {
         send(`data: ${JSON.stringify(this.latest)}\n\n`);
@@ -293,7 +1008,7 @@ export class BtcLtpDurableObject {
 
     this.clients.add(send);
     send(`retry: 3000\n\ndata: ${JSON.stringify(this.latest ?? { symbol: "BTCUSD", status: "connecting" })}\n\n`);
-    this.ensureConnected();
+    this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
 
     request.signal?.addEventListener("abort", () => {
       closed = true;
@@ -315,14 +1030,28 @@ export class BtcLtpDurableObject {
     if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
     this.keepAliveTimer = setInterval(() => {
       if (this.socket?.readyState === WebSocket.OPEN) {
-        this.socket.send(JSON.stringify({ type: "ping" }));
+        try {
+          this.socket.send(JSON.stringify({ type: "ping" }));
+        } catch (error) {
+          console.error("Delta WebSocket keep-alive failed", error);
+          this.scheduleReconnect();
+        }
       }
     }, 30_000);
   }
 
   scheduleReconnect() {
     if (this.reconnectTimer) return;
+    if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
+    this.keepAliveTimer = null;
+    const socket = this.socket;
     this.socket = null;
+    if (
+      socket &&
+      (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+    ) {
+      socket.close();
+    }
     this.reconnectTimer = setTimeout(async () => {
       this.reconnectTimer = null;
       await this.connectWebSocket();
@@ -383,7 +1112,7 @@ const INDEX_HTML = `<!doctype html>
   <main>
     <div class="eyebrow">Delta Exchange</div>
     <h1>BTCUSD Perpetual LTP</h1>
-    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a></nav>
+    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a></nav>
     <p class="ltp" id="ltp">Connecting...</p>
     <div class="meta">
       <span id="mark"></span>
@@ -464,7 +1193,7 @@ const CANDLES_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">Delta Exchange · BTCUSD Perpetual</div>
         <h1>Last 24 hours · 1-minute candles</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a></nav>
       </div>
       <div class="actions">
         <span id="updated" aria-live="polite">Loading candles…</span>
@@ -642,6 +1371,186 @@ const CANDLES_HTML = `<!doctype html>
     loadLiquiditySwings();
     setInterval(loadCandles, 60_000);
     setInterval(loadLiquiditySwings, 60_000);
+  </script>
+</body>
+</html>`;
+
+const PAPER_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BTCUSD Paper Trading</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top, #18324d, #080d14 55%); color: #eef6ff; }
+    main { width: min(1240px, calc(100% - 32px)); margin: 36px auto; padding: 28px; border: 1px solid #ffffff20; border-radius: 20px; background: #0d1624ed; box-shadow: 0 24px 80px #0008; }
+    header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
+    .eyebrow { color: #87a4c2; letter-spacing: .16em; font-size: 13px; text-transform: uppercase; }
+    h1 { margin: 8px 0 0; font-size: clamp(24px, 5vw, 32px); }
+    h2 { margin: 0 0 12px; font-size: 20px; }
+    nav { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; }
+    a { color: #85c7ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .badge { display: inline-flex; gap: 8px; align-items: center; padding: 7px 10px; border: 1px solid #52d9a255; border-radius: 999px; color: #52d9a2; font-size: 12px; font-weight: 700; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .notice { margin: 22px 0; padding: 14px 16px; border: 1px solid #f5b64255; border-radius: 10px; background: #f5b6420d; color: #f5d38b; line-height: 1.5; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 20px 0 28px; }
+    .card { padding: 16px; border: 1px solid #ffffff18; border-radius: 12px; background: #142337; }
+    .label { color: #a9bdd3; font-size: 12px; }
+    .value { margin-top: 8px; font-size: 22px; font-variant-numeric: tabular-nums; }
+    .section { margin-top: 28px; }
+    .table-wrap { overflow: auto; border: 1px solid #ffffff18; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    th, td { padding: 10px 12px; border-bottom: 1px solid #ffffff12; text-align: left; }
+    th { background: #142337; color: #a9bdd3; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+    td.numeric { text-align: right; }
+    .positive { color: #52d9a2; }
+    .negative { color: #ff9a9a; }
+    .muted, .empty { color: #87a4c2; }
+    .empty { padding: 16px; }
+    #error { color: #ff9a9a; }
+    @media (max-width: 600px) { main { padding: 20px 14px; } .value { font-size: 19px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
+        <h1>Paper trading</h1>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a></nav>
+      </div>
+      <span class="badge"><span class="dot"></span>SIMULATION ONLY</span>
+    </header>
+    <div class="notice">
+      No exchange orders are submitted. Strategy: 15-minute liquidity swings with 14 pivot candles;
+      enter at the swing level and use the trigger candle's low/high as the initial stop. At +0.50%,
+      move the stop to entry; at +0.90%, trail 0.50% behind the best LTP. No fixed target: the full
+      position exits by stop. Each level is used once. Size is 0.118 BTC (118 contracts) at 200x.
+      P&amp;L is gross and excludes fees, funding, and slippage.
+    </div>
+    <div id="error" role="status" aria-live="polite"></div>
+    <section class="cards" aria-label="Paper trading summary">
+      <div class="card"><div class="label">BTCUSD LTP</div><div class="value" id="ltp">Connecting…</div></div>
+      <div class="card"><div class="label">Feed</div><div class="value" id="feed">Connecting…</div></div>
+      <div class="card"><div class="label">Pending entries</div><div class="value" id="pending-count">—</div></div>
+      <div class="card"><div class="label">Open positions</div><div class="value" id="open-count">—</div></div>
+      <div class="card"><div class="label">Realized gross P&amp;L</div><div class="value" id="realized">—</div></div>
+      <div class="card"><div class="label">Unrealized gross P&amp;L</div><div class="value" id="unrealized">—</div></div>
+      <div class="card"><div class="label">Estimated margin in use</div><div class="value" id="margin">—</div></div>
+    </section>
+    <section class="section">
+      <h2>Pending entry orders</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Side</th><th>Entry level</th><th>BTC</th><th>Contracts</th><th>Pivot time</th><th>Status</th></tr></thead>
+        <tbody id="pending-orders"></tbody>
+      </table><div class="empty" id="pending-empty" hidden>No pending entry orders.</div></div>
+    </section>
+    <section class="section">
+      <h2>Open positions</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Side</th><th>Entry</th><th>Best LTP</th><th>Stop</th><th>Stop mode</th><th>Mark-to-LTP P&amp;L</th><th>BTC</th><th>Contracts</th><th>Opened</th></tr></thead>
+        <tbody id="positions"></tbody>
+      </table><div class="empty" id="positions-empty" hidden>No open positions.</div></div>
+    </section>
+    <section class="section">
+      <h2>Recent closed trades</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Side</th><th>Entry</th><th>Stop / exit</th><th>Exit reason</th><th>Gross P&amp;L</th><th>Outcome</th><th>Closed</th></tr></thead>
+        <tbody id="trades"></tbody>
+      </table><div class="empty" id="trades-empty" hidden>No closed trades yet.</div></div>
+    </section>
+    <section class="section">
+      <h2>Recent engine events</h2>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Time</th><th>Event</th><th>Level</th><th>Details</th></tr></thead>
+        <tbody id="events"></tbody>
+      </table><div class="empty" id="events-empty" hidden>No engine events yet.</div></div>
+    </section>
+  </main>
+  <script>
+    const formatPrice = value => value == null ? "—" : "$" + Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const formatUsd = value => value == null ? "—" : (Number(value) < 0 ? "-$" : "$") + Math.abs(Number(value)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const formatTime = value => value == null ? "—" : new Date(Number(value)).toLocaleString();
+    const setText = (selector, value) => { document.querySelector(selector).textContent = value; };
+
+    function renderRows(selector, emptySelector, rows, columns, emptyMessage) {
+      const body = document.querySelector(selector);
+      body.replaceChildren();
+      document.querySelector(emptySelector).hidden = rows.length > 0;
+      document.querySelector(emptySelector).textContent = emptyMessage;
+      for (const rowData of rows) {
+        const row = document.createElement("tr");
+        for (const column of columns) {
+          const cell = document.createElement("td");
+          const value = column.value(rowData);
+          cell.textContent = value == null ? "—" : String(value);
+          if (column.numeric) cell.classList.add("numeric");
+          if (column.pnl && Number(value) < 0) cell.classList.add("negative");
+          if (column.pnl && Number(value) >= 0) cell.classList.add("positive");
+          row.append(cell);
+        }
+        body.append(row);
+      }
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch("/api/paper/state", { cache: "no-store" });
+        const state = await response.json();
+        if (!response.ok) throw new Error(state.error || "Could not load paper trading state");
+        document.querySelector("#error").textContent = "";
+        setText("#ltp", formatPrice(state.ltp));
+        setText("#feed", state.feed);
+        setText("#pending-count", String(state.summary.pendingOrders));
+        setText("#open-count", String(state.summary.openPositions));
+        setText("#realized", formatUsd(state.summary.realizedPnlUsd));
+        setText("#unrealized", formatUsd(state.summary.unrealizedPnlUsd));
+        setText("#margin", formatUsd(state.summary.marginUsedUsd));
+
+        renderRows("#pending-orders", "#pending-empty", state.pendingOrders, [
+          { value: row => row.trade_side.toUpperCase() },
+          { value: row => formatPrice(row.price), numeric: true },
+          { value: row => row.quantity_btc, numeric: true },
+          { value: row => row.contract_count, numeric: true },
+          { value: row => formatTime(row.pivot_time * 1000) },
+          { value: row => row.status }
+        ], "No pending entry orders.");
+        renderRows("#positions", "#positions-empty", state.openPositions, [
+          { value: row => row.trade_side.toUpperCase() },
+          { value: row => formatPrice(row.entry_price), numeric: true },
+          { value: row => formatPrice(row.best_price), numeric: true },
+          { value: row => formatPrice(row.stop_price), numeric: true },
+          { value: row => row.stop_mode },
+          { value: row => formatUsd(row.unrealized_pnl_usd), numeric: true, pnl: true },
+          { value: row => row.quantity_btc, numeric: true },
+          { value: row => row.contract_count, numeric: true },
+          { value: row => formatTime(row.opened_at) }
+        ], "No open positions.");
+        renderRows("#trades", "#trades-empty", state.recentTrades, [
+          { value: row => row.trade_side.toUpperCase() },
+          { value: row => formatPrice(row.entry_price), numeric: true },
+          { value: row => formatPrice(row.exit_price), numeric: true },
+          { value: row => row.exit_reason },
+          { value: row => formatUsd(row.gross_pnl_usd), numeric: true, pnl: true },
+          { value: row => row.outcome },
+          { value: row => formatTime(row.closed_at) }
+        ], "No closed trades yet.");
+        renderRows("#events", "#events-empty", state.recentEvents, [
+          { value: row => formatTime(row.created_at) },
+          { value: row => row.event_type },
+          { value: row => row.level_key },
+          { value: row => row.details }
+        ], "No engine events yet.");
+      } catch (error) {
+        document.querySelector("#error").textContent = error.message;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 3000);
   </script>
 </body>
 </html>`;

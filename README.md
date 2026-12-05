@@ -9,9 +9,11 @@ npm install
 npm run dev
 ```
 
-Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, candle JSON is at `/api/candles`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
+Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, and the paper-trading dashboard is at `/paper`. Candle JSON is at `/api/candles`, paper-trading state is at `/api/paper/state`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
 
 The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute. Its liquidity-swings section analyzes the last 24 hours of candles with selectable 1-, 3-, 5-, or 15-minute intervals and 5, 7, or 14 pivot points. The defaults are 15 minutes and 14 pivot points. The swing logic is attributed to LuxAlgo and licensed for noncommercial use under CC BY-NC-SA 4.0.
+
+The paper engine is server-side in the SQLite-backed Durable Object. Opening `/paper` starts the BTCUSD feed and engine; a Durable Object alarm keeps it running after the page is closed. It uses 15-minute candles and 14-pivot liquidity swings, simulates entries at crossed swing levels, and initially sets the stop to the triggering candle's low (long) or high (short). At +0.50% favorable movement, the stop moves to entry; at +0.90%, it trails 0.50% behind the best LTP (reversed for shorts). There is no fixed target; the full position stays open until a stop is hit. Each level is used once. Position size is 0.118 BTC (118 contracts) at 200x leverage. Orders, positions, closed trades, and engine events persist in SQLite. This is paper trading only: no exchange orders are submitted, and displayed gross P&L excludes fees, funding, and slippage.
 
 ## Deploy
 
