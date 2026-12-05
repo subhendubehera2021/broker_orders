@@ -22,11 +22,16 @@ const PAPER_STRATEGIES = Object.freeze([
     refreshIntervalMs: 60_000,
     breakEvenAtPercent: null,
     trailingStartAtPercent: 0.2,
-    trailingDistancePercent: 0.2
+    trailingDistancePercent: 0.2,
+    candleTrailingStartAtPercent: 0.4
   })
 ]);
 const LEGACY_PAPER_STRATEGIES = Object.freeze([
-  Object.freeze({ ...PAPER_STRATEGIES[1], pivotLookback: 7 })
+  Object.freeze({
+    ...PAPER_STRATEGIES[1],
+    pivotLookback: 7,
+    candleTrailingStartAtPercent: undefined
+  })
 ]);
 const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
@@ -723,6 +728,9 @@ export class BtcLtpDurableObject {
         remark TEXT NOT NULL DEFAULT '',
         best_price REAL,
         stop_mode TEXT NOT NULL DEFAULT 'initial',
+        trail_type TEXT NOT NULL DEFAULT 'percent',
+        trail_started_candle INTEGER,
+        last_trail_candle_start INTEGER,
         margin_usd REAL NOT NULL,
         status TEXT NOT NULL,
         opened_at INTEGER NOT NULL,
@@ -776,6 +784,17 @@ export class BtcLtpDurableObject {
       this.sql.exec(
         "ALTER TABLE paper_positions ADD COLUMN stop_mode TEXT NOT NULL DEFAULT 'initial'"
       );
+    }
+    if (!positionColumns.some(column => column.name === "trail_type")) {
+      this.sql.exec(
+        "ALTER TABLE paper_positions ADD COLUMN trail_type TEXT NOT NULL DEFAULT 'percent'"
+      );
+    }
+    if (!positionColumns.some(column => column.name === "trail_started_candle")) {
+      this.sql.exec("ALTER TABLE paper_positions ADD COLUMN trail_started_candle INTEGER");
+    }
+    if (!positionColumns.some(column => column.name === "last_trail_candle_start")) {
+      this.sql.exec("ALTER TABLE paper_positions ADD COLUMN last_trail_candle_start INTEGER");
     }
     this.sql.exec(
       "UPDATE paper_positions SET best_price = entry_price WHERE best_price IS NULL"
@@ -1074,7 +1093,8 @@ export class BtcLtpDurableObject {
       for (const position of this.openPositionCache.values()) {
         const persisted = this.persistedPositionCache.get(position.id);
         const changed = !persisted || [
-          "best_price", "stop_price", "stop_mode"
+          "best_price", "stop_price", "stop_mode",
+          "trail_started_candle", "last_trail_candle_start"
         ].some(field => position[field] !== persisted[field]);
         const lastSnapshotAt = this.lastPositionSnapshotAt.get(position.id) ?? 0;
         if (changed && now - lastSnapshotAt >= POSITION_SNAPSHOT_INTERVAL_MS) {
@@ -1098,11 +1118,15 @@ export class BtcLtpDurableObject {
   persistPositionSnapshot(position, now) {
     const persisted = this.persistedPositionCache.get(position.id);
     this.sql.exec(
-      `UPDATE paper_positions SET best_price = ?, stop_price = ?, stop_mode = ?
+      `UPDATE paper_positions
+       SET best_price = ?, stop_price = ?, stop_mode = ?,
+           trail_started_candle = ?, last_trail_candle_start = ?
        WHERE id = ? AND status = 'open'`,
       position.best_price,
       position.stop_price,
       position.stop_mode,
+      position.trail_started_candle,
+      position.last_trail_candle_start,
       position.id
     );
     if (!persisted || persisted.stop_price !== position.stop_price) {
@@ -1125,6 +1149,13 @@ export class BtcLtpDurableObject {
       const candleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
       const strategyRuntime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
       const hasCurrentCandle = strategyRuntime.candle_start === candleStart;
+      const completedCandle = !hasCurrentCandle && strategyRuntime.candle_start !== null
+        ? {
+            time: strategyRuntime.candle_start,
+            high: strategyRuntime.candle_high,
+            low: strategyRuntime.candle_low
+          }
+        : null;
       const candle = hasCurrentCandle
         ? {
             open: strategyRuntime.candle_open,
@@ -1133,7 +1164,11 @@ export class BtcLtpDurableObject {
             close: ltp
           }
         : { open: ltp, high: ltp, low: ltp, close: ltp };
-      candlesByStrategy.set(paperStrategyKey(strategy), { candleStart, candle });
+      candlesByStrategy.set(paperStrategyKey(strategy), {
+        candleStart,
+        candle,
+        completedCandle
+      });
     }
     const previousLtp = this.lastPaperLtp;
 
@@ -1162,7 +1197,15 @@ export class BtcLtpDurableObject {
           `Unknown paper strategy on position ${position.id}: ${position.resolution}/${position.pivot_lookback}`
         );
       }
-      const managedPosition = this.managePaperStop(position, ltp, now, strategy);
+      const positionCandle = candlesByStrategy.get(paperStrategyKey(strategy));
+      const managedPosition = this.managePaperStop(
+        position,
+        ltp,
+        now,
+        strategy,
+        positionCandle.candleStart,
+        positionCandle.completedCandle
+      );
       const stopped = managedPosition.trade_side === "long"
         ? ltp <= managedPosition.stop_price
         : ltp >= managedPosition.stop_price;
@@ -1235,6 +1278,9 @@ export class BtcLtpDurableObject {
       PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.contractSizeBtc
     );
     const marginUsd = order.price * PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.leverage;
+    const trailType = strategy.candleTrailingStartAtPercent === undefined
+      ? "percent"
+      : "candle";
     this.state.storage.transactionSync(() => {
       this.sql.exec(
         `UPDATE paper_orders
@@ -1249,8 +1295,9 @@ export class BtcLtpDurableObject {
         `INSERT INTO paper_positions (
           id, level_key, entry_order_id, trade_side, remark, resolution, pivot_lookback,
           quantity_btc, contract_count, leverage, entry_price, stop_price, best_price,
-          stop_mode, margin_usd, status, opened_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
+          stop_mode, trail_type, trail_started_candle, last_trail_candle_start,
+          margin_usd, status, opened_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, NULL, NULL, ?, 'open', ?)`,
         positionId,
         order.level_key,
         order.id,
@@ -1264,6 +1311,7 @@ export class BtcLtpDurableObject {
         order.price,
         stopPrice,
         order.price,
+        trailType,
         marginUsd,
         now
       );
@@ -1314,6 +1362,9 @@ export class BtcLtpDurableObject {
       stop_price: stopPrice,
       best_price: order.price,
       stop_mode: "initial",
+      trail_type: trailType,
+      trail_started_candle: null,
+      last_trail_candle_start: null,
       margin_usd: marginUsd,
       status: "open",
       opened_at: now
@@ -1324,7 +1375,62 @@ export class BtcLtpDurableObject {
     this.lastPositionSnapshotAt.set(positionId, now);
   }
 
-  managePaperStop(position, ltp, now, strategy) {
+  applyCompletedCandleToPosition(position, candle) {
+    if (
+      position.trail_type !== "candle" ||
+      position.stop_mode !== "candle_trailing" ||
+      position.trail_started_candle === null ||
+      candle.time < position.trail_started_candle ||
+      (position.last_trail_candle_start !== null &&
+        candle.time <= position.last_trail_candle_start)
+    ) {
+      return position;
+    }
+
+    const isLong = position.trade_side === "long";
+    const stopPrice = isLong
+      ? Math.max(position.stop_price, candle.low)
+      : Math.min(position.stop_price, candle.high);
+    return {
+      ...position,
+      stop_price: stopPrice,
+      last_trail_candle_start: candle.time
+    };
+  }
+
+  applyCompletedCandleTrail(strategy, completedCandles, now) {
+    if (strategy.candleTrailingStartAtPercent === undefined) return;
+
+    const candles = [...completedCandles].sort((left, right) => left.time - right.time);
+    for (const position of [...this.openPositionCache.values()]) {
+      if (
+        position.resolution !== strategy.resolution ||
+        position.pivot_lookback !== strategy.pivotLookback ||
+        position.trail_type !== "candle"
+      ) {
+        continue;
+      }
+
+      let updatedPosition = position;
+      for (const candle of candles) {
+        updatedPosition = this.applyCompletedCandleToPosition(updatedPosition, candle);
+      }
+      if (updatedPosition === position) continue;
+
+      const currentLtp = this.latest?.ltp;
+      const stopped = currentLtp !== null && currentLtp !== undefined &&
+        (updatedPosition.trade_side === "long"
+          ? currentLtp <= updatedPosition.stop_price
+          : currentLtp >= updatedPosition.stop_price);
+      if (stopped) {
+        this.closePaperPosition(updatedPosition, now);
+      } else {
+        this.openPositionCache.set(updatedPosition.id, updatedPosition);
+      }
+    }
+  }
+
+  managePaperStop(position, ltp, now, strategy, candleStart, completedCandle) {
     const previousBestPrice = position.best_price ?? position.entry_price;
     const isLong = position.trade_side === "long";
     const bestPrice = isLong
@@ -1332,53 +1438,88 @@ export class BtcLtpDurableObject {
       : Math.min(previousBestPrice, ltp);
     const favorableMovePercent =
       (bestPrice - position.entry_price) / position.entry_price * (isLong ? 100 : -100);
-    const breakEvenReached = strategy.breakEvenAtPercent !== null &&
+    const usesCandleTrail = position.trail_type === "candle";
+    const breakEvenReached = !usesCandleTrail &&
+      strategy.breakEvenAtPercent !== null &&
       favorableMovePercent + 1e-9 >= strategy.breakEvenAtPercent;
-    const trailingReached =
-      favorableMovePercent + 1e-9 >= strategy.trailingStartAtPercent;
+    const trailingReached = favorableMovePercent + 1e-9 >= (
+      usesCandleTrail
+        ? strategy.candleTrailingStartAtPercent
+        : strategy.trailingStartAtPercent
+    );
     const previousMode = position.stop_mode;
     let stopMode = previousMode;
     let stopPrice = position.stop_price;
+    let trailStartedCandle = position.trail_started_candle;
+    let lastTrailCandleStart = position.last_trail_candle_start;
 
-    if (stopMode === "initial" && breakEvenReached) {
-      stopMode = "breakeven";
-      stopPrice = isLong
-        ? Math.max(stopPrice, position.entry_price)
-        : Math.min(stopPrice, position.entry_price);
-    }
+    if (usesCandleTrail) {
+      if (stopMode !== "candle_trailing" && trailingReached) {
+        stopMode = "candle_trailing";
+        trailStartedCandle = candleStart;
+      } else if (position.stop_mode === "candle_trailing" && completedCandle) {
+        const updatedPosition = this.applyCompletedCandleToPosition({
+          ...position,
+          best_price: bestPrice,
+          stop_price: stopPrice,
+          trail_started_candle: trailStartedCandle,
+          last_trail_candle_start: lastTrailCandleStart
+        }, completedCandle);
+        stopPrice = updatedPosition.stop_price;
+        lastTrailCandleStart = updatedPosition.last_trail_candle_start;
+      }
+    } else {
+      if (stopMode === "initial" && breakEvenReached) {
+        stopMode = "breakeven";
+        stopPrice = isLong
+          ? Math.max(stopPrice, position.entry_price)
+          : Math.min(stopPrice, position.entry_price);
+      }
 
-    if (trailingReached) {
-      stopMode = "trailing";
-      const trailDistance = strategy.trailingDistancePercent / 100;
-      const trailingStop = isLong
-        ? bestPrice * (1 - trailDistance)
-        : bestPrice * (1 + trailDistance);
-      stopPrice = isLong
-        ? Math.max(stopPrice, trailingStop)
-        : Math.min(stopPrice, trailingStop);
+      if (trailingReached) {
+        stopMode = "trailing";
+        const trailDistance = strategy.trailingDistancePercent / 100;
+        const trailingStop = isLong
+          ? bestPrice * (1 - trailDistance)
+          : bestPrice * (1 + trailDistance);
+        stopPrice = isLong
+          ? Math.max(stopPrice, trailingStop)
+          : Math.min(stopPrice, trailingStop);
+      }
     }
 
     const bestChanged = bestPrice !== position.best_price;
     const stopChanged = stopPrice !== position.stop_price;
     const modeChanged = stopMode !== previousMode;
-    if (!bestChanged && !stopChanged && !modeChanged) return position;
+    const trailStateChanged =
+      trailStartedCandle !== position.trail_started_candle ||
+      lastTrailCandleStart !== position.last_trail_candle_start;
+    if (!bestChanged && !stopChanged && !modeChanged && !trailStateChanged) return position;
 
     const managedPosition = {
       ...position,
       best_price: bestPrice,
       stop_price: stopPrice,
-      stop_mode: stopMode
+      stop_mode: stopMode,
+      trail_started_candle: trailStartedCandle,
+      last_trail_candle_start: lastTrailCandleStart
     };
     if (modeChanged) {
       this.state.storage.transactionSync(() => {
         this.persistPositionSnapshot(managedPosition, now);
-        if (previousMode === "initial" && breakEvenReached) {
+        if (usesCandleTrail && modeChanged) {
+          this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
+            trailingStartAtPercent: strategy.candleTrailingStartAtPercent,
+            trailingMode: "completed_1m_candle",
+            candleStart
+          }, now);
+        } else if (previousMode === "initial" && breakEvenReached) {
           this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
             stopPrice: position.entry_price,
             bestPrice
           }, now);
         }
-        if (previousMode !== "trailing" && trailingReached) {
+        if (!usesCandleTrail && previousMode !== "trailing" && trailingReached) {
           this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
             stopPrice,
             bestPrice,
@@ -1410,11 +1551,14 @@ export class BtcLtpDurableObject {
       this.sql.exec(
         `UPDATE paper_positions
          SET status = 'closed', best_price = ?, stop_price = ?, stop_mode = ?,
+             trail_started_candle = ?, last_trail_candle_start = ?,
              closed_at = ?, exit_price = ?, exit_reason = ?, realized_pnl_usd = ?
          WHERE id = ?`,
         position.best_price,
         position.stop_price,
         position.stop_mode,
+        position.trail_started_candle,
+        position.last_trail_candle_start,
         now,
         exitPrice,
         exitReason,
@@ -1422,7 +1566,10 @@ export class BtcLtpDurableObject {
         position.id
       );
       this.sql.exec(
-        "UPDATE paper_orders SET status = 'filled', executed_at = ?, updated_at = ? WHERE id = ?",
+        `UPDATE paper_orders
+         SET status = 'filled', price = ?, executed_at = ?, updated_at = ?
+         WHERE id = ?`,
+        position.stop_price,
         now,
         now,
         `stop:${position.id}`
@@ -1681,6 +1828,7 @@ export class BtcLtpDurableObject {
     for (const order of activeOrders) {
       this.pendingEntryCache.set(order.id, order);
     }
+    this.applyCompletedCandleTrail(strategy, completedCandles, now);
     this.broadcastPaperState();
   }
 
@@ -1738,8 +1886,12 @@ export class BtcLtpDurableObject {
             `side_${Number.parseInt(strategy.resolution, 10)}_${strategy.pivotLookback}`,
           refreshIntervalSeconds: strategy.refreshIntervalMs / 1000,
           breakEvenAtPercent: strategy.breakEvenAtPercent,
-          trailingStartAtPercent: strategy.trailingStartAtPercent,
-          trailingDistancePercent: strategy.trailingDistancePercent
+          trailingStartAtPercent:
+            strategy.candleTrailingStartAtPercent ?? strategy.trailingStartAtPercent,
+          trailingDistancePercent: strategy.candleTrailingStartAtPercent === undefined
+            ? strategy.trailingDistancePercent
+            : null,
+          candleTrailingStartAtPercent: strategy.candleTrailingStartAtPercent ?? null
         })),
         target: "No fixed target; close the full position when the stop is hit",
         sizePerSignal: "0.118 BTC for each setup signal; positions may overlap",
@@ -2255,8 +2407,9 @@ const PAPER_HTML = `<!doctype html>
     <div class="notice">
       No exchange orders are submitted. Two independent setups run: 15-minute/14-pivot uses the
       trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
-      best LTP after +0.90%; 1-minute/14-pivot uses its trigger candle's low/high and trails 0.20%
-      from best LTP after +0.20%. Only the latest unbroken high and low per setup remain pending;
+      best LTP after +0.90%; new 1-minute/14-pivot positions use their trigger candle's low/high as
+      the initial stop, then after +0.40% trail by each completed 1-minute candle's low (long) or
+      high (short), only tightening the stop. Only the latest unbroken high and low per setup remain pending;
       older pending entries are canceled. Existing positions continue independently. There is no
       fixed target; each full position exits by its stop. Each signal uses 0.118 BTC (118 contracts)
       at 200x, so the two setups may overlap.
