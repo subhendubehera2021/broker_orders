@@ -5,6 +5,10 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/api/candles") {
+      return getCandles();
+    }
+
     if (url.pathname === "/api/ltp") {
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + "/ltp", request));
@@ -15,7 +19,7 @@ export default {
       return stub.fetch(new Request(url.origin + "/events", request));
     }
 
-    return new Response(INDEX_HTML, {
+    return new Response(url.pathname === "/candles" ? CANDLES_HTML : INDEX_HTML, {
       headers: {
         "content-type": "text/html;charset=UTF-8",
         "cache-control": "no-store"
@@ -23,6 +27,51 @@ export default {
     });
   }
 };
+
+async function getCandles() {
+  const end = Math.floor(Date.now() / 60_000) * 60;
+  const start = end - 24 * 60 * 60;
+  const params = new URLSearchParams({
+    resolution: "1m",
+    symbol: "BTCUSD",
+    start: String(start),
+    end: String(end)
+  });
+  const response = await fetch(`${DELTA_API}/v2/history/candles?${params}`, {
+    headers: {
+      accept: "application/json",
+      "user-agent": "btc-ltp-dashboard/1.0"
+    }
+  });
+
+  if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
+    return jsonResponse(
+      { error: "Delta Exchange did not return candle data" },
+      502
+    );
+  }
+
+  const body = await response.json();
+
+  if (!body.success || !Array.isArray(body.result)) {
+    return jsonResponse(
+      { error: "Unable to load BTCUSD candle history from Delta Exchange" },
+      502
+    );
+  }
+
+  const candles = body.result
+    .filter(candle => Number(candle.time) >= start && Number(candle.time) < end)
+    .sort((left, right) => Number(left.time) - Number(right.time));
+
+  return jsonResponse({
+    symbol: "BTCUSD",
+    resolution: "1m",
+    start,
+    end,
+    candles
+  });
+}
 
 export class BtcLtpDurableObject {
   constructor(state) {
@@ -234,8 +283,9 @@ function toIsoTimestamp(value) {
   return timestamp === null ? null : new Date(timestamp / 1000).toISOString();
 }
 
-function jsonResponse(value) {
+function jsonResponse(value, status = 200) {
   return new Response(JSON.stringify(value), {
+    status,
     headers: {
       "content-type": "application/json; charset=UTF-8",
       "cache-control": "no-store"
@@ -267,6 +317,7 @@ const INDEX_HTML = `<!doctype html>
   <main>
     <div class="eyebrow">Delta Exchange</div>
     <h1>BTCUSD Perpetual LTP</h1>
+    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a></nav>
     <p class="ltp" id="ltp">Connecting...</p>
     <div class="meta">
       <span id="mark"></span>
@@ -299,6 +350,110 @@ const INDEX_HTML = `<!doctype html>
       status.textContent = "Reconnecting";
       dot.classList.remove("live");
     };
+  </script>
+</body>
+</html>`;
+
+const CANDLES_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BTCUSD 1-minute candles</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top, #18324d, #080d14 55%); color: #eef6ff; }
+    main { width: min(1120px, calc(100% - 32px)); margin: 40px auto; padding: 28px; border: 1px solid #ffffff20; border-radius: 20px; background: #0d1624ed; box-shadow: 0 24px 80px #0008; }
+    header { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; justify-content: space-between; margin-bottom: 20px; }
+    .eyebrow { color: #87a4c2; letter-spacing: .16em; font-size: 13px; text-transform: uppercase; }
+    h1 { margin: 8px 0 0; font-size: clamp(22px, 5vw, 30px); }
+    nav { display: flex; gap: 16px; margin-top: 18px; }
+    a { color: #85c7ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .actions { display: flex; align-items: center; gap: 14px; color: #a9bdd3; font-size: 13px; }
+    button { border: 1px solid #ffffff30; border-radius: 8px; padding: 9px 13px; background: #18324d; color: #eef6ff; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    .table-wrap { max-height: 72vh; overflow: auto; border: 1px solid #ffffff18; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    th, td { padding: 11px 14px; border-bottom: 1px solid #ffffff12; text-align: right; }
+    th { position: sticky; top: 0; z-index: 1; background: #142337; color: #a9bdd3; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+    th:first-child, td:first-child { text-align: left; }
+    tbody tr:hover { background: #ffffff09; }
+    #message { padding: 16px; color: #a9bdd3; }
+    #message.error { color: #ff9a9a; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">Delta Exchange · BTCUSD Perpetual</div>
+        <h1>Last 24 hours · 1-minute candles</h1>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a></nav>
+      </div>
+      <div class="actions">
+        <span id="updated" aria-live="polite">Loading candles…</span>
+        <button id="refresh" type="button">Refresh</button>
+      </div>
+    </header>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr></thead>
+        <tbody id="candles"></tbody>
+      </table>
+      <div id="message" hidden></div>
+    </div>
+  </main>
+  <script>
+    const body = document.querySelector("#candles");
+    const message = document.querySelector("#message");
+    const updated = document.querySelector("#updated");
+    const refresh = document.querySelector("#refresh");
+
+    async function loadCandles() {
+      refresh.disabled = true;
+      updated.textContent = "Loading candles…";
+      message.hidden = true;
+
+      try {
+        const response = await fetch("/api/candles", { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load candle history");
+
+        body.replaceChildren();
+        for (const candle of result.candles.slice().reverse()) {
+          const row = document.createElement("tr");
+          const values = [
+            new Date(Number(candle.time) * 1000).toLocaleString(),
+            Number(candle.open).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            Number(candle.high).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            Number(candle.low).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            Number(candle.close).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            Number(candle.volume).toLocaleString(undefined, { maximumFractionDigits: 4 })
+          ];
+          for (const value of values) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+          }
+          body.append(row);
+        }
+
+        updated.textContent = result.candles.length + " candles · Updated " + new Date().toLocaleTimeString();
+      } catch (error) {
+        message.textContent = error.message;
+        message.classList.add("error");
+        message.hidden = false;
+        updated.textContent = "Update failed";
+      } finally {
+        refresh.disabled = false;
+      }
+    }
+
+    refresh.addEventListener("click", loadCandles);
+    loadCandles();
+    setInterval(loadCandles, 60_000);
   </script>
 </body>
 </html>`;

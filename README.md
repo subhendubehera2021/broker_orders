@@ -9,7 +9,9 @@ npm install
 npm run dev
 ```
 
-Open the local URL shown by Wrangler. The UI is available at `/`, live JSON at `/api/ltp`, and the SSE stream at `/events`.
+Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, candle JSON is at `/api/candles`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
+
+The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute.
 
 ## Deploy
 
