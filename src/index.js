@@ -16,6 +16,11 @@ const PAPER_CANDLE_SECONDS = 15 * 60;
 const PAPER_REFRESH_MS = 15 * 60_000;
 const PAPER_ALARM_MS = 30_000;
 
+function paperTradeRemark(side) {
+  const minutes = Number.parseInt(PAPER_CONFIG.resolution, 10);
+  return `${side}_${minutes}_${PAPER_CONFIG.pivotLookback}`;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -205,6 +210,8 @@ export class BtcLtpDurableObject {
   }
 
   initializeDatabase() {
+    const remarkMinute = String(Number.parseInt(PAPER_CONFIG.resolution, 10));
+    const remarkPivot = String(PAPER_CONFIG.pivotLookback);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_runtime (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         last_ltp REAL,
@@ -225,6 +232,7 @@ export class BtcLtpDurableObject {
         order_type TEXT NOT NULL,
         trade_side TEXT NOT NULL,
         order_side TEXT NOT NULL,
+        remark TEXT NOT NULL DEFAULT '',
         price REAL NOT NULL,
         status TEXT NOT NULL,
         pivot_time INTEGER NOT NULL,
@@ -242,6 +250,24 @@ export class BtcLtpDurableObject {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS paper_orders_status_idx ON paper_orders (order_type, status)"
     );
+    const orderColumns = this.sql.exec("PRAGMA table_info(paper_orders)").toArray();
+    if (!orderColumns.some(column => column.name === "remark")) {
+      this.sql.exec("ALTER TABLE paper_orders ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
+    }
+    this.sql.exec(
+      `UPDATE paper_orders SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = ''`,
+      remarkMinute,
+      remarkPivot
+    );
+    this.sql.exec(
+      `UPDATE paper_orders SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = lower(trade_side) || '_' || ? || '_' || ?`,
+      remarkMinute,
+      remarkPivot,
+      `${remarkMinute}.0`,
+      `${remarkPivot}.0`
+    );
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_positions (
         id TEXT PRIMARY KEY,
         level_key TEXT NOT NULL UNIQUE,
@@ -252,6 +278,7 @@ export class BtcLtpDurableObject {
         leverage REAL NOT NULL,
         entry_price REAL NOT NULL,
         stop_price REAL NOT NULL,
+        remark TEXT NOT NULL DEFAULT '',
         best_price REAL,
         stop_mode TEXT NOT NULL DEFAULT 'initial',
         margin_usd REAL NOT NULL,
@@ -265,10 +292,16 @@ export class BtcLtpDurableObject {
     this.sql.exec(
       "CREATE INDEX IF NOT EXISTS paper_positions_status_idx ON paper_positions (status)"
     );
+    const positionColumnsBeforeRemark =
+      this.sql.exec("PRAGMA table_info(paper_positions)").toArray();
+    if (!positionColumnsBeforeRemark.some(column => column.name === "remark")) {
+      this.sql.exec("ALTER TABLE paper_positions ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_trades (
         id TEXT PRIMARY KEY,
         position_id TEXT NOT NULL UNIQUE,
         trade_side TEXT NOT NULL,
+        remark TEXT NOT NULL DEFAULT '',
         quantity_btc REAL NOT NULL,
         contract_count INTEGER NOT NULL,
         leverage REAL NOT NULL,
@@ -307,6 +340,37 @@ export class BtcLtpDurableObject {
         "ALTER TABLE paper_trades ADD COLUMN exit_reason TEXT NOT NULL DEFAULT 'stop_loss'"
       );
     }
+    if (!tradeColumns.some(column => column.name === "remark")) {
+      this.sql.exec("ALTER TABLE paper_trades ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
+    }
+    this.sql.exec(
+      `UPDATE paper_positions SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = ''`,
+      remarkMinute,
+      remarkPivot
+    );
+    this.sql.exec(
+      `UPDATE paper_trades SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = ''`,
+      remarkMinute,
+      remarkPivot
+    );
+    this.sql.exec(
+      `UPDATE paper_positions SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = lower(trade_side) || '_' || ? || '_' || ?`,
+      remarkMinute,
+      remarkPivot,
+      `${remarkMinute}.0`,
+      `${remarkPivot}.0`
+    );
+    this.sql.exec(
+      `UPDATE paper_trades SET remark = lower(trade_side) || '_' || ? || '_' || ?
+       WHERE remark = lower(trade_side) || '_' || ? || '_' || ?`,
+      remarkMinute,
+      remarkPivot,
+      `${remarkMinute}.0`,
+      `${remarkPivot}.0`
+    );
   }
 
   readRuntime() {
@@ -579,13 +643,14 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_positions (
-        id, level_key, entry_order_id, trade_side, quantity_btc, contract_count,
+        id, level_key, entry_order_id, trade_side, remark, quantity_btc, contract_count,
         leverage, entry_price, stop_price, best_price, stop_mode, margin_usd, status, opened_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
       positionId,
       order.level_key,
       order.id,
       order.trade_side,
+      order.remark || paperTradeRemark(order.trade_side),
       PAPER_CONFIG.positionSizeBtc,
       contractCount,
       PAPER_CONFIG.leverage,
@@ -597,14 +662,15 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_orders (
-        id, level_key, order_type, trade_side, order_side, price, status,
+        id, level_key, order_type, trade_side, order_side, remark, price, status,
         pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
         leverage, position_id, created_at, updated_at
-      ) VALUES (?, ?, 'stop', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, 'stop', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `stop:${positionId}`,
       order.level_key,
       order.trade_side,
       order.trade_side === "long" ? "sell" : "buy",
+      order.remark || paperTradeRemark(order.trade_side),
       stopPrice,
       order.pivot_time,
       order.zone_top,
@@ -735,13 +801,14 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_trades (
-        id, position_id, trade_side, quantity_btc, contract_count, leverage,
+        id, position_id, trade_side, remark, quantity_btc, contract_count, leverage,
         entry_price, stop_price, exit_price, exit_reason, gross_pnl_usd,
         outcome, opened_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       tradeId,
       position.id,
       position.trade_side,
+      position.remark || paperTradeRemark(position.trade_side),
       position.quantity_btc,
       position.contract_count,
       position.leverage,
@@ -851,14 +918,15 @@ export class BtcLtpDurableObject {
       for (const swing of candidates) {
         const inserted = this.sql.exec(
           `INSERT OR IGNORE INTO paper_orders (
-            id, level_key, order_type, trade_side, order_side, price, status,
+            id, level_key, order_type, trade_side, order_side, remark, price, status,
             pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
             leverage, created_at, updated_at
-          ) VALUES (?, ?, 'entry', ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, 'entry', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
           swing.orderId,
           swing.levelKey,
           swing.tradeSide,
           swing.tradeSide === "long" ? "buy" : "sell",
+          paperTradeRemark(swing.tradeSide),
           swing.level,
           swing.pivotTime,
           swing.zoneTop,
@@ -1444,21 +1512,21 @@ const PAPER_HTML = `<!doctype html>
     <section class="section">
       <h2>Pending entry orders</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Side</th><th>Entry level</th><th>BTC</th><th>Contracts</th><th>Pivot time</th><th>Status</th></tr></thead>
+        <thead><tr><th>Side</th><th>Remark</th><th>Entry level</th><th>BTC</th><th>Contracts</th><th>Pivot time</th><th>Status</th></tr></thead>
         <tbody id="pending-orders"></tbody>
       </table><div class="empty" id="pending-empty" hidden>No pending entry orders.</div></div>
     </section>
     <section class="section">
       <h2>Open positions</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Side</th><th>Entry</th><th>Best LTP</th><th>Stop</th><th>Stop mode</th><th>Mark-to-LTP P&amp;L</th><th>BTC</th><th>Contracts</th><th>Opened</th></tr></thead>
+        <thead><tr><th>Side</th><th>Remark</th><th>Entry</th><th>Best LTP</th><th>Stop</th><th>Stop mode</th><th>Mark-to-LTP P&amp;L</th><th>BTC</th><th>Contracts</th><th>Opened</th></tr></thead>
         <tbody id="positions"></tbody>
       </table><div class="empty" id="positions-empty" hidden>No open positions.</div></div>
     </section>
     <section class="section">
       <h2>Recent closed trades</h2>
       <div class="table-wrap"><table>
-        <thead><tr><th>Side</th><th>Entry</th><th>Stop / exit</th><th>Exit reason</th><th>Gross P&amp;L</th><th>Outcome</th><th>Closed</th></tr></thead>
+        <thead><tr><th>Side</th><th>Remark</th><th>Entry</th><th>Stop / exit</th><th>Exit reason</th><th>Gross P&amp;L</th><th>Outcome</th><th>Closed</th></tr></thead>
         <tbody id="trades"></tbody>
       </table><div class="empty" id="trades-empty" hidden>No closed trades yet.</div></div>
     </section>
@@ -1512,6 +1580,7 @@ const PAPER_HTML = `<!doctype html>
 
         renderRows("#pending-orders", "#pending-empty", state.pendingOrders, [
           { value: row => row.trade_side.toUpperCase() },
+          { value: row => row.remark },
           { value: row => formatPrice(row.price), numeric: true },
           { value: row => row.quantity_btc, numeric: true },
           { value: row => row.contract_count, numeric: true },
@@ -1520,6 +1589,7 @@ const PAPER_HTML = `<!doctype html>
         ], "No pending entry orders.");
         renderRows("#positions", "#positions-empty", state.openPositions, [
           { value: row => row.trade_side.toUpperCase() },
+          { value: row => row.remark },
           { value: row => formatPrice(row.entry_price), numeric: true },
           { value: row => formatPrice(row.best_price), numeric: true },
           { value: row => formatPrice(row.stop_price), numeric: true },
@@ -1531,6 +1601,7 @@ const PAPER_HTML = `<!doctype html>
         ], "No open positions.");
         renderRows("#trades", "#trades-empty", state.recentTrades, [
           { value: row => row.trade_side.toUpperCase() },
+          { value: row => row.remark },
           { value: row => formatPrice(row.entry_price), numeric: true },
           { value: row => formatPrice(row.exit_price), numeric: true },
           { value: row => row.exit_reason },
