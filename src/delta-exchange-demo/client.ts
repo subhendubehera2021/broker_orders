@@ -1,0 +1,132 @@
+import { createHmac } from "node:crypto";
+
+const API_BASE_URL = "https://cdn-ind.testnet.deltaex.org";
+const PLACE_ORDER_PATH = "/v2/orders";
+
+export interface DeltaDemoCreateOrderInput {
+  product_id: number;
+  size: number;
+  side: "buy" | "sell";
+  order_type: "limit_order" | "market_order";
+  product_symbol?: string;
+  limit_price?: string;
+  stop_order_type?: "stop_loss_order" | "take_profit_order";
+  stop_price?: string;
+  trail_amount?: string;
+  stop_trigger_method?: "mark_price" | "last_traded_price" | "spot_price";
+  bracket_stop_trigger_method?: "mark_price" | "last_traded_price" | "spot_price";
+  bracket_stop_loss_limit_price?: string;
+  bracket_stop_loss_price?: string;
+  bracket_trail_amount?: string;
+  bracket_take_profit_limit_price?: string;
+  bracket_take_profit_price?: string;
+  time_in_force?: "gtc" | "ioc";
+  mmp?: "disabled" | "mmp1" | "mmp2" | "mmp3" | "mmp4" | "mmp5";
+  post_only?: boolean;
+  reduce_only?: boolean;
+  client_order_id?: string;
+  cancel_orders_accepted?: boolean;
+}
+
+export class DeltaExchangeDemoError extends Error {
+  constructor(
+    message: string,
+    readonly statusCode: number,
+    readonly upstreamCode?: string,
+  ) {
+    super(message);
+    this.name = "DeltaExchangeDemoError";
+  }
+}
+
+export class DeltaExchangeDemoClient {
+  constructor(
+    private readonly options: {
+      apiKey: string;
+      apiSecret: string;
+      requestTimeoutMs: number;
+    },
+    private readonly fetchImpl: typeof fetch = fetch,
+  ) {
+    if (!options.apiKey.trim() || !options.apiSecret.trim()) {
+      throw new Error("Delta Demo API key and secret must be configured");
+    }
+    if (!Number.isSafeInteger(options.requestTimeoutMs) || options.requestTimeoutMs < 1) {
+      throw new Error("Delta Demo requestTimeoutMs must be a positive integer");
+    }
+  }
+
+  async placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>> {
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const payload = JSON.stringify(order);
+    const signature = createHmac("sha256", this.options.apiSecret)
+      .update(`POST${timestamp}${PLACE_ORDER_PATH}${payload}`)
+      .digest("hex");
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${API_BASE_URL}${PLACE_ORDER_PATH}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "broker-orders-api",
+          "api-key": this.options.apiKey,
+          timestamp,
+          signature,
+        },
+        body: payload,
+        signal: AbortSignal.timeout(this.options.requestTimeoutMs),
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") {
+        throw new DeltaExchangeDemoError("Delta Exchange Demo request timed out", 504);
+      }
+      throw new DeltaExchangeDemoError("Unable to reach Delta Exchange Demo", 503);
+    }
+
+    let responseBody: unknown;
+    try {
+      responseBody = await response.json();
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        throw new DeltaExchangeDemoError("Delta Exchange Demo returned an invalid response", 502);
+      }
+      throw error;
+    }
+
+    if (!isRecord(responseBody)) {
+      throw new DeltaExchangeDemoError("Delta Exchange Demo returned an invalid response", 502);
+    }
+
+    if (!response.ok || responseBody.success === false) {
+      const error = isRecord(responseBody.error) ? responseBody.error : undefined;
+      const codeValue = error?.code;
+      const code =
+        typeof codeValue === "string" || typeof codeValue === "number"
+          ? String(codeValue)
+          : undefined;
+      const message =
+        typeof error?.message === "string"
+          ? sanitizeMessage(error.message)
+          : undefined;
+      const statusCode = response.ok ? 400 : response.status;
+      throw new DeltaExchangeDemoError(
+        `Delta Exchange Demo rejected the order${code ? ` (${code})` : ""}${message ? `: ${message}` : ""}`,
+        statusCode,
+        code,
+      );
+    }
+
+    return responseBody;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeMessage(value: string): string | undefined {
+  const message = value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return message ? message.slice(0, 300) : undefined;
+}

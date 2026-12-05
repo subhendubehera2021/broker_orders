@@ -1,0 +1,133 @@
+import type { FastifyInstance } from "fastify";
+import type { AppConfig } from "../config.js";
+import { errorResponseSchema, validateApiKey } from "../http-utils.js";
+import {
+  DeltaExchangeDemoError,
+  type DeltaDemoCreateOrderInput,
+} from "./client.js";
+
+const decimalString = {
+  type: "string",
+  pattern: "^[0-9]+(?:\\.[0-9]+)?$",
+  minLength: 1,
+  maxLength: 32,
+};
+
+const orderProperties = {
+  product_id: { type: "integer", minimum: 1 },
+  product_symbol: { type: "string", minLength: 1, maxLength: 64 },
+  size: { type: "integer", minimum: 1 },
+  side: { type: "string", enum: ["buy", "sell"] },
+  order_type: { type: "string", enum: ["limit_order", "market_order"] },
+  limit_price: decimalString,
+  stop_order_type: { type: "string", enum: ["stop_loss_order", "take_profit_order"] },
+  stop_price: decimalString,
+  trail_amount: decimalString,
+  stop_trigger_method: {
+    type: "string",
+    enum: ["mark_price", "last_traded_price", "spot_price"],
+  },
+  bracket_stop_trigger_method: {
+    type: "string",
+    enum: ["mark_price", "last_traded_price", "spot_price"],
+  },
+  bracket_stop_loss_limit_price: decimalString,
+  bracket_stop_loss_price: decimalString,
+  bracket_trail_amount: decimalString,
+  bracket_take_profit_limit_price: decimalString,
+  bracket_take_profit_price: decimalString,
+  time_in_force: { type: "string", enum: ["gtc", "ioc"] },
+  mmp: { type: "string", enum: ["disabled", "mmp1", "mmp2", "mmp3", "mmp4", "mmp5"] },
+  post_only: { type: "boolean" },
+  reduce_only: { type: "boolean" },
+  client_order_id: { type: "string", minLength: 1, maxLength: 64 },
+  cancel_orders_accepted: { type: "boolean" },
+};
+
+const orderResponseSchema = {
+  type: "object",
+  additionalProperties: true,
+};
+
+export interface DeltaExchangeDemoRouteClient {
+  placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>>;
+}
+
+export function registerDeltaExchangeDemoRoutes(
+  api: FastifyInstance,
+  options: { config: AppConfig; client?: DeltaExchangeDemoRouteClient },
+): void {
+  api.post<{ Body: DeltaDemoCreateOrderInput }>(
+    "/api/delta-demo/orders",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Place a Delta Exchange Demo buy or sell order",
+        description:
+          "Submits an order only to Delta Exchange's Demo/testnet API. Requires the app's x-api-key header; Delta credentials remain server-side.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["product_id", "size", "side", "order_type"],
+          additionalProperties: false,
+          properties: orderProperties,
+          allOf: [
+            {
+              if: { properties: { order_type: { const: "limit_order" } }, required: ["order_type"] },
+              then: { required: ["limit_price"] },
+            },
+            {
+              if: { required: ["stop_order_type"] },
+              then: { required: ["stop_price"] },
+            },
+          ],
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.placeOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo order request failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo order could not be submitted",
+        });
+      }
+    },
+  );
+}
+
+function deltaDemoRequestStatus(error: unknown): 400 | 401 | 429 | 502 | 503 | 504 {
+  if (!(error instanceof DeltaExchangeDemoError)) return 502;
+  if (error.statusCode === 400) return 400;
+  if (error.statusCode === 401 || error.statusCode === 403) return 502;
+  if (error.statusCode === 429) return 429;
+  if (error.statusCode === 503) return 503;
+  if (error.statusCode === 504) return 504;
+  return 502;
+}

@@ -13,12 +13,18 @@ import {
   registerPaytmMoneyRoutes,
   type PaytmMoneyRouteClient,
 } from "./paytm-money/routes.js";
+import { DeltaExchangeDemoClient } from "./delta-exchange-demo/client.js";
+import {
+  registerDeltaExchangeDemoRoutes,
+  type DeltaExchangeDemoRouteClient,
+} from "./delta-exchange-demo/routes.js";
 import { renderLoginPage } from "./login-page.js";
 
 interface AppOptions {
   config: AppConfig;
   authClient?: KotakNeoRouteClient;
   paytmMoneyClient?: PaytmMoneyRouteClient;
+  deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
 }
 
@@ -26,6 +32,7 @@ export function buildApp({
   config,
   authClient,
   paytmMoneyClient,
+  deltaExchangeDemoClient,
   optionChainCsvLoader,
 }: AppOptions): FastifyInstance {
   const app = Fastify({
@@ -58,6 +65,10 @@ export function buildApp({
   const paytmClient =
     paytmMoneyClient ??
     (config.paytmMoney ? new PaytmMoneyClient(config.paytmMoney) : undefined);
+
+  const deltaDemoClient =
+    deltaExchangeDemoClient ??
+    (config.deltaDemo ? new DeltaExchangeDemoClient(config.deltaDemo) : undefined);
 
   app.get("/", async (_request, reply) => {
     return reply
@@ -96,6 +107,7 @@ export function buildApp({
       ...(optionChainCsvLoader ? { optionChainCsvLoader } : {}),
     });
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });
+    registerDeltaExchangeDemoRoutes(api, { config, client: deltaDemoClient });
   });
 
   return app;

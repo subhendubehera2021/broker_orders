@@ -1,8 +1,9 @@
 # Broker Orders API
 
-A Node.js, TypeScript, and Fastify service with separate Kotak Neo and Paytm
-Money broker modules. Kotak Neo provides authentication, NIFTY option market
-data, margin estimates, and validated live NIFTY option orders.
+A Node.js, TypeScript, and Fastify service with separate Kotak Neo, Paytm
+Money, and Delta Exchange Demo broker modules. Kotak Neo provides
+authentication, NIFTY option market data, margin estimates, and validated live
+NIFTY option orders.
 
 ## Requirements
 
@@ -137,6 +138,37 @@ example, `/api/auth/login` is also available as
 - `POST /api/paytm-money/auth/logout` — clear Paytm Money tokens stored in this
   process; requires this app's `x-api-key` header and does not revoke the
   broker-side session.
+- `POST /api/delta-demo/orders` — place a buy or sell order in Delta Exchange
+  Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
+  credentials configured server-side.
+
+## Delta Exchange Demo orders
+
+The Delta Exchange Demo module is pinned to Delta's India testnet host
+(`https://cdn-ind.testnet.deltaex.org`); it cannot be redirected to production.
+Configure a Demo-created API key and secret using `DELTA_DEMO_API_KEY` and
+`DELTA_DEMO_API_SECRET`. The secret is used server-side to sign requests and is
+never returned. Requests to this app also require the app's `x-api-key` header.
+
+`POST /api/delta-demo/orders` accepts Delta's order fields. `product_id`, `size`,
+`side` (`buy` or `sell`), and `order_type` (`limit_order` or `market_order`)
+are required. Limit orders require `limit_price`. Prices and decimal amounts
+are sent as strings to preserve precision. Optional fields include stop and
+take-profit parameters, bracket prices, `time_in_force` (`gtc` or `ioc`),
+`post_only`, `reduce_only`, and `client_order_id`. Use Delta's product API to
+find current product IDs and trading rules before placing orders.
+
+Example Demo limit order:
+
+```sh
+curl http://127.0.0.1:3000/api/delta-demo/orders \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{"product_id":27,"size":1,"side":"buy","order_type":"limit_order","limit_price":"59000"}'
+```
+
+Order submission is not retried automatically and has no idempotency guarantee.
+If the response is uncertain, check the Demo order book before submitting again.
 
 Example login request:
 
@@ -273,6 +305,9 @@ application:
 - `PAYTM_MONEY_API_KEY` and `PAYTM_MONEY_API_SECRET_KEY` — optional Paytm Money
   developer credentials. Configure both to enable Paytm Money login and account
   details in Swagger; the secret remains server-side.
+- `DELTA_DEMO_API_KEY` and `DELTA_DEMO_API_SECRET` — optional Delta Exchange
+  Demo/testnet credentials. Configure both to enable Demo order placement; the
+  API secret remains server-side.
 - `OPEN_ORDER_PRICE_STEP` — rupee increment used by the Open orders Up/Down
   shortcuts; must be a positive multiple of ₹0.05 and defaults to `1`.
 - `AUTO_SELL_STOP_LOSS_RUPEES` — rupee amount subtracted from the average fill

@@ -159,6 +159,25 @@ describe("loadConfig", () => {
     );
   });
 
+  it("loads Delta Demo credentials only when both values are configured", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      DELTA_DEMO_API_KEY: " demo-api-key ",
+      DELTA_DEMO_API_SECRET: " demo-api-secret ",
+    });
+
+    assert.deepEqual(config.deltaDemo, {
+      apiKey: "demo-api-key",
+      apiSecret: "demo-api-secret",
+      requestTimeoutMs: 10000,
+    });
+    assert.equal(loadConfig(validEnvironment).deltaDemo, undefined);
+    assert.throws(
+      () => loadConfig({ ...validEnvironment, DELTA_DEMO_API_KEY: "demo-api-key" }),
+      /DELTA_DEMO_API_KEY and DELTA_DEMO_API_SECRET must be configured together/,
+    );
+  });
+
   it("allows startup without optional order-book settings", () => {
     const {
       KOTAK_NEO_ORDER_BOOK_PATH: _orderBookPath,

@@ -31,6 +31,11 @@ export interface AppConfig {
   openOrderPriceStep: number;
   autoSellStopLossRupees: number;
   kotakNeo: KotakNeoConfig;
+  deltaDemo?: {
+    apiKey: string;
+    apiSecret: string;
+    requestTimeoutMs: number;
+  };
   paytmMoney?: {
     apiKey: string;
     apiSecretKey: string;
@@ -124,6 +129,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       "PAYTM_MONEY_API_KEY and PAYTM_MONEY_API_SECRET_KEY must be configured together",
     );
   }
+  const deltaDemoApiKey = env.DELTA_DEMO_API_KEY?.trim() || undefined;
+  const deltaDemoApiSecret = env.DELTA_DEMO_API_SECRET?.trim() || undefined;
+  if (Boolean(deltaDemoApiKey) !== Boolean(deltaDemoApiSecret)) {
+    throw new Error("DELTA_DEMO_API_KEY and DELTA_DEMO_API_SECRET must be configured together");
+  }
 
   return {
     host: requiredValue(env.HOST, "HOST"),
@@ -160,6 +170,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ),
       requestTimeoutMs,
     },
+    ...(deltaDemoApiKey && deltaDemoApiSecret
+      ? {
+          deltaDemo: {
+            apiKey: deltaDemoApiKey,
+            apiSecret: deltaDemoApiSecret,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
     ...(paytmMoneyApiKey && paytmMoneyApiSecretKey
       ? {
           paytmMoney: {

@@ -92,6 +92,11 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/paytm-money/orders/regular"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular/modify"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular/cancel"]);
+    assert.ok(openapi.paths["/api/delta-demo/orders"]);
+    assert.deepEqual(
+      openapi.paths["/api/delta-demo/orders"].post.security,
+      [{ AppApiKey: [] }],
+    );
     assert.deepEqual(
       openapi.paths["/api/paytm-money/user-details"].get.security,
       [{ AppApiKey: [] }],
