@@ -266,6 +266,11 @@ export default {
       return stub.fetch(new Request(url.origin + "/paper-state", request));
     }
 
+    if (url.pathname === "/api/paper/events") {
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + "/paper-events", request));
+    }
+
     if (url.pathname === "/events") {
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + "/events", request));
@@ -395,6 +400,8 @@ export class BtcLtpDurableObject {
     this.state = state;
     this.sql = state.storage.sql;
     this.clients = new Set();
+    this.paperClients = new Set();
+    this.paperRevision = 0;
     this.socket = null;
     this.keepAliveTimer = null;
     this.reconnectTimer = null;
@@ -572,6 +579,8 @@ export class BtcLtpDurableObject {
         this.persistedPositionCache.delete(rowKey);
         this.lastPositionSnapshotAt.delete(rowKey);
       }
+      this.paperRevision += 1;
+      this.broadcastPaperState();
       return jsonResponse({
         deleted: true,
         table: tableName,
@@ -592,6 +601,14 @@ export class BtcLtpDurableObject {
 
     if (url.pathname === "/events") {
       return this.createSseResponse(request);
+    }
+
+    if (url.pathname === "/paper-events") {
+      return this.createSseResponse(
+        request,
+        this.paperClients,
+        this.paperStateSnapshot()
+      );
     }
 
     return new Response("Not found", { status: 404 });
@@ -1187,6 +1204,7 @@ export class BtcLtpDurableObject {
     this.lastLtpUpdatedAt = now;
     this.flushRuntimeSnapshot(now);
     this.broadcastLatest();
+    this.broadcastPaperState();
   }
 
   openPaperPosition(order, candle, now, strategy) {
@@ -1460,6 +1478,7 @@ export class BtcLtpDurableObject {
       JSON.stringify(details),
       now
     );
+    this.paperRevision += 1;
   }
 
   async refreshPaperLevels(strategy) {
@@ -1662,6 +1681,7 @@ export class BtcLtpDurableObject {
     for (const order of activeOrders) {
       this.pendingEntryCache.set(order.id, order);
     }
+    this.broadcastPaperState();
   }
 
   getPaperState() {
@@ -1757,7 +1777,40 @@ export class BtcLtpDurableObject {
     }
   }
 
-  createSseResponse(request) {
+  paperStateSnapshot() {
+    const ltp = this.latest?.ltp ?? null;
+    const openPositions = [...this.openPositionCache.values()]
+      .sort((left, right) => right.opened_at - left.opened_at)
+      .map(position => ({
+        ...position,
+        unrealized_pnl_usd: ltp === null
+          ? null
+          : (ltp - position.entry_price) * position.quantity_btc *
+            (position.trade_side === "long" ? 1 : -1)
+      }));
+    return {
+      type: "paper-state",
+      revision: this.paperRevision,
+      ltp,
+      feed: this.socket?.readyState === WebSocket.OPEN ? "connected" : "connecting",
+      pendingOrders: [...this.pendingEntryCache.values()],
+      openPositions
+    };
+  }
+
+  broadcastPaperState() {
+    if (this.paperClients.size === 0) return;
+    const message = `data: ${JSON.stringify(this.paperStateSnapshot())}\n\n`;
+    for (const send of this.paperClients) {
+      send(message);
+    }
+  }
+
+  createSseResponse(
+    request,
+    clients = this.clients,
+    initialData = this.latest ?? { symbol: "BTCUSD", status: "connecting" }
+  ) {
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
@@ -1769,17 +1822,17 @@ export class BtcLtpDurableObject {
         await writer.write(encoder.encode(text));
       } catch {
         closed = true;
-        this.clients.delete(send);
+        clients.delete(send);
       }
     };
 
-    this.clients.add(send);
-    send(`retry: 3000\n\ndata: ${JSON.stringify(this.latest ?? { symbol: "BTCUSD", status: "connecting" })}\n\n`);
+    clients.add(send);
+    send(`retry: 3000\n\ndata: ${JSON.stringify(initialData)}\n\n`);
     this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
 
     request.signal?.addEventListener("abort", () => {
       closed = true;
-      this.clients.delete(send);
+      clients.delete(send);
       writer.close().catch(() => {});
     });
 
@@ -2255,6 +2308,7 @@ const PAPER_HTML = `<!doctype html>
     const setText = (selector, value) => { document.querySelector(selector).textContent = value; };
     const refreshButton = document.querySelector("#refresh");
     let refreshInProgress = false;
+    let refreshQueued = false;
 
     function renderRows(selector, emptySelector, rows, columns, emptyMessage) {
       const body = document.querySelector(selector);
@@ -2276,8 +2330,55 @@ const PAPER_HTML = `<!doctype html>
       }
     }
 
+    function renderPendingOrders(rows) {
+      renderRows("#pending-orders", "#pending-empty", rows, [
+        { value: row => row.trade_side.toUpperCase() },
+        { value: row => row.remark },
+        { value: row => formatPrice(row.price), numeric: true },
+        { value: row => row.quantity_btc, numeric: true },
+        { value: row => row.contract_count, numeric: true },
+        { value: row => formatTime(row.pivot_time * 1000) },
+        { value: row => row.status }
+      ], "No pending entry orders.");
+    }
+
+    function renderOpenPositions(rows) {
+      renderRows("#positions", "#positions-empty", rows, [
+        { value: row => row.trade_side.toUpperCase() },
+        { value: row => row.remark },
+        { value: row => formatPrice(row.entry_price), numeric: true },
+        { value: row => formatPrice(row.best_price), numeric: true },
+        { value: row => formatPrice(row.stop_price), numeric: true },
+        { value: row => row.stop_mode },
+        { value: row => formatUsd(row.unrealized_pnl_usd), numeric: true, pnl: true },
+        { value: row => row.quantity_btc, numeric: true },
+        { value: row => row.contract_count, numeric: true },
+        { value: row => formatTime(row.opened_at) }
+      ], "No open positions.");
+    }
+
+    function updateLivePaperState(state) {
+      setText("#ltp", formatPrice(state.ltp));
+      setText("#feed", state.feed);
+      setText("#pending-count", String(state.pendingOrders.length));
+      setText("#open-count", String(state.openPositions.length));
+      setText("#unrealized", formatUsd(state.openPositions.reduce(
+        (total, position) => total + (position.unrealized_pnl_usd ?? 0),
+        0
+      )));
+      setText("#margin", formatUsd(state.openPositions.reduce(
+        (total, position) => total + position.margin_usd,
+        0
+      )));
+      renderPendingOrders(state.pendingOrders);
+      renderOpenPositions(state.openPositions);
+    }
+
     async function refresh() {
-      if (refreshInProgress) return;
+      if (refreshInProgress) {
+        refreshQueued = true;
+        return;
+      }
       refreshInProgress = true;
       refreshButton.disabled = true;
       refreshButton.textContent = "Refreshing…";
@@ -2295,27 +2396,8 @@ const PAPER_HTML = `<!doctype html>
         setText("#unrealized", formatUsd(state.summary.unrealizedPnlUsd));
         setText("#margin", formatUsd(state.summary.marginUsedUsd));
 
-        renderRows("#pending-orders", "#pending-empty", state.pendingOrders, [
-          { value: row => row.trade_side.toUpperCase() },
-          { value: row => row.remark },
-          { value: row => formatPrice(row.price), numeric: true },
-          { value: row => row.quantity_btc, numeric: true },
-          { value: row => row.contract_count, numeric: true },
-          { value: row => formatTime(row.pivot_time * 1000) },
-          { value: row => row.status }
-        ], "No pending entry orders.");
-        renderRows("#positions", "#positions-empty", state.openPositions, [
-          { value: row => row.trade_side.toUpperCase() },
-          { value: row => row.remark },
-          { value: row => formatPrice(row.entry_price), numeric: true },
-          { value: row => formatPrice(row.best_price), numeric: true },
-          { value: row => formatPrice(row.stop_price), numeric: true },
-          { value: row => row.stop_mode },
-          { value: row => formatUsd(row.unrealized_pnl_usd), numeric: true, pnl: true },
-          { value: row => row.quantity_btc, numeric: true },
-          { value: row => row.contract_count, numeric: true },
-          { value: row => formatTime(row.opened_at) }
-        ], "No open positions.");
+        renderPendingOrders(state.pendingOrders);
+        renderOpenPositions(state.openPositions);
         renderRows("#trades", "#trades-empty", state.recentTrades, [
           { value: row => row.trade_side.toUpperCase() },
           { value: row => row.remark },
@@ -2339,9 +2421,29 @@ const PAPER_HTML = `<!doctype html>
         refreshButton.disabled = false;
         refreshButton.textContent = "Refresh data";
         refreshInProgress = false;
+        if (refreshQueued) {
+          refreshQueued = false;
+          refresh();
+        }
       }
     }
 
+    let lastPaperRevision = null;
+    const paperEvents = new EventSource("/api/paper/events");
+    paperEvents.onmessage = event => {
+      const state = JSON.parse(event.data);
+      if (state.type !== "paper-state") return;
+      updateLivePaperState(state);
+      setText("#updated", "Live · " + new Date().toLocaleTimeString());
+      if (
+        lastPaperRevision !== null &&
+        state.revision !== lastPaperRevision
+      ) {
+        refresh();
+      }
+      lastPaperRevision = state.revision;
+    };
+    paperEvents.onerror = () => setText("#updated", "Live updates reconnecting…");
     refreshButton.addEventListener("click", refresh);
     refresh();
   </script>
