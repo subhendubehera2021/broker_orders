@@ -30,6 +30,8 @@ const LEGACY_PAPER_STRATEGIES = Object.freeze([
 ]);
 const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
+const RUNTIME_SNAPSHOT_INTERVAL_MS = 30_000;
+const POSITION_SNAPSHOT_INTERVAL_MS = 60_000;
 const ADMIN_SESSION_COOKIE = "broker_admin_session";
 const ADMIN_SESSION_TTL_MS = 60 * 60 * 1000;
 const ADMIN_TABLES = Object.freeze({
@@ -397,16 +399,43 @@ export class BtcLtpDurableObject {
     this.keepAliveTimer = null;
     this.reconnectTimer = null;
     this.startPromise = null;
+    this.alarmScheduled = false;
     this.initializeDatabase();
     this.runtime = this.readRuntime();
-    this.latest = this.runtime.last_ltp === null ? null : {
-      symbol: "BTCUSD",
-      ltp: this.runtime.last_ltp,
-      mark_price: this.runtime.mark_price,
-      change_24h: this.runtime.change_24h,
-      timestamp: new Date(this.runtime.last_ltp_at).toISOString()
+    this.latest = null;
+    this.lastLtpUpdatedAt = 0;
+    this.lastPaperLtp = null;
+    this.lastRuntimeSnapshotAt = Date.now();
+    this.strategyRuntimeCache = new Map(PAPER_STRATEGIES.map(strategy => [
+      paperStrategyKey(strategy),
+      this.readStrategyRuntime(strategy)
+    ]));
+    this.pendingEntryCache = new Map(
+      this.sql.exec(
+        "SELECT * FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
+      ).toArray().map(order => [order.id, order])
+    );
+    this.openPositionCache = new Map(
+      this.sql.exec("SELECT * FROM paper_positions WHERE status = 'open'")
+        .toArray()
+        .map(position => [position.id, position])
+    );
+    this.persistedStrategyRuntimeCache = new Map(
+      [...this.strategyRuntimeCache].map(([key, runtime]) => [key, { ...runtime }])
+    );
+    this.persistedPositionCache = new Map(
+      [...this.openPositionCache].map(([id, position]) => [id, { ...position }])
+    );
+    this.lastPositionSnapshotAt = new Map(
+      [...this.openPositionCache.keys()].map(positionId => [positionId, Date.now()])
+    );
+    this.persistedRuntimeCandle = {
+      candle_start: this.runtime.candle_start,
+      candle_open: this.runtime.candle_open,
+      candle_high: this.runtime.candle_high,
+      candle_low: this.runtime.candle_low,
+      candle_close: this.runtime.candle_close
     };
-    this.lastLtpUpdatedAt = this.runtime.last_ltp_at ?? 0;
   }
 
   async fetch(request) {
@@ -497,6 +526,12 @@ export class BtcLtpDurableObject {
         ).rowsWritten;
         if (deleted && tableName === "paper_runtime") {
           this.sql.exec("INSERT OR IGNORE INTO paper_runtime (id) VALUES (1)");
+          this.sql.exec(
+            `UPDATE paper_runtime
+             SET last_ltp = NULL, last_ltp_at = NULL, mark_price = NULL, change_24h = NULL
+             WHERE last_ltp IS NOT NULL OR last_ltp_at IS NOT NULL
+                OR mark_price IS NOT NULL OR change_24h IS NOT NULL`
+          );
         }
         if (deleted && tableName === "paper_strategy_runtime") {
           this.sql.exec(
@@ -510,6 +545,32 @@ export class BtcLtpDurableObject {
         this.runtime = this.readRuntime();
         this.latest = null;
         this.lastLtpUpdatedAt = 0;
+        this.lastPaperLtp = null;
+        this.persistedRuntimeCandle = {
+          candle_start: this.runtime.candle_start,
+          candle_open: this.runtime.candle_open,
+          candle_high: this.runtime.candle_high,
+          candle_low: this.runtime.candle_low,
+          candle_close: this.runtime.candle_close
+        };
+      }
+      if (tableName === "paper_strategy_runtime") {
+        const strategy = PAPER_STRATEGIES.find(
+          item => paperStrategyKey(item) === rowKey
+        );
+        if (strategy) {
+          const runtime = this.readStrategyRuntime(strategy);
+          this.strategyRuntimeCache.set(rowKey, runtime);
+          this.persistedStrategyRuntimeCache.set(rowKey, { ...runtime });
+        }
+      }
+      if (tableName === "paper_orders") {
+        this.pendingEntryCache.delete(rowKey);
+      }
+      if (tableName === "paper_positions") {
+        this.openPositionCache.delete(rowKey);
+        this.persistedPositionCache.delete(rowKey);
+        this.lastPositionSnapshotAt.delete(rowKey);
       }
       return jsonResponse({
         deleted: true,
@@ -784,7 +845,7 @@ export class BtcLtpDurableObject {
         await this.loadInitialTicker();
       }
       for (const strategy of PAPER_STRATEGIES) {
-        const strategyRuntime = this.readStrategyRuntime(strategy);
+        const strategyRuntime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
         if (
           !strategyRuntime.last_swing_refresh_at ||
           Date.now() - strategyRuntime.last_swing_refresh_at >= strategy.refreshIntervalMs
@@ -795,7 +856,13 @@ export class BtcLtpDurableObject {
       if (this.socket?.readyState !== WebSocket.OPEN && !this.reconnectTimer) {
         await this.connectWebSocket();
       }
-      await this.state.storage.setAlarm(Date.now() + PAPER_ALARM_MS);
+      if (!this.alarmScheduled) {
+        const existingAlarm = await this.state.storage.getAlarm();
+        if (existingAlarm === null) {
+          await this.state.storage.setAlarm(Date.now() + PAPER_ALARM_MS);
+        }
+        this.alarmScheduled = true;
+      }
     })();
 
     try {
@@ -918,7 +985,8 @@ export class BtcLtpDurableObject {
     if (isTrade) {
       this.processPaperTick(ltp);
     } else {
-      this.persistPriceSnapshot(ltp);
+      this.lastPaperLtp = ltp;
+      this.flushRuntimeSnapshot(Date.now());
     }
     this.lastLtpUpdatedAt = Date.now();
     this.broadcastLatest();
@@ -929,36 +997,116 @@ export class BtcLtpDurableObject {
     if (markPrice === null || !this.latest) return;
 
     this.latest = { ...this.latest, mark_price: markPrice };
-    this.sql.exec(
-      "UPDATE paper_runtime SET mark_price = ? WHERE id = 1",
-      markPrice
-    );
     this.broadcastLatest();
   }
 
-  persistPriceSnapshot(ltp) {
-    const now = Date.now();
+  flushRuntimeSnapshot(now) {
+    if (now - this.lastRuntimeSnapshotAt < RUNTIME_SNAPSHOT_INTERVAL_MS) return;
+
+    const updatedRuntimes = [];
+    const updatedPositions = [];
+    let updatedRuntimeCandle = null;
+    this.state.storage.transactionSync(() => {
+      for (const strategy of PAPER_STRATEGIES) {
+        const key = paperStrategyKey(strategy);
+        const runtime = this.strategyRuntimeCache.get(key);
+        const persisted = this.persistedStrategyRuntimeCache.get(key);
+        const fields = [
+          "candle_start", "candle_open", "candle_high", "candle_low",
+          "candle_close", "last_swing_refresh_at"
+        ];
+        if (fields.every(field => runtime[field] === persisted[field])) continue;
+        this.sql.exec(
+          `UPDATE paper_strategy_runtime
+           SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?,
+               candle_close = ?, last_swing_refresh_at = ?
+           WHERE strategy_key = ?`,
+          runtime.candle_start,
+          runtime.candle_open,
+          runtime.candle_high,
+          runtime.candle_low,
+          runtime.candle_close,
+          runtime.last_swing_refresh_at,
+          key
+        );
+        updatedRuntimes.push([key, runtime]);
+      }
+
+      const candleFields = [
+        "candle_start", "candle_open", "candle_high", "candle_low", "candle_close"
+      ];
+      if (candleFields.some(field =>
+        this.runtime[field] !== this.persistedRuntimeCandle[field]
+      )) {
+        this.sql.exec(
+          `UPDATE paper_runtime
+           SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?,
+               candle_close = ?
+           WHERE id = 1`,
+          this.runtime.candle_start,
+          this.runtime.candle_open,
+          this.runtime.candle_high,
+          this.runtime.candle_low,
+          this.runtime.candle_close
+        );
+        updatedRuntimeCandle = Object.fromEntries(
+          candleFields.map(field => [field, this.runtime[field]])
+        );
+      }
+
+      for (const position of this.openPositionCache.values()) {
+        const persisted = this.persistedPositionCache.get(position.id);
+        const changed = !persisted || [
+          "best_price", "stop_price", "stop_mode"
+        ].some(field => position[field] !== persisted[field]);
+        const lastSnapshotAt = this.lastPositionSnapshotAt.get(position.id) ?? 0;
+        if (changed && now - lastSnapshotAt >= POSITION_SNAPSHOT_INTERVAL_MS) {
+          this.persistPositionSnapshot(position, now);
+          updatedPositions.push(position);
+        }
+      }
+    });
+
+    for (const [key, runtime] of updatedRuntimes) {
+      this.persistedStrategyRuntimeCache.set(key, { ...runtime });
+    }
+    if (updatedRuntimeCandle) this.persistedRuntimeCandle = updatedRuntimeCandle;
+    for (const position of updatedPositions) {
+      this.persistedPositionCache.set(position.id, { ...position });
+      this.lastPositionSnapshotAt.set(position.id, now);
+    }
+    this.lastRuntimeSnapshotAt = now;
+  }
+
+  persistPositionSnapshot(position, now) {
+    const persisted = this.persistedPositionCache.get(position.id);
     this.sql.exec(
-      `UPDATE paper_runtime
-       SET last_ltp = ?, last_ltp_at = ?, mark_price = ?, change_24h = ?
-       WHERE id = 1`,
-      ltp,
-      now,
-      this.latest.mark_price,
-      this.latest.change_24h
+      `UPDATE paper_positions SET best_price = ?, stop_price = ?, stop_mode = ?
+       WHERE id = ? AND status = 'open'`,
+      position.best_price,
+      position.stop_price,
+      position.stop_mode,
+      position.id
     );
-    this.runtime = this.readRuntime();
+    if (!persisted || persisted.stop_price !== position.stop_price) {
+      this.sql.exec(
+        `UPDATE paper_orders SET price = ?, updated_at = ?
+         WHERE id = ? AND order_type = 'stop' AND status = 'pending'`,
+        position.stop_price,
+        now,
+        `stop:${position.id}`
+      );
+    }
   }
 
   processPaperTick(ltp) {
     const now = Date.now();
     const nowSeconds = Math.floor(now / 1000);
-    const runtime = this.readRuntime();
     const candlesByStrategy = new Map();
     for (const strategy of PAPER_STRATEGIES) {
       const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
       const candleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
-      const strategyRuntime = this.readStrategyRuntime(strategy);
+      const strategyRuntime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
       const hasCurrentCandle = strategyRuntime.candle_start === candleStart;
       const candle = hasCurrentCandle
         ? {
@@ -970,83 +1118,74 @@ export class BtcLtpDurableObject {
         : { open: ltp, high: ltp, low: ltp, close: ltp };
       candlesByStrategy.set(paperStrategyKey(strategy), { candleStart, candle });
     }
-    const previousLtp = runtime.last_ltp;
+    const previousLtp = this.lastPaperLtp;
 
-    this.state.storage.transactionSync(() => {
-      if (previousLtp !== null) {
-        const pendingOrders = this.sql.exec(
-          "SELECT * FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
-        ).toArray();
-
-        for (const order of pendingOrders) {
-          const strategy = findPaperStrategy(order.resolution, order.pivot_lookback);
-          if (!strategy) {
-            throw new Error(
-              `Unknown paper strategy on order ${order.id}: ${order.resolution}/${order.pivot_lookback}`
-            );
-          }
-          const crossed = order.trade_side === "long"
-            ? previousLtp < order.price && ltp >= order.price
-            : previousLtp > order.price && ltp <= order.price;
-          if (crossed) {
-            const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy)).candle;
-            this.openPaperPosition(order, strategyCandle, now, strategy);
-          }
-        }
-      }
-
-      const openPositions = this.sql.exec(
-        "SELECT * FROM paper_positions WHERE status = 'open'"
-      ).toArray();
-      for (const position of openPositions) {
-        const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
+    if (previousLtp !== null) {
+      for (const order of [...this.pendingEntryCache.values()]) {
+        const strategy = findPaperStrategy(order.resolution, order.pivot_lookback);
         if (!strategy) {
           throw new Error(
-            `Unknown paper strategy on position ${position.id}: ${position.resolution}/${position.pivot_lookback}`
+            `Unknown paper strategy on order ${order.id}: ${order.resolution}/${order.pivot_lookback}`
           );
         }
-        const managedPosition = this.managePaperStop(position, ltp, now, strategy);
-        const stopped = managedPosition.trade_side === "long"
-          ? ltp <= managedPosition.stop_price
-          : ltp >= managedPosition.stop_price;
-        if (stopped) this.closePaperPosition(managedPosition, now);
+        const crossed = order.trade_side === "long"
+          ? previousLtp < order.price && ltp >= order.price
+          : previousLtp > order.price && ltp <= order.price;
+        if (crossed) {
+          const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy)).candle;
+          this.openPaperPosition(order, strategyCandle, now, strategy);
+        }
       }
+    }
 
-      for (const strategy of PAPER_STRATEGIES) {
-        const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy));
-        this.sql.exec(
-          `UPDATE paper_strategy_runtime
-           SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?, candle_close = ?
-           WHERE strategy_key = ?`,
-          strategyCandle.candleStart,
-          strategyCandle.candle.open,
-          strategyCandle.candle.high,
-          strategyCandle.candle.low,
-          strategyCandle.candle.close,
-          paperStrategyKey(strategy)
+    for (const position of [...this.openPositionCache.values()]) {
+      const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
+      if (!strategy) {
+        throw new Error(
+          `Unknown paper strategy on position ${position.id}: ${position.resolution}/${position.pivot_lookback}`
         );
       }
+      const managedPosition = this.managePaperStop(position, ltp, now, strategy);
+      const stopped = managedPosition.trade_side === "long"
+        ? ltp <= managedPosition.stop_price
+        : ltp >= managedPosition.stop_price;
+      if (stopped) {
+        this.closePaperPosition(managedPosition, now);
+      } else {
+        this.openPositionCache.set(managedPosition.id, managedPosition);
+      }
+    }
 
-      const defaultCandle = candlesByStrategy.get(paperStrategyKey(DEFAULT_PAPER_STRATEGY));
-      this.sql.exec(
-        `UPDATE paper_runtime
-         SET last_ltp = ?, last_ltp_at = ?, mark_price = ?, change_24h = ?,
-             candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?, candle_close = ?
-         WHERE id = 1`,
-        ltp,
-        now,
-        this.latest.mark_price,
-        this.latest.change_24h,
-        defaultCandle.candleStart,
-        defaultCandle.candle.open,
-        defaultCandle.candle.high,
-        defaultCandle.candle.low,
-        defaultCandle.candle.close
-      );
-    });
+    for (const strategy of PAPER_STRATEGIES) {
+      const key = paperStrategyKey(strategy);
+      const strategyCandle = candlesByStrategy.get(key);
+      const previous = this.strategyRuntimeCache.get(key);
+      this.strategyRuntimeCache.set(key, {
+        ...previous,
+        candle_start: strategyCandle.candleStart,
+        candle_open: strategyCandle.candle.open,
+        candle_high: strategyCandle.candle.high,
+        candle_low: strategyCandle.candle.low,
+        candle_close: strategyCandle.candle.close
+      });
+    }
 
-    this.runtime = this.readRuntime();
+    const defaultCandle = candlesByStrategy.get(paperStrategyKey(DEFAULT_PAPER_STRATEGY));
+    this.runtime = {
+      ...this.runtime,
+      last_ltp: null,
+      last_ltp_at: null,
+      mark_price: null,
+      change_24h: null,
+      candle_start: defaultCandle.candleStart,
+      candle_open: defaultCandle.candle.open,
+      candle_high: defaultCandle.candle.high,
+      candle_low: defaultCandle.candle.low,
+      candle_close: defaultCandle.candle.close
+    };
+    this.lastPaperLtp = ltp;
     this.lastLtpUpdatedAt = now;
+    this.flushRuntimeSnapshot(now);
     this.broadcastLatest();
   }
 
@@ -1057,16 +1196,19 @@ export class BtcLtpDurableObject {
       : stopPrice > order.price;
 
     if (!validStop) {
-      this.sql.exec(
-        "UPDATE paper_orders SET status = 'rejected', updated_at = ? WHERE id = ?",
-        now,
-        order.id
-      );
-      this.recordPaperEvent("entry_rejected", order.level_key, null, {
-        reason: "Trigger candle extreme did not provide a protective stop",
-        entryPrice: order.price,
-        stopPrice
-      }, now);
+      this.state.storage.transactionSync(() => {
+        this.sql.exec(
+          "UPDATE paper_orders SET status = 'rejected', updated_at = ? WHERE id = ?",
+          now,
+          order.id
+        );
+        this.recordPaperEvent("entry_rejected", order.level_key, null, {
+          reason: "Trigger candle extreme did not provide a protective stop",
+          entryPrice: order.price,
+          stopPrice
+        }, now);
+      });
+      this.pendingEntryCache.delete(order.id);
       return;
     }
 
@@ -1075,68 +1217,93 @@ export class BtcLtpDurableObject {
       PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.contractSizeBtc
     );
     const marginUsd = order.price * PAPER_CONFIG.positionSizeBtc / PAPER_CONFIG.leverage;
-    this.sql.exec(
-      `UPDATE paper_orders
-       SET status = 'filled', position_id = ?, executed_at = ?, updated_at = ?
-       WHERE id = ?`,
-      positionId,
-      now,
-      now,
-      order.id
-    );
-    this.sql.exec(
-      `INSERT INTO paper_positions (
-        id, level_key, entry_order_id, trade_side, remark, resolution, pivot_lookback,
-        quantity_btc, contract_count, leverage, entry_price, stop_price, best_price,
-        stop_mode, margin_usd, status, opened_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
-      positionId,
-      order.level_key,
-      order.id,
-      order.trade_side,
-      order.remark || paperTradeRemark(order.trade_side, strategy),
-      strategy.resolution,
-      strategy.pivotLookback,
-      PAPER_CONFIG.positionSizeBtc,
-      contractCount,
-      PAPER_CONFIG.leverage,
-      order.price,
-      stopPrice,
-      order.price,
-      marginUsd,
-      now
-    );
-    this.sql.exec(
-      `INSERT INTO paper_orders (
-        id, level_key, order_type, trade_side, order_side, remark, resolution,
-        pivot_lookback, price, status,
-        pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
-        leverage, position_id, created_at, updated_at
-      ) VALUES (?, ?, 'stop', ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      `stop:${positionId}`,
-      order.level_key,
-      order.trade_side,
-      order.trade_side === "long" ? "sell" : "buy",
-      order.remark || paperTradeRemark(order.trade_side, strategy),
-      strategy.resolution,
-      strategy.pivotLookback,
-      stopPrice,
-      order.pivot_time,
-      order.zone_top,
-      order.zone_bottom,
-      PAPER_CONFIG.positionSizeBtc,
-      contractCount,
-      PAPER_CONFIG.leverage,
-      positionId,
-      now,
-      now
-    );
-    this.recordPaperEvent("entry_filled", order.level_key, positionId, {
-      side: order.trade_side,
-      entryPrice: order.price,
-      stopPrice,
-      quantityBtc: PAPER_CONFIG.positionSizeBtc
-    }, now);
+    this.state.storage.transactionSync(() => {
+      this.sql.exec(
+        `UPDATE paper_orders
+         SET status = 'filled', position_id = ?, executed_at = ?, updated_at = ?
+         WHERE id = ?`,
+        positionId,
+        now,
+        now,
+        order.id
+      );
+      this.sql.exec(
+        `INSERT INTO paper_positions (
+          id, level_key, entry_order_id, trade_side, remark, resolution, pivot_lookback,
+          quantity_btc, contract_count, leverage, entry_price, stop_price, best_price,
+          stop_mode, margin_usd, status, opened_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
+        positionId,
+        order.level_key,
+        order.id,
+        order.trade_side,
+        order.remark || paperTradeRemark(order.trade_side, strategy),
+        strategy.resolution,
+        strategy.pivotLookback,
+        PAPER_CONFIG.positionSizeBtc,
+        contractCount,
+        PAPER_CONFIG.leverage,
+        order.price,
+        stopPrice,
+        order.price,
+        marginUsd,
+        now
+      );
+      this.sql.exec(
+        `INSERT INTO paper_orders (
+          id, level_key, order_type, trade_side, order_side, remark, resolution,
+          pivot_lookback, price, status,
+          pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
+          leverage, position_id, created_at, updated_at
+        ) VALUES (?, ?, 'stop', ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `stop:${positionId}`,
+        order.level_key,
+        order.trade_side,
+        order.trade_side === "long" ? "sell" : "buy",
+        order.remark || paperTradeRemark(order.trade_side, strategy),
+        strategy.resolution,
+        strategy.pivotLookback,
+        stopPrice,
+        order.pivot_time,
+        order.zone_top,
+        order.zone_bottom,
+        PAPER_CONFIG.positionSizeBtc,
+        contractCount,
+        PAPER_CONFIG.leverage,
+        positionId,
+        now,
+        now
+      );
+      this.recordPaperEvent("entry_filled", order.level_key, positionId, {
+        side: order.trade_side,
+        entryPrice: order.price,
+        stopPrice,
+        quantityBtc: PAPER_CONFIG.positionSizeBtc
+      }, now);
+    });
+    const position = {
+      id: positionId,
+      level_key: order.level_key,
+      entry_order_id: order.id,
+      trade_side: order.trade_side,
+      remark: order.remark || paperTradeRemark(order.trade_side, strategy),
+      resolution: strategy.resolution,
+      pivot_lookback: strategy.pivotLookback,
+      quantity_btc: PAPER_CONFIG.positionSizeBtc,
+      contract_count: contractCount,
+      leverage: PAPER_CONFIG.leverage,
+      entry_price: order.price,
+      stop_price: stopPrice,
+      best_price: order.price,
+      stop_mode: "initial",
+      margin_usd: marginUsd,
+      status: "open",
+      opened_at: now
+    };
+    this.pendingEntryCache.delete(order.id);
+    this.openPositionCache.set(positionId, position);
+    this.persistedPositionCache.set(positionId, { ...position });
+    this.lastPositionSnapshotAt.set(positionId, now);
   }
 
   managePaperStop(position, ltp, now, strategy) {
@@ -1178,45 +1345,34 @@ export class BtcLtpDurableObject {
     const modeChanged = stopMode !== previousMode;
     if (!bestChanged && !stopChanged && !modeChanged) return position;
 
-    this.sql.exec(
-      `UPDATE paper_positions
-       SET best_price = ?, stop_price = ?, stop_mode = ?
-       WHERE id = ?`,
-      bestPrice,
-      stopPrice,
-      stopMode,
-      position.id
-    );
-    if (stopChanged) {
-      this.sql.exec(
-        `UPDATE paper_orders SET price = ?, updated_at = ?
-         WHERE id = ? AND order_type = 'stop' AND status = 'pending'`,
-        stopPrice,
-        now,
-        `stop:${position.id}`
-      );
-    }
-    if (
-      previousMode === "initial" &&
-      breakEvenReached
-    ) {
-      this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
-        stopPrice: position.entry_price,
-        bestPrice
-      }, now);
-    }
-    if (
-      previousMode !== "trailing" &&
-      trailingReached
-    ) {
-      this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
-        stopPrice,
-        bestPrice,
-        trailingDistancePercent: strategy.trailingDistancePercent
-      }, now);
+    const managedPosition = {
+      ...position,
+      best_price: bestPrice,
+      stop_price: stopPrice,
+      stop_mode: stopMode
+    };
+    if (modeChanged) {
+      this.state.storage.transactionSync(() => {
+        this.persistPositionSnapshot(managedPosition, now);
+        if (previousMode === "initial" && breakEvenReached) {
+          this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
+            stopPrice: position.entry_price,
+            bestPrice
+          }, now);
+        }
+        if (previousMode !== "trailing" && trailingReached) {
+          this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
+            stopPrice,
+            bestPrice,
+            trailingDistancePercent: strategy.trailingDistancePercent
+          }, now);
+        }
+      });
+      this.persistedPositionCache.set(position.id, { ...managedPosition });
+      this.lastPositionSnapshotAt.set(position.id, now);
     }
 
-    return { ...position, best_price: bestPrice, stop_price: stopPrice, stop_mode: stopMode };
+    return managedPosition;
   }
 
   closePaperPosition(position, now) {
@@ -1232,58 +1388,66 @@ export class BtcLtpDurableObject {
         : "initial_stop";
     const tradeId = `trade:${position.id}`;
 
-    this.sql.exec(
-      `UPDATE paper_positions
-       SET status = 'closed', closed_at = ?, exit_price = ?,
-           exit_reason = ?, realized_pnl_usd = ?
-       WHERE id = ?`,
-      now,
-      exitPrice,
-      exitReason,
-      grossPnlUsd,
-      position.id
-    );
-    this.sql.exec(
-      "UPDATE paper_orders SET status = 'filled', executed_at = ?, updated_at = ? WHERE id = ?",
-      now,
-      now,
-      `stop:${position.id}`
-    );
-    this.sql.exec(
-      `INSERT INTO paper_trades (
-        id, position_id, trade_side, remark, resolution, pivot_lookback,
-        quantity_btc, contract_count, leverage, entry_price, stop_price,
-        exit_price, exit_reason, gross_pnl_usd,
-        outcome, opened_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      tradeId,
-      position.id,
-      position.trade_side,
-      position.remark ||
-        paperTradeRemark(position.trade_side, {
-          resolution: position.resolution,
-          pivotLookback: position.pivot_lookback
-        }),
-      position.resolution,
-      position.pivot_lookback,
-      position.quantity_btc,
-      position.contract_count,
-      position.leverage,
-      position.entry_price,
-      position.stop_price,
-      exitPrice,
-      exitReason,
-      grossPnlUsd,
-      outcome,
-      position.opened_at,
-      now
-    );
-    this.recordPaperEvent("stop_filled", position.level_key, position.id, {
-      exitPrice,
-      grossPnlUsd,
-      outcome,
-      exitReason
-    }, now);
+    this.state.storage.transactionSync(() => {
+      this.sql.exec(
+        `UPDATE paper_positions
+         SET status = 'closed', best_price = ?, stop_price = ?, stop_mode = ?,
+             closed_at = ?, exit_price = ?, exit_reason = ?, realized_pnl_usd = ?
+         WHERE id = ?`,
+        position.best_price,
+        position.stop_price,
+        position.stop_mode,
+        now,
+        exitPrice,
+        exitReason,
+        grossPnlUsd,
+        position.id
+      );
+      this.sql.exec(
+        "UPDATE paper_orders SET status = 'filled', executed_at = ?, updated_at = ? WHERE id = ?",
+        now,
+        now,
+        `stop:${position.id}`
+      );
+      this.sql.exec(
+        `INSERT INTO paper_trades (
+          id, position_id, trade_side, remark, resolution, pivot_lookback,
+          quantity_btc, contract_count, leverage, entry_price, stop_price,
+          exit_price, exit_reason, gross_pnl_usd,
+          outcome, opened_at, closed_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        tradeId,
+        position.id,
+        position.trade_side,
+        position.remark ||
+          paperTradeRemark(position.trade_side, {
+            resolution: position.resolution,
+            pivotLookback: position.pivot_lookback
+          }),
+        position.resolution,
+        position.pivot_lookback,
+        position.quantity_btc,
+        position.contract_count,
+        position.leverage,
+        position.entry_price,
+        position.stop_price,
+        exitPrice,
+        exitReason,
+        grossPnlUsd,
+        outcome,
+        position.opened_at,
+        now
+      );
+      this.recordPaperEvent("stop_filled", position.level_key, position.id, {
+        exitPrice,
+        grossPnlUsd,
+        outcome,
+        exitReason
+      }, now);
+    });
+    this.openPositionCache.delete(position.id);
+    this.persistedPositionCache.delete(position.id);
+    this.lastPositionSnapshotAt.delete(position.id);
   }
 
   recordPaperEvent(eventType, levelKey, positionId, details, now = Date.now()) {
@@ -1341,7 +1505,7 @@ export class BtcLtpDurableObject {
       strategy.pivotLookback,
       Math.max(completedCandles.length, 1)
     );
-    const currentLtp = this.latest?.ltp ?? this.runtime.last_ltp;
+    const currentLtp = this.latest?.ltp ?? null;
     if (currentLtp === null) {
       console.error(`Cannot arm ${strategy.resolution}/${strategy.pivotLookback} levels without BTCUSD LTP`);
       return;
@@ -1363,6 +1527,8 @@ export class BtcLtpDurableObject {
         `entry:BTCUSD:${strategy.resolution}:${strategy.pivotLookback}:${swing.side}:${swing.pivotTime}`
     }));
     const activeKeys = new Set(candidates.map(swing => swing.levelKey));
+    const runtimeKey = paperStrategyKey(strategy);
+    let refreshedRuntime;
 
     this.state.storage.transactionSync(() => {
       const pendingOrders = this.sql.exec(
@@ -1431,7 +1597,7 @@ export class BtcLtpDurableObject {
       }
 
       if (currentCandle) {
-        const runtime = this.readStrategyRuntime(strategy);
+        const runtime = this.strategyRuntimeCache.get(runtimeKey);
         const sameCandle = runtime.candle_start === currentCandleStart;
         const candleHigh = sameCandle
           ? Math.max(runtime.candle_high, currentCandle.high)
@@ -1450,18 +1616,52 @@ export class BtcLtpDurableObject {
           candleLow,
           this.latest?.ltp ?? currentCandle.close,
           now,
-          paperStrategyKey(strategy)
+          runtimeKey
         );
+        refreshedRuntime = {
+          ...runtime,
+          candle_start: currentCandleStart,
+          candle_open: sameCandle ? runtime.candle_open : currentCandle.open,
+          candle_high: candleHigh,
+          candle_low: candleLow,
+          candle_close: this.latest?.ltp ?? currentCandle.close,
+          last_swing_refresh_at: now
+        };
       } else {
+        const runtime = this.strategyRuntimeCache.get(runtimeKey);
         this.sql.exec(
           `UPDATE paper_strategy_runtime SET last_swing_refresh_at = ?
            WHERE strategy_key = ?`,
           now,
-          paperStrategyKey(strategy)
+          runtimeKey
         );
+        refreshedRuntime = {
+          ...runtime,
+          last_swing_refresh_at: now
+        };
       }
     });
-    this.runtime = this.readRuntime();
+
+    this.strategyRuntimeCache.set(runtimeKey, refreshedRuntime);
+    this.persistedStrategyRuntimeCache.set(runtimeKey, { ...refreshedRuntime });
+    for (const [id, order] of this.pendingEntryCache) {
+      if (
+        order.resolution === strategy.resolution &&
+        order.pivot_lookback === strategy.pivotLookback
+      ) {
+        this.pendingEntryCache.delete(id);
+      }
+    }
+    const activeOrders = this.sql.exec(
+      `SELECT * FROM paper_orders
+       WHERE order_type = 'entry' AND status = 'pending'
+         AND resolution = ? AND pivot_lookback = ?`,
+      strategy.resolution,
+      strategy.pivotLookback
+    ).toArray();
+    for (const order of activeOrders) {
+      this.pendingEntryCache.set(order.id, order);
+    }
   }
 
   getPaperState() {
@@ -1471,15 +1671,15 @@ export class BtcLtpDurableObject {
        WHERE order_type = 'entry' AND status = 'pending'
        ORDER BY created_at DESC LIMIT 100`
     ).toArray();
-    const openPositions = this.sql.exec(
-      "SELECT * FROM paper_positions WHERE status = 'open' ORDER BY opened_at DESC"
-    ).toArray().map(position => ({
-      ...position,
-      unrealized_pnl_usd: ltp === null
-        ? null
-        : (ltp - position.entry_price) * position.quantity_btc *
-          (position.trade_side === "long" ? 1 : -1)
-    }));
+    const openPositions = [...this.openPositionCache.values()]
+      .sort((left, right) => right.opened_at - left.opened_at)
+      .map(position => ({
+        ...position,
+        unrealized_pnl_usd: ltp === null
+          ? null
+          : (ltp - position.entry_price) * position.quantity_btc *
+            (position.trade_side === "long" ? 1 : -1)
+      }));
     const recentTrades = this.sql.exec(
       "SELECT * FROM paper_trades ORDER BY closed_at DESC LIMIT 100"
     ).toArray();
@@ -1542,7 +1742,9 @@ export class BtcLtpDurableObject {
   }
 
   async alarm() {
+    this.alarmScheduled = false;
     await this.ensureConnected();
+    this.flushRuntimeSnapshot(Date.now());
   }
 
   broadcastLatest() {
