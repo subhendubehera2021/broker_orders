@@ -353,6 +353,31 @@
   overflow-x: auto;
 }
 
+.credential-inputs {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.credential-inputs p {
+  margin: 0 0 4px;
+  color: var(--text-muted, #aab4c3);
+}
+
+.credential-inputs label {
+  font-size: 0.9rem;
+}
+
+.credential-inputs input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border, #293342);
+  border-radius: 8px;
+  background: rgb(0 0 0 / 16%);
+  color: inherit;
+  font: inherit;
+}
+
 .auth-actions {
   display: flex;
   align-items: center;

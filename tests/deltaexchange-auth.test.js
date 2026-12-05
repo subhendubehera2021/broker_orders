@@ -5,6 +5,7 @@ import {
   getDeltaExchangeAuthStatus,
   testDeltaExchangeAuthentication,
 } from "../src/deltaexchange/services/deltaexchange-client.js";
+import { testAuth } from "../src/deltaexchange/controllers/auth.controller.js";
 import {
   getBtcUsdPerpetualBreakoutsForRange,
   getRecentBtcUsdPerpetualCandles,
@@ -86,6 +87,61 @@ test("auth check reports missing server credentials", async () => {
       statusCode: 503,
     },
   );
+});
+
+test("auth endpoint uses the supplied credential pair for the read-only check", async () => {
+  const originalFetch = globalThis.fetch;
+  let responsePayload;
+  const response = {
+    json(payload) {
+      responsePayload = payload;
+    },
+  };
+
+  globalThis.fetch = async (_url, options) => {
+    assert.equal(options.headers["api-key"], "browser-key");
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ success: true }),
+    };
+  };
+
+  try {
+    await testAuth({
+      body: {
+        DELTA_EXCHANGE_API_KEY: "browser-key",
+        DELTA_EXCHANGE_API_SECRET: "browser-secret",
+      },
+    }, response);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.deepEqual(responsePayload, { authenticated: true });
+});
+
+test("auth endpoint rejects a partial credential override", async () => {
+  const responseState = {};
+  const response = {
+    status(code) {
+      responseState.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      responseState.payload = payload;
+    },
+  };
+
+  await testAuth({
+    body: { DELTA_EXCHANGE_API_KEY: "browser-key" },
+  }, response);
+
+  assert.equal(responseState.statusCode, 400);
+  assert.deepEqual(responseState.payload, {
+    authenticated: false,
+    error: "Provide both credentials as non-empty strings, or omit both to use server configuration.",
+  });
 });
 
 test("auth check surfaces a rejected production credential without returning profile data", async () => {

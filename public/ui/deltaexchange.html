@@ -18,7 +18,7 @@
           <span class="api-label">DELTA EXCHANGE · PRODUCTION</span>
         </div>
         <h1>Delta Exchange authentication</h1>
-        <p>Check the server-side API credentials without exposing them in this page.</p>
+        <p>Check credentials stored on the server or provide them for a one-time read-only test.</p>
       </header>
 
       <section class="panel delta-auth-panel" aria-labelledby="auth-panel-title">
@@ -35,9 +35,31 @@
         </p>
 
         <div class="credential-setup">
-          <p>Set these variables in the server’s <code>.env</code> file, then restart the server:</p>
+          <p>For deployment, set these variables in Vercel Environment Variables or the local server’s <code>.env</code> file:</p>
           <pre><code>DELTA_EXCHANGE_API_KEY=your-api-key
 DELTA_EXCHANGE_API_SECRET=your-api-secret</code></pre>
+        </div>
+
+        <div class="credential-inputs">
+          <p>Or enter both values for a one-time test. They are sent to this server for the check and are not saved by the app.</p>
+          <label for="delta-api-key">API key</label>
+          <input
+            id="delta-api-key"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-label="Delta Exchange API key for one-time test"
+          >
+          <label for="delta-api-secret">API secret</label>
+          <input
+            id="delta-api-secret"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            aria-label="Delta Exchange API secret for one-time test"
+          >
         </div>
 
         <div class="auth-actions">
@@ -49,7 +71,7 @@ DELTA_EXCHANGE_API_SECRET=your-api-secret</code></pre>
 
         <p class="auth-safety-note">
           This check only reads the authenticated profile endpoint. It does not place or modify orders.
-          Keep the API secret on the server, grant only the required Read Data permission, and use Delta’s IP allowlist.
+          Browser-entered values are visible to this browser, including its developer tools. Use only a trusted, HTTPS-protected deployment, grant only the required Read Data permission, and use Delta’s IP allowlist.
         </p>
       </section>
 

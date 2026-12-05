@@ -4,6 +4,8 @@ const configurationStatus = document.querySelector("#configuration-status");
 const authenticationStatus = document.querySelector("#authentication-status");
 const authMessage = document.querySelector("#auth-message");
 const testAuthButton = document.querySelector("#test-auth-button");
+const deltaApiKeyInput = document.querySelector("#delta-api-key");
+const deltaApiSecretInput = document.querySelector("#delta-api-secret");
 const loadCandlesButton = document.querySelector("#load-candles-button");
 const candlesTitle = document.querySelector("#candles-title");
 const candleIntervalButtons = [...document.querySelectorAll(".candle-interval-button")];
@@ -58,6 +60,8 @@ let breakoutCandleSeries;
 let breakoutLevelLine;
 let breakoutStopLine;
 let dailyMoveChartInstance;
+let serverCredentialsConfigured = false;
+let isTestingAuthentication = false;
 let dailyMoveSeries;
 let dailyMovePointDetails = new Map();
 let dailyMovePointCount = 0;
@@ -198,26 +202,39 @@ async function readResponse(response) {
   return payload;
 }
 
+function updateTestAuthButton() {
+  const hasApiKey = deltaApiKeyInput.value.trim().length > 0;
+  const hasApiSecret = deltaApiSecretInput.value.trim().length > 0;
+  const hasBrowserCredentials = hasApiKey && hasApiSecret;
+  const hasPartialBrowserCredentials = hasApiKey !== hasApiSecret;
+  testAuthButton.disabled =
+    isTestingAuthentication ||
+    hasPartialBrowserCredentials ||
+    (!hasBrowserCredentials && !serverCredentialsConfigured);
+}
+
 async function loadConfigurationStatus() {
   configurationStatus.textContent = "Checking configuration";
   configurationStatus.dataset.state = "";
-  testAuthButton.disabled = true;
 
   try {
     const response = await fetch("/api/deltaexchange/auth/status");
     const status = await readResponse(response);
-    testAuthButton.disabled = !status.configured;
+    serverCredentialsConfigured = status.configured;
     configurationStatus.textContent = status.configured
       ? "Credentials configured"
       : "Credentials not configured";
     configurationStatus.dataset.state = status.configured ? "success" : "error";
     authMessage.textContent = status.configured
       ? "Production API credentials are available to the server."
-      : "Add both credentials to the server’s .env file and restart the server.";
+      : "Enter both credentials below for a one-time test, or configure them on the server.";
   } catch (error) {
+    serverCredentialsConfigured = false;
     configurationStatus.textContent = "Status unavailable";
     configurationStatus.dataset.state = "error";
     authMessage.textContent = error.message;
+  } finally {
+    updateTestAuthButton();
   }
 }
 
@@ -1109,14 +1126,40 @@ backtestDateFromInput.addEventListener("change", () => {
 backtestDateToInput.addEventListener("change", () => {
   synchronizeBacktestDateInputs(backtestDateToInput);
 });
+deltaApiKeyInput.addEventListener("input", updateTestAuthButton);
+deltaApiSecretInput.addEventListener("input", updateTestAuthButton);
 testAuthButton.addEventListener("click", async () => {
-  testAuthButton.disabled = true;
+  const apiKey = deltaApiKeyInput.value.trim();
+  const apiSecret = deltaApiSecretInput.value.trim();
+  const hasBrowserCredentials = apiKey.length > 0 && apiSecret.length > 0;
+  const hasPartialBrowserCredentials = (apiKey.length > 0) !== (apiSecret.length > 0);
+
+  if (hasPartialBrowserCredentials) {
+    authenticationStatus.textContent = "Enter both credentials or clear both fields.";
+    authenticationStatus.dataset.state = "error";
+    return;
+  }
+
+  const credentials = hasBrowserCredentials
+    ? {
+        DELTA_EXCHANGE_API_KEY: apiKey,
+        DELTA_EXCHANGE_API_SECRET: apiSecret,
+      }
+    : undefined;
+  deltaApiKeyInput.value = "";
+  deltaApiSecretInput.value = "";
+  isTestingAuthentication = true;
+  updateTestAuthButton();
   authenticationStatus.textContent = "Testing";
   authenticationStatus.dataset.state = "";
 
   try {
     const response = await fetch("/api/deltaexchange/auth/test", {
       method: "POST",
+      ...(credentials && {
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(credentials),
+      }),
     });
     const result = await readResponse(response);
     authenticationStatus.textContent = result.authenticated
@@ -1127,7 +1170,8 @@ testAuthButton.addEventListener("click", async () => {
     authenticationStatus.textContent = error.message;
     authenticationStatus.dataset.state = "error";
   } finally {
-    testAuthButton.disabled = false;
+    isTestingAuthentication = false;
+    updateTestAuthButton();
   }
 });
 

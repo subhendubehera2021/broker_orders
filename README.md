@@ -18,7 +18,7 @@ Simple Express API with Swagger UI.
 
 ## Run
 
-Set `FYERS_APP_ID`, `FYERS_ACCESS_TOKEN`, `DELTA_EXCHANGE_API_KEY`, `DELTA_EXCHANGE_API_SECRET`, `TURSO_DATABASE_URL`, and `TURSO_AUTH_TOKEN` in `.env` (see `.env.example`). Delta Exchange credentials are used only by the server; do not put them in browser storage or share them. Set either `MASTER_API_KEY` or `MASTER_PASSCODE` to protect history delete/restore actions. If both are set, `MASTER_API_KEY` takes precedence. The database client also accepts the existing `_v2` Turso variable names.
+Set `FYERS_APP_ID`, `FYERS_ACCESS_TOKEN`, `DELTA_EXCHANGE_API_KEY`, `DELTA_EXCHANGE_API_SECRET`, `TURSO_DATABASE_URL`, and `TURSO_AUTH_TOKEN` in `.env` (see `.env.example`). Delta Exchange credentials can be configured on the server or entered in the Delta authentication UI for a one-time profile check. Browser-entered credentials are sent to the server and cleared from the form after submission; the app does not save them. Use this only on a trusted HTTPS deployment, since browser-entered values are visible to the browser. Set either `MASTER_API_KEY` or `MASTER_PASSCODE` to protect history delete/restore actions. If both are set, `MASTER_API_KEY` takes precedence. The database client also accepts the existing `_v2` Turso variable names.
 
 ```sh
 npm install
@@ -40,7 +40,7 @@ Set `PORT` to change the default port (`3000`).
 - Fyers option chain: `GET /api/fyers/market-data/option-chain`
 - Fyers quotes: `GET /api/fyers/market-data/quotes`
 - Delta Exchange auth status: `GET /api/deltaexchange/auth/status`
-- Delta Exchange authentication check: `POST /api/deltaexchange/auth/test`
+- Delta Exchange authentication check: `POST /api/deltaexchange/auth/test` (optionally provide both `DELTA_EXCHANGE_API_KEY` and `DELTA_EXCHANGE_API_SECRET` in the JSON body; omit both to use server configuration)
 - Delta Exchange BTCUSD.P candles (1m, 3m, 5m, or 15m), pivot lookbacks (5, 7, or 14 candles), quick breakout ranges, and historical backtests: `GET /api/deltaexchange/market-data/candles?days=3|7|15|30|60|90|120|180&resolution=1m|3m|5m|15m&pivotLookback=5|7|14` or `GET /api/deltaexchange/market-data/candles?start=<unix-seconds>&end=<unix-seconds>&resolution=1m|3m|5m|15m&pivotLookback=5|7|14`
 - Internal liquidity swings: `GET /api/internal/liquidity-swings`
 - Internal highest-volume options: `GET /api/internal/option-chain/highest-volume`
