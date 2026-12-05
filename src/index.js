@@ -43,6 +43,13 @@ function paperTradeRemark(side, strategy = DEFAULT_PAPER_STRATEGY) {
   return `${side}_${minutes}_${strategy.pivotLookback}`;
 }
 
+function latestUnbrokenSwing(swings) {
+  return swings.reduce((latest, swing) => {
+    if (swing.status === "broken") return latest;
+    return !latest || swing.pivotTime > latest.pivotTime ? swing : latest;
+  }, null);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1024,19 +1031,25 @@ export class BtcLtpDurableObject {
 
     const completedCandles = candles.filter(candle => candle.time < currentCandleStart);
     const currentCandle = candles.find(candle => candle.time === currentCandleStart);
-    const swings = findLiquiditySwings(completedCandles, strategy.pivotLookback);
+    const swings = findLiquiditySwings(
+      completedCandles,
+      strategy.pivotLookback,
+      Math.max(completedCandles.length, 1)
+    );
     const currentLtp = this.latest?.ltp ?? this.runtime.last_ltp;
     if (currentLtp === null) {
       console.error(`Cannot arm ${strategy.resolution}/${strategy.pivotLookback} levels without BTCUSD LTP`);
       return;
     }
+    const latestHigh = latestUnbrokenSwing(swings.highs);
+    const latestLow = latestUnbrokenSwing(swings.lows);
     const candidates = [
-      ...swings.highs
-        .filter(swing => swing.status !== "broken" && currentLtp !== null && swing.level > currentLtp)
-        .map(swing => ({ ...swing, tradeSide: "long" })),
-      ...swings.lows
-        .filter(swing => swing.status !== "broken" && currentLtp !== null && swing.level < currentLtp)
-        .map(swing => ({ ...swing, tradeSide: "short" }))
+      ...(latestHigh && latestHigh.level > currentLtp
+        ? [{ ...latestHigh, tradeSide: "long" }]
+        : []),
+      ...(latestLow && latestLow.level < currentLtp
+        ? [{ ...latestLow, tradeSide: "short" }]
+        : [])
     ].map(swing => ({
       ...swing,
       levelKey:
@@ -1091,7 +1104,20 @@ export class BtcLtpDurableObject {
           now,
           now
         );
-        if (inserted.rowsWritten > 0) {
+        const reactivated = inserted.rowsWritten === 0 && this.sql.exec(
+          `UPDATE paper_orders
+           SET status = 'pending', price = ?, pivot_time = ?, zone_top = ?,
+               zone_bottom = ?, updated_at = ?
+           WHERE id = ? AND order_type = 'entry' AND status = 'cancelled'
+             AND executed_at IS NULL`,
+          swing.level,
+          swing.pivotTime,
+          swing.zoneTop,
+          swing.zoneBottom,
+          now,
+          swing.orderId
+        ).rowsWritten > 0;
+        if (inserted.rowsWritten > 0 || reactivated) {
           this.recordPaperEvent("entry_armed", swing.levelKey, null, {
             side: swing.tradeSide,
             level: swing.level
@@ -1662,8 +1688,10 @@ const PAPER_HTML = `<!doctype html>
       No exchange orders are submitted. Two independent setups run: 15-minute/14-pivot uses the
       trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
       best LTP after +0.90%; 1-minute/7-pivot uses its trigger candle's low/high and trails 0.20%
-      from best LTP after +0.20%. There is no fixed target; each full position exits by its stop.
-      Each signal uses 0.118 BTC (118 contracts) at 200x, so the two setups may overlap.
+      from best LTP after +0.20%. Only the latest unbroken high and low per setup remain pending;
+      older pending entries are canceled. Existing positions continue independently. There is no
+      fixed target; each full position exits by its stop. Each signal uses 0.118 BTC (118 contracts)
+      at 200x, so the two setups may overlap.
       P&amp;L is gross and excludes fees, funding, and slippage.
     </div>
     <div id="error" role="status" aria-live="polite"></div>

@@ -71,9 +71,16 @@ function makeSwing(candles, pivotIndex, lookback, side) {
   };
 }
 
-export function findLiquiditySwings(candles, pivotLookback = DEFAULT_PIVOT_LOOKBACK) {
+export function findLiquiditySwings(
+  candles,
+  pivotLookback = DEFAULT_PIVOT_LOOKBACK,
+  maxSwingsPerSide = MAX_SWINGS_PER_SIDE
+) {
   if (!Number.isInteger(pivotLookback) || pivotLookback < 1) {
     throw new RangeError("pivotLookback must be a positive integer");
+  }
+  if (!Number.isInteger(maxSwingsPerSide) || maxSwingsPerSide < 1) {
+    throw new RangeError("maxSwingsPerSide must be a positive integer");
   }
   if (!Array.isArray(candles)) {
     throw new TypeError("Candles must be an array");
@@ -111,10 +118,10 @@ export function findLiquiditySwings(candles, pivotLookback = DEFAULT_PIVOT_LOOKB
 
   return {
     highs: highPivots
-      .slice(-MAX_SWINGS_PER_SIDE)
+      .slice(-maxSwingsPerSide)
       .map((index) => makeSwing(orderedCandles, index, pivotLookback, "high")),
     lows: lowPivots
-      .slice(-MAX_SWINGS_PER_SIDE)
+      .slice(-maxSwingsPerSide)
       .map((index) => makeSwing(orderedCandles, index, pivotLookback, "low")),
   };
 }
