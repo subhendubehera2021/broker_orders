@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "btc-delta-ltp",
+  "name": "broker-orders",
   "main": "src/index.js",
   "compatibility_date": "2026-12-05",
   "durable_objects": {
@@ -14,7 +14,9 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_classes": ["BtcLtpDurableObject"]
+      "new_classes": [
+        "BtcLtpDurableObject"
+      ]
     }
   ]
 }
