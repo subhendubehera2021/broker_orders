@@ -3,22 +3,44 @@ import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
 const DELTA_API = "https://api.india.delta.exchange";
 const DELTA_WS = "wss://public-socket.india.delta.exchange";
 const PAPER_CONFIG = Object.freeze({
-  resolution: "15m",
-  pivotLookback: 14,
   positionSizeBtc: 0.118,
   contractSizeBtc: 0.001,
-  leverage: 200,
-  breakEvenAtPercent: 0.5,
-  trailingStartAtPercent: 0.9,
-  trailingDistancePercent: 0.5
+  leverage: 200
 });
-const PAPER_CANDLE_SECONDS = 15 * 60;
-const PAPER_REFRESH_MS = 15 * 60_000;
+const PAPER_STRATEGIES = Object.freeze([
+  Object.freeze({
+    resolution: "15m",
+    pivotLookback: 14,
+    refreshIntervalMs: 15 * 60_000,
+    breakEvenAtPercent: 0.5,
+    trailingStartAtPercent: 0.9,
+    trailingDistancePercent: 0.5
+  }),
+  Object.freeze({
+    resolution: "1m",
+    pivotLookback: 7,
+    refreshIntervalMs: 60_000,
+    breakEvenAtPercent: null,
+    trailingStartAtPercent: 0.2,
+    trailingDistancePercent: 0.2
+  })
+]);
+const DEFAULT_PAPER_STRATEGY = PAPER_STRATEGIES[0];
 const PAPER_ALARM_MS = 30_000;
 
-function paperTradeRemark(side) {
-  const minutes = Number.parseInt(PAPER_CONFIG.resolution, 10);
-  return `${side}_${minutes}_${PAPER_CONFIG.pivotLookback}`;
+function paperStrategyKey(strategy) {
+  return `${strategy.resolution}_${strategy.pivotLookback}`;
+}
+
+function findPaperStrategy(resolution, pivotLookback) {
+  return PAPER_STRATEGIES.find(strategy =>
+    strategy.resolution === resolution && strategy.pivotLookback === pivotLookback
+  );
+}
+
+function paperTradeRemark(side, strategy = DEFAULT_PAPER_STRATEGY) {
+  const minutes = Number.parseInt(strategy.resolution, 10);
+  return `${side}_${minutes}_${strategy.pivotLookback}`;
 }
 
 export default {
@@ -186,7 +208,6 @@ export class BtcLtpDurableObject {
       timestamp: new Date(this.runtime.last_ltp_at).toISOString()
     };
     this.lastLtpUpdatedAt = this.runtime.last_ltp_at ?? 0;
-    this.lastSwingRefreshAt = this.runtime.last_swing_refresh_at ?? 0;
   }
 
   async fetch(request) {
@@ -210,8 +231,8 @@ export class BtcLtpDurableObject {
   }
 
   initializeDatabase() {
-    const remarkMinute = String(Number.parseInt(PAPER_CONFIG.resolution, 10));
-    const remarkPivot = String(PAPER_CONFIG.pivotLookback);
+    const remarkMinute = String(Number.parseInt(DEFAULT_PAPER_STRATEGY.resolution, 10));
+    const remarkPivot = String(DEFAULT_PAPER_STRATEGY.pivotLookback);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_runtime (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         last_ltp REAL,
@@ -226,6 +247,31 @@ export class BtcLtpDurableObject {
         last_swing_refresh_at INTEGER
       )`);
     this.sql.exec("INSERT OR IGNORE INTO paper_runtime (id) VALUES (1)");
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_strategy_runtime (
+        strategy_key TEXT PRIMARY KEY,
+        candle_start INTEGER,
+        candle_open REAL,
+        candle_high REAL,
+        candle_low REAL,
+        candle_close REAL,
+        last_swing_refresh_at INTEGER
+      )`);
+    this.sql.exec(
+      `INSERT OR IGNORE INTO paper_strategy_runtime (
+        strategy_key, candle_start, candle_open, candle_high, candle_low,
+        candle_close, last_swing_refresh_at
+      )
+      SELECT ?, candle_start, candle_open, candle_high, candle_low,
+             candle_close, last_swing_refresh_at
+      FROM paper_runtime WHERE id = 1`,
+      paperStrategyKey(DEFAULT_PAPER_STRATEGY)
+    );
+    for (const strategy of PAPER_STRATEGIES.slice(1)) {
+      this.sql.exec(
+        "INSERT OR IGNORE INTO paper_strategy_runtime (strategy_key) VALUES (?)",
+        paperStrategyKey(strategy)
+      );
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_orders (
         id TEXT PRIMARY KEY,
         level_key TEXT NOT NULL,
@@ -233,6 +279,8 @@ export class BtcLtpDurableObject {
         trade_side TEXT NOT NULL,
         order_side TEXT NOT NULL,
         remark TEXT NOT NULL DEFAULT '',
+        resolution TEXT NOT NULL DEFAULT '15m',
+        pivot_lookback INTEGER NOT NULL DEFAULT 14,
         price REAL NOT NULL,
         status TEXT NOT NULL,
         pivot_time INTEGER NOT NULL,
@@ -254,6 +302,14 @@ export class BtcLtpDurableObject {
     if (!orderColumns.some(column => column.name === "remark")) {
       this.sql.exec("ALTER TABLE paper_orders ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
     }
+    if (!orderColumns.some(column => column.name === "resolution")) {
+      this.sql.exec("ALTER TABLE paper_orders ADD COLUMN resolution TEXT NOT NULL DEFAULT '15m'");
+    }
+    if (!orderColumns.some(column => column.name === "pivot_lookback")) {
+      this.sql.exec(
+        "ALTER TABLE paper_orders ADD COLUMN pivot_lookback INTEGER NOT NULL DEFAULT 14"
+      );
+    }
     this.sql.exec(
       `UPDATE paper_orders SET remark = lower(trade_side) || '_' || ? || '_' || ?
        WHERE remark = ''`,
@@ -274,6 +330,8 @@ export class BtcLtpDurableObject {
         entry_order_id TEXT NOT NULL,
         trade_side TEXT NOT NULL,
         quantity_btc REAL NOT NULL,
+        resolution TEXT NOT NULL DEFAULT '15m',
+        pivot_lookback INTEGER NOT NULL DEFAULT 14,
         contract_count INTEGER NOT NULL,
         leverage REAL NOT NULL,
         entry_price REAL NOT NULL,
@@ -297,12 +355,24 @@ export class BtcLtpDurableObject {
     if (!positionColumnsBeforeRemark.some(column => column.name === "remark")) {
       this.sql.exec("ALTER TABLE paper_positions ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
     }
+    if (!positionColumnsBeforeRemark.some(column => column.name === "resolution")) {
+      this.sql.exec(
+        "ALTER TABLE paper_positions ADD COLUMN resolution TEXT NOT NULL DEFAULT '15m'"
+      );
+    }
+    if (!positionColumnsBeforeRemark.some(column => column.name === "pivot_lookback")) {
+      this.sql.exec(
+        "ALTER TABLE paper_positions ADD COLUMN pivot_lookback INTEGER NOT NULL DEFAULT 14"
+      );
+    }
     this.sql.exec(`CREATE TABLE IF NOT EXISTS paper_trades (
         id TEXT PRIMARY KEY,
         position_id TEXT NOT NULL UNIQUE,
         trade_side TEXT NOT NULL,
         remark TEXT NOT NULL DEFAULT '',
         quantity_btc REAL NOT NULL,
+        resolution TEXT NOT NULL DEFAULT '15m',
+        pivot_lookback INTEGER NOT NULL DEFAULT 14,
         contract_count INTEGER NOT NULL,
         leverage REAL NOT NULL,
         entry_price REAL NOT NULL,
@@ -343,6 +413,16 @@ export class BtcLtpDurableObject {
     if (!tradeColumns.some(column => column.name === "remark")) {
       this.sql.exec("ALTER TABLE paper_trades ADD COLUMN remark TEXT NOT NULL DEFAULT ''");
     }
+    if (!tradeColumns.some(column => column.name === "resolution")) {
+      this.sql.exec(
+        "ALTER TABLE paper_trades ADD COLUMN resolution TEXT NOT NULL DEFAULT '15m'"
+      );
+    }
+    if (!tradeColumns.some(column => column.name === "pivot_lookback")) {
+      this.sql.exec(
+        "ALTER TABLE paper_trades ADD COLUMN pivot_lookback INTEGER NOT NULL DEFAULT 14"
+      );
+    }
     this.sql.exec(
       `UPDATE paper_positions SET remark = lower(trade_side) || '_' || ? || '_' || ?
        WHERE remark = ''`,
@@ -377,6 +457,13 @@ export class BtcLtpDurableObject {
     return this.sql.exec("SELECT * FROM paper_runtime WHERE id = 1").toArray()[0];
   }
 
+  readStrategyRuntime(strategy) {
+    return this.sql.exec(
+      "SELECT * FROM paper_strategy_runtime WHERE strategy_key = ?",
+      paperStrategyKey(strategy)
+    ).toArray()[0];
+  }
+
   async ensureConnected() {
     if (this.startPromise) return this.startPromise;
 
@@ -384,8 +471,14 @@ export class BtcLtpDurableObject {
       if (!this.latest || Date.now() - this.lastLtpUpdatedAt > 30_000) {
         await this.loadInitialTicker();
       }
-      if (!this.lastSwingRefreshAt || Date.now() - this.lastSwingRefreshAt >= PAPER_REFRESH_MS) {
-        await this.refreshPaperLevels();
+      for (const strategy of PAPER_STRATEGIES) {
+        const strategyRuntime = this.readStrategyRuntime(strategy);
+        if (
+          !strategyRuntime.last_swing_refresh_at ||
+          Date.now() - strategyRuntime.last_swing_refresh_at >= strategy.refreshIntervalMs
+        ) {
+          await this.refreshPaperLevels(strategy);
+        }
       }
       if (this.socket?.readyState !== WebSocket.OPEN && !this.reconnectTimer) {
         await this.connectWebSocket();
@@ -547,17 +640,24 @@ export class BtcLtpDurableObject {
 
   processPaperTick(ltp) {
     const now = Date.now();
-    const candleStart = Math.floor(now / (PAPER_CANDLE_SECONDS * 1000)) * PAPER_CANDLE_SECONDS;
+    const nowSeconds = Math.floor(now / 1000);
     const runtime = this.readRuntime();
-    const hasCurrentCandle = runtime.candle_start === candleStart;
-    const candle = hasCurrentCandle
-      ? {
-          open: runtime.candle_open,
-          high: Math.max(runtime.candle_high, ltp),
-          low: Math.min(runtime.candle_low, ltp),
-          close: ltp
-        }
-      : { open: ltp, high: ltp, low: ltp, close: ltp };
+    const candlesByStrategy = new Map();
+    for (const strategy of PAPER_STRATEGIES) {
+      const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
+      const candleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
+      const strategyRuntime = this.readStrategyRuntime(strategy);
+      const hasCurrentCandle = strategyRuntime.candle_start === candleStart;
+      const candle = hasCurrentCandle
+        ? {
+            open: strategyRuntime.candle_open,
+            high: Math.max(strategyRuntime.candle_high, ltp),
+            low: Math.min(strategyRuntime.candle_low, ltp),
+            close: ltp
+          }
+        : { open: ltp, high: ltp, low: ltp, close: ltp };
+      candlesByStrategy.set(paperStrategyKey(strategy), { candleStart, candle });
+    }
     const previousLtp = runtime.last_ltp;
 
     this.state.storage.transactionSync(() => {
@@ -567,10 +667,19 @@ export class BtcLtpDurableObject {
         ).toArray();
 
         for (const order of pendingOrders) {
+          const strategy = findPaperStrategy(order.resolution, order.pivot_lookback);
+          if (!strategy) {
+            throw new Error(
+              `Unknown paper strategy on order ${order.id}: ${order.resolution}/${order.pivot_lookback}`
+            );
+          }
           const crossed = order.trade_side === "long"
             ? previousLtp < order.price && ltp >= order.price
             : previousLtp > order.price && ltp <= order.price;
-          if (crossed) this.openPaperPosition(order, candle, now);
+          if (crossed) {
+            const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy)).candle;
+            this.openPaperPosition(order, strategyCandle, now, strategy);
+          }
         }
       }
 
@@ -578,13 +687,35 @@ export class BtcLtpDurableObject {
         "SELECT * FROM paper_positions WHERE status = 'open'"
       ).toArray();
       for (const position of openPositions) {
-        const managedPosition = this.managePaperStop(position, ltp, now);
+        const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
+        if (!strategy) {
+          throw new Error(
+            `Unknown paper strategy on position ${position.id}: ${position.resolution}/${position.pivot_lookback}`
+          );
+        }
+        const managedPosition = this.managePaperStop(position, ltp, now, strategy);
         const stopped = managedPosition.trade_side === "long"
           ? ltp <= managedPosition.stop_price
           : ltp >= managedPosition.stop_price;
         if (stopped) this.closePaperPosition(managedPosition, now);
       }
 
+      for (const strategy of PAPER_STRATEGIES) {
+        const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy));
+        this.sql.exec(
+          `UPDATE paper_strategy_runtime
+           SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?, candle_close = ?
+           WHERE strategy_key = ?`,
+          strategyCandle.candleStart,
+          strategyCandle.candle.open,
+          strategyCandle.candle.high,
+          strategyCandle.candle.low,
+          strategyCandle.candle.close,
+          paperStrategyKey(strategy)
+        );
+      }
+
+      const defaultCandle = candlesByStrategy.get(paperStrategyKey(DEFAULT_PAPER_STRATEGY));
       this.sql.exec(
         `UPDATE paper_runtime
          SET last_ltp = ?, last_ltp_at = ?, mark_price = ?, change_24h = ?,
@@ -594,11 +725,11 @@ export class BtcLtpDurableObject {
         now,
         this.latest.mark_price,
         this.latest.change_24h,
-        candleStart,
-        candle.open,
-        candle.high,
-        candle.low,
-        candle.close
+        defaultCandle.candleStart,
+        defaultCandle.candle.open,
+        defaultCandle.candle.high,
+        defaultCandle.candle.low,
+        defaultCandle.candle.close
       );
     });
 
@@ -607,7 +738,7 @@ export class BtcLtpDurableObject {
     this.broadcastLatest();
   }
 
-  openPaperPosition(order, candle, now) {
+  openPaperPosition(order, candle, now, strategy) {
     const stopPrice = order.trade_side === "long" ? candle.low : candle.high;
     const validStop = order.trade_side === "long"
       ? stopPrice < order.price
@@ -643,14 +774,17 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_positions (
-        id, level_key, entry_order_id, trade_side, remark, quantity_btc, contract_count,
-        leverage, entry_price, stop_price, best_price, stop_mode, margin_usd, status, opened_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
+        id, level_key, entry_order_id, trade_side, remark, resolution, pivot_lookback,
+        quantity_btc, contract_count, leverage, entry_price, stop_price, best_price,
+        stop_mode, margin_usd, status, opened_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, 'open', ?)`,
       positionId,
       order.level_key,
       order.id,
       order.trade_side,
-      order.remark || paperTradeRemark(order.trade_side),
+      order.remark || paperTradeRemark(order.trade_side, strategy),
+      strategy.resolution,
+      strategy.pivotLookback,
       PAPER_CONFIG.positionSizeBtc,
       contractCount,
       PAPER_CONFIG.leverage,
@@ -662,15 +796,18 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_orders (
-        id, level_key, order_type, trade_side, order_side, remark, price, status,
+        id, level_key, order_type, trade_side, order_side, remark, resolution,
+        pivot_lookback, price, status,
         pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
         leverage, position_id, created_at, updated_at
-      ) VALUES (?, ?, 'stop', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, 'stop', ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       `stop:${positionId}`,
       order.level_key,
       order.trade_side,
       order.trade_side === "long" ? "sell" : "buy",
-      order.remark || paperTradeRemark(order.trade_side),
+      order.remark || paperTradeRemark(order.trade_side, strategy),
+      strategy.resolution,
+      strategy.pivotLookback,
       stopPrice,
       order.pivot_time,
       order.zone_top,
@@ -690,7 +827,7 @@ export class BtcLtpDurableObject {
     }, now);
   }
 
-  managePaperStop(position, ltp, now) {
+  managePaperStop(position, ltp, now, strategy) {
     const previousBestPrice = position.best_price ?? position.entry_price;
     const isLong = position.trade_side === "long";
     const bestPrice = isLong
@@ -698,23 +835,24 @@ export class BtcLtpDurableObject {
       : Math.min(previousBestPrice, ltp);
     const favorableMovePercent =
       (bestPrice - position.entry_price) / position.entry_price * (isLong ? 100 : -100);
+    const breakEvenReached = strategy.breakEvenAtPercent !== null &&
+      favorableMovePercent + 1e-9 >= strategy.breakEvenAtPercent;
+    const trailingReached =
+      favorableMovePercent + 1e-9 >= strategy.trailingStartAtPercent;
     const previousMode = position.stop_mode;
     let stopMode = previousMode;
     let stopPrice = position.stop_price;
 
-    if (
-      stopMode === "initial" &&
-      favorableMovePercent >= PAPER_CONFIG.breakEvenAtPercent
-    ) {
+    if (stopMode === "initial" && breakEvenReached) {
       stopMode = "breakeven";
       stopPrice = isLong
         ? Math.max(stopPrice, position.entry_price)
         : Math.min(stopPrice, position.entry_price);
     }
 
-    if (favorableMovePercent >= PAPER_CONFIG.trailingStartAtPercent) {
+    if (trailingReached) {
       stopMode = "trailing";
-      const trailDistance = PAPER_CONFIG.trailingDistancePercent / 100;
+      const trailDistance = strategy.trailingDistancePercent / 100;
       const trailingStop = isLong
         ? bestPrice * (1 - trailDistance)
         : bestPrice * (1 + trailDistance);
@@ -748,7 +886,7 @@ export class BtcLtpDurableObject {
     }
     if (
       previousMode === "initial" &&
-      favorableMovePercent >= PAPER_CONFIG.breakEvenAtPercent
+      breakEvenReached
     ) {
       this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
         stopPrice: position.entry_price,
@@ -757,12 +895,12 @@ export class BtcLtpDurableObject {
     }
     if (
       previousMode !== "trailing" &&
-      favorableMovePercent >= PAPER_CONFIG.trailingStartAtPercent
+      trailingReached
     ) {
       this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
         stopPrice,
         bestPrice,
-        trailingDistancePercent: PAPER_CONFIG.trailingDistancePercent
+        trailingDistancePercent: strategy.trailingDistancePercent
       }, now);
     }
 
@@ -801,14 +939,21 @@ export class BtcLtpDurableObject {
     );
     this.sql.exec(
       `INSERT INTO paper_trades (
-        id, position_id, trade_side, remark, quantity_btc, contract_count, leverage,
-        entry_price, stop_price, exit_price, exit_reason, gross_pnl_usd,
+        id, position_id, trade_side, remark, resolution, pivot_lookback,
+        quantity_btc, contract_count, leverage, entry_price, stop_price,
+        exit_price, exit_reason, gross_pnl_usd,
         outcome, opened_at, closed_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       tradeId,
       position.id,
       position.trade_side,
-      position.remark || paperTradeRemark(position.trade_side),
+      position.remark ||
+        paperTradeRemark(position.trade_side, {
+          resolution: position.resolution,
+          pivotLookback: position.pivot_lookback
+        }),
+      position.resolution,
+      position.pivot_lookback,
       position.quantity_btc,
       position.contract_count,
       position.leverage,
@@ -841,22 +986,22 @@ export class BtcLtpDurableObject {
     );
   }
 
-  async refreshPaperLevels() {
+  async refreshPaperLevels(strategy) {
     const now = Date.now();
     const nowSeconds = Math.floor(now / 1000);
-    const currentCandleStart =
-      Math.floor(nowSeconds / PAPER_CANDLE_SECONDS) * PAPER_CANDLE_SECONDS;
+    const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
+    const currentCandleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
     const start = currentCandleStart - 24 * 60 * 60;
     let sourceCandles;
     try {
-      sourceCandles = await fetchDeltaCandles("15m", start, nowSeconds + 1);
+      sourceCandles = await fetchDeltaCandles(strategy.resolution, start, nowSeconds + 1);
     } catch (error) {
-      console.error("Paper swing-level refresh request failed", error);
+      console.error(`Paper ${strategy.resolution}/${strategy.pivotLookback} swing refresh failed`, error);
       return;
     }
 
     if (!sourceCandles) {
-      console.error("Unable to refresh paper swing levels from Delta Exchange");
+      console.error(`Unable to refresh paper ${strategy.resolution}/${strategy.pivotLookback} levels`);
       return;
     }
 
@@ -873,16 +1018,16 @@ export class BtcLtpDurableObject {
       ![candle.open, candle.high, candle.low, candle.close, candle.volume]
         .every(Number.isFinite)
     )) {
-      console.error("Delta Exchange returned invalid paper strategy candles");
+      console.error(`Delta Exchange returned invalid ${strategy.resolution} paper candles`);
       return;
     }
 
     const completedCandles = candles.filter(candle => candle.time < currentCandleStart);
     const currentCandle = candles.find(candle => candle.time === currentCandleStart);
-    const swings = findLiquiditySwings(completedCandles, PAPER_CONFIG.pivotLookback);
+    const swings = findLiquiditySwings(completedCandles, strategy.pivotLookback);
     const currentLtp = this.latest?.ltp ?? this.runtime.last_ltp;
     if (currentLtp === null) {
-      console.error("Cannot arm paper swing levels until a BTCUSD LTP is available");
+      console.error(`Cannot arm ${strategy.resolution}/${strategy.pivotLookback} levels without BTCUSD LTP`);
       return;
     }
     const candidates = [
@@ -894,14 +1039,20 @@ export class BtcLtpDurableObject {
         .map(swing => ({ ...swing, tradeSide: "short" }))
     ].map(swing => ({
       ...swing,
-      levelKey: `BTCUSD:15m:14:${swing.side}:${swing.pivotTime}`,
-      orderId: `entry:BTCUSD:15m:14:${swing.side}:${swing.pivotTime}`
+      levelKey:
+        `BTCUSD:${strategy.resolution}:${strategy.pivotLookback}:${swing.side}:${swing.pivotTime}`,
+      orderId:
+        `entry:BTCUSD:${strategy.resolution}:${strategy.pivotLookback}:${swing.side}:${swing.pivotTime}`
     }));
     const activeKeys = new Set(candidates.map(swing => swing.levelKey));
 
     this.state.storage.transactionSync(() => {
       const pendingOrders = this.sql.exec(
-        "SELECT id, level_key FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
+        `SELECT id, level_key FROM paper_orders
+         WHERE order_type = 'entry' AND status = 'pending'
+           AND resolution = ? AND pivot_lookback = ?`,
+        strategy.resolution,
+        strategy.pivotLookback
       ).toArray();
       for (const order of pendingOrders) {
         if (activeKeys.has(order.level_key)) continue;
@@ -918,15 +1069,18 @@ export class BtcLtpDurableObject {
       for (const swing of candidates) {
         const inserted = this.sql.exec(
           `INSERT OR IGNORE INTO paper_orders (
-            id, level_key, order_type, trade_side, order_side, remark, price, status,
+            id, level_key, order_type, trade_side, order_side, remark,
+            resolution, pivot_lookback, price, status,
             pivot_time, zone_top, zone_bottom, quantity_btc, contract_count,
             leverage, created_at, updated_at
-          ) VALUES (?, ?, 'entry', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, 'entry', ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)`,
           swing.orderId,
           swing.levelKey,
           swing.tradeSide,
           swing.tradeSide === "long" ? "buy" : "sell",
-          paperTradeRemark(swing.tradeSide),
+          paperTradeRemark(swing.tradeSide, strategy),
+          strategy.resolution,
+          strategy.pivotLookback,
           swing.level,
           swing.pivotTime,
           swing.zoneTop,
@@ -946,7 +1100,7 @@ export class BtcLtpDurableObject {
       }
 
       if (currentCandle) {
-        const runtime = this.readRuntime();
+        const runtime = this.readStrategyRuntime(strategy);
         const sameCandle = runtime.candle_start === currentCandleStart;
         const candleHigh = sameCandle
           ? Math.max(runtime.candle_high, currentCandle.high)
@@ -955,26 +1109,28 @@ export class BtcLtpDurableObject {
           ? Math.min(runtime.candle_low, currentCandle.low)
           : currentCandle.low;
         this.sql.exec(
-          `UPDATE paper_runtime
+          `UPDATE paper_strategy_runtime
            SET candle_start = ?, candle_open = ?, candle_high = ?, candle_low = ?,
                candle_close = ?, last_swing_refresh_at = ?
-           WHERE id = 1`,
+           WHERE strategy_key = ?`,
           currentCandleStart,
           sameCandle ? runtime.candle_open : currentCandle.open,
           candleHigh,
           candleLow,
           this.latest?.ltp ?? currentCandle.close,
-          now
+          now,
+          paperStrategyKey(strategy)
         );
       } else {
         this.sql.exec(
-          "UPDATE paper_runtime SET last_swing_refresh_at = ? WHERE id = 1",
-          now
+          `UPDATE paper_strategy_runtime SET last_swing_refresh_at = ?
+           WHERE strategy_key = ?`,
+          now,
+          paperStrategyKey(strategy)
         );
       }
     });
     this.runtime = this.readRuntime();
-    this.lastSwingRefreshAt = now;
   }
 
   getPaperState() {
@@ -1024,8 +1180,18 @@ export class BtcLtpDurableObject {
         ),
         entryRules: "Long above swing highs; short below swing lows",
         fill: "At swing level",
-        stop: "Initial candle extreme; move to entry at +0.50%, then trail 0.50% from best LTP at +0.90%",
+        setups: PAPER_STRATEGIES.map(strategy => ({
+          resolution: strategy.resolution,
+          pivotLookback: strategy.pivotLookback,
+          remarkPattern:
+            `side_${Number.parseInt(strategy.resolution, 10)}_${strategy.pivotLookback}`,
+          refreshIntervalSeconds: strategy.refreshIntervalMs / 1000,
+          breakEvenAtPercent: strategy.breakEvenAtPercent,
+          trailingStartAtPercent: strategy.trailingStartAtPercent,
+          trailingDistancePercent: strategy.trailingDistancePercent
+        })),
         target: "No fixed target; close the full position when the stop is hit",
+        sizePerSignal: "0.118 BTC for each setup signal; positions may overlap",
         reentry: "Once per swing level",
         feesAndFundingIncluded: false
       },
@@ -1493,10 +1659,11 @@ const PAPER_HTML = `<!doctype html>
       <span class="badge"><span class="dot"></span>SIMULATION ONLY</span>
     </header>
     <div class="notice">
-      No exchange orders are submitted. Strategy: 15-minute liquidity swings with 14 pivot candles;
-      enter at the swing level and use the trigger candle's low/high as the initial stop. At +0.50%,
-      move the stop to entry; at +0.90%, trail 0.50% behind the best LTP. No fixed target: the full
-      position exits by stop. Each level is used once. Size is 0.118 BTC (118 contracts) at 200x.
+      No exchange orders are submitted. Two independent setups run: 15-minute/14-pivot uses the
+      trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
+      best LTP after +0.90%; 1-minute/7-pivot uses its trigger candle's low/high and trails 0.20%
+      from best LTP after +0.20%. There is no fixed target; each full position exits by its stop.
+      Each signal uses 0.118 BTC (118 contracts) at 200x, so the two setups may overlap.
       P&amp;L is gross and excludes fees, funding, and slippage.
     </div>
     <div id="error" role="status" aria-live="polite"></div>
