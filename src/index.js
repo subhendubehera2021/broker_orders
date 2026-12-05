@@ -1,5 +1,5 @@
-const DELTA_API = "https://api.delta.exchange";
-const DELTA_WS = "wss://socket.delta.exchange";
+const DELTA_API = "https://api.india.delta.exchange";
+const DELTA_WS = "wss://public-socket.india.delta.exchange";
 
 export default {
   async fetch(request, env) {
@@ -60,7 +60,7 @@ export class BtcLtpDurableObject {
     if (this.latest) return;
 
     try {
-      const response = await fetch(`${DELTA_API}/v2/tickers/BTCUSDT`);
+      const response = await fetch(`${DELTA_API}/v2/tickers/BTCUSD`);
       if (response.ok) {
         const body = await response.json();
         if (body.result) this.updateTicker(body.result);
@@ -80,7 +80,8 @@ export class BtcLtpDurableObject {
           type: "subscribe",
           payload: {
             channels: [
-              { name: "v2/ticker", symbols: ["BTCUSDT"] }
+              { name: "trades", symbols: ["BTCUSD"] },
+              { name: "ticker", symbols: ["BTCUSD"] }
             ]
           }
         }));
@@ -98,12 +99,35 @@ export class BtcLtpDurableObject {
   handleMessage(raw) {
     try {
       const message = JSON.parse(raw);
+
+      if (message.type === "trades" && message.sy === "BTCUSD") {
+        this.updateTicker({
+          symbol: message.sy,
+          ltp: message.p,
+          timestamp: message.t
+        });
+        return;
+      }
+
+      if (message.type === "ticker") {
+        for (const ticker of message.d ?? []) {
+          if (ticker.s !== "BTCUSD") continue;
+          this.updateTicker({
+            symbol: ticker.s,
+            close: ticker.ohlc?.[3],
+            mark_price: ticker.m,
+            timestamp: message.ts
+          });
+        }
+        return;
+      }
+
       const payload = message.data ?? message.payload ?? message;
       if (Array.isArray(payload)) {
         payload.forEach(ticker => this.updateTicker(ticker));
         return;
       }
-      if (payload.symbol === "BTCUSDT" || payload.symbol === "BTC_USDT") {
+      if (payload.symbol === "BTCUSD") {
         this.updateTicker(payload);
       }
     } catch (error) {
@@ -113,20 +137,18 @@ export class BtcLtpDurableObject {
 
   updateTicker(ticker) {
     const ltp = firstNumber(
-      ticker.close,
       ticker.ltp,
       ticker.last_price,
-      ticker.spot_price,
-      ticker.mark_price
+      ticker.close
     );
     if (ltp === null) return;
 
     this.latest = {
       symbol: "BTCUSD",
       ltp,
-      mark_price: numberOrNull(ticker.mark_price),
-      change_24h: numberOrNull(ticker.ltp_change_24h),
-      timestamp: ticker.time ?? new Date().toISOString()
+      mark_price: numberOrNull(ticker.mark_price) ?? this.latest?.mark_price ?? null,
+      change_24h: numberOrNull(ticker.ltp_change_24h) ?? this.latest?.change_24h ?? null,
+      timestamp: toIsoTimestamp(ticker.timestamp) ?? new Date().toISOString()
     };
 
     for (const send of this.clients) {
@@ -205,6 +227,11 @@ function numberOrNull(value) {
   if (value === null || value === undefined || value === "") return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
+}
+
+function toIsoTimestamp(value) {
+  const timestamp = numberOrNull(value);
+  return timestamp === null ? null : new Date(timestamp / 1000).toISOString();
 }
 
 function jsonResponse(value) {
