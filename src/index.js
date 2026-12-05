@@ -2163,6 +2163,9 @@ const PAPER_HTML = `<!doctype html>
     a:hover { text-decoration: underline; }
     .badge { display: inline-flex; gap: 8px; align-items: center; padding: 7px 10px; border: 1px solid #52d9a255; border-radius: 999px; color: #52d9a2; font-size: 12px; font-weight: 700; }
     .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    button { border: 1px solid #ffffff30; border-radius: 8px; padding: 9px 13px; background: #18324d; color: #eef6ff; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
     .notice { margin: 22px 0; padding: 14px 16px; border: 1px solid #f5b64255; border-radius: 10px; background: #f5b6420d; color: #f5d38b; line-height: 1.5; }
     .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; margin: 20px 0 28px; }
     .card { padding: 16px; border: 1px solid #ffffff18; border-radius: 12px; background: #142337; }
@@ -2190,7 +2193,11 @@ const PAPER_HTML = `<!doctype html>
         <h1>Paper trading</h1>
         <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/database">SQLite data</a></nav>
       </div>
-      <span class="badge"><span class="dot"></span>SIMULATION ONLY</span>
+      <div class="actions">
+        <span class="muted" id="updated" aria-live="polite">Not refreshed yet</span>
+        <button id="refresh" type="button">Refresh data</button>
+        <span class="badge"><span class="dot"></span>SIMULATION ONLY</span>
+      </div>
     </header>
     <div class="notice">
       No exchange orders are submitted. Two independent setups run: 15-minute/14-pivot uses the
@@ -2246,6 +2253,8 @@ const PAPER_HTML = `<!doctype html>
     const formatUsd = value => value == null ? "—" : (Number(value) < 0 ? "-$" : "$") + Math.abs(Number(value)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const formatTime = value => value == null ? "—" : new Date(Number(value)).toLocaleString();
     const setText = (selector, value) => { document.querySelector(selector).textContent = value; };
+    const refreshButton = document.querySelector("#refresh");
+    let refreshInProgress = false;
 
     function renderRows(selector, emptySelector, rows, columns, emptyMessage) {
       const body = document.querySelector(selector);
@@ -2268,11 +2277,16 @@ const PAPER_HTML = `<!doctype html>
     }
 
     async function refresh() {
+      if (refreshInProgress) return;
+      refreshInProgress = true;
+      refreshButton.disabled = true;
+      refreshButton.textContent = "Refreshing…";
       try {
         const response = await fetch("/api/paper/state", { cache: "no-store" });
         const state = await response.json();
         if (!response.ok) throw new Error(state.error || "Could not load paper trading state");
         document.querySelector("#error").textContent = "";
+        setText("#updated", "Updated " + new Date().toLocaleTimeString());
         setText("#ltp", formatPrice(state.ltp));
         setText("#feed", state.feed);
         setText("#pending-count", String(state.summary.pendingOrders));
@@ -2320,11 +2334,16 @@ const PAPER_HTML = `<!doctype html>
         ], "No engine events yet.");
       } catch (error) {
         document.querySelector("#error").textContent = error.message;
+        setText("#updated", "Refresh failed");
+      } finally {
+        refreshButton.disabled = false;
+        refreshButton.textContent = "Refresh data";
+        refreshInProgress = false;
       }
     }
 
+    refreshButton.addEventListener("click", refresh);
     refresh();
-    setInterval(refresh, 3000);
   </script>
 </body>
 </html>`;
