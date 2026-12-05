@@ -12,7 +12,7 @@ export default {
     }
 
     if (url.pathname === "/api/liquidity-swings") {
-      return getLiquiditySwings();
+      return getLiquiditySwings(url);
     }
 
     if (url.pathname === "/api/ltp") {
@@ -55,15 +55,27 @@ async function getCandles() {
   });
 }
 
-async function getLiquiditySwings() {
-  const end = Math.floor(Date.now() / (15 * 60_000)) * 15 * 60;
+async function getLiquiditySwings(url) {
+  const resolution = url.searchParams.get("resolution") ?? "15m";
+  const pivotLookback = Number(url.searchParams.get("pivot") ?? 14);
+  const allowedResolutions = new Set(["1m", "3m", "5m", "15m"]);
+  const allowedPivots = new Set([5, 7, 14]);
+
+  if (!allowedResolutions.has(resolution) || !allowedPivots.has(pivotLookback)) {
+    return jsonResponse(
+      { error: "Use a resolution of 1m, 3m, 5m, or 15m and a pivot of 5, 7, or 14" },
+      400
+    );
+  }
+
+  const candleSeconds = Number.parseInt(resolution, 10) * 60;
+  const end = Math.floor(Date.now() / (candleSeconds * 1000)) * candleSeconds;
   const start = end - 24 * 60 * 60;
-  const pivotLookback = 14;
-  const sourceCandles = await fetchDeltaCandles("15m", start, end);
+  const sourceCandles = await fetchDeltaCandles(resolution, start, end);
 
   if (!sourceCandles) {
     return jsonResponse(
-      { error: "Unable to load 15-minute BTCUSD history from Delta Exchange" },
+      { error: `Unable to load ${resolution} BTCUSD history from Delta Exchange` },
       502
     );
   }
@@ -91,7 +103,7 @@ async function getLiquiditySwings() {
 
   return jsonResponse({
     symbol: "BTCUSD",
-    resolution: "15m",
+    resolution,
     pivotLookback,
     candleCount: candles.length,
     ...findLiquiditySwings(candles, pivotLookback)
@@ -428,6 +440,8 @@ const CANDLES_HTML = `<!doctype html>
     .actions { display: flex; align-items: center; gap: 14px; color: #a9bdd3; font-size: 13px; }
     button { border: 1px solid #ffffff30; border-radius: 8px; padding: 9px 13px; background: #18324d; color: #eef6ff; font: inherit; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
+    .swing-control { display: grid; gap: 4px; }
+    select { border: 1px solid #ffffff30; border-radius: 8px; padding: 8px 10px; background: #142337; color: #eef6ff; font: inherit; }
     .table-wrap { max-height: 72vh; overflow: auto; border: 1px solid #ffffff18; border-radius: 10px; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
     th, td { padding: 11px 14px; border-bottom: 1px solid #ffffff12; text-align: right; }
@@ -468,14 +482,29 @@ const CANDLES_HTML = `<!doctype html>
       <header class="swing-heading">
         <div>
           <div class="eyebrow">BTCUSD Perpetual</div>
-          <h2>Liquidity swings · 15-minute candles</h2>
+          <h2>Liquidity swings</h2>
         </div>
         <div class="actions">
           <span id="swing-updated" aria-live="polite">Loading swings…</span>
+          <label class="swing-control">Interval
+            <select id="swing-resolution">
+              <option value="1m">1 minute</option>
+              <option value="3m">3 minutes</option>
+              <option value="5m">5 minutes</option>
+              <option value="15m" selected>15 minutes</option>
+            </select>
+          </label>
+          <label class="swing-control">Pivot points
+            <select id="swing-pivot">
+              <option value="5">5</option>
+              <option value="7">7</option>
+              <option value="14" selected>14</option>
+            </select>
+          </label>
           <button id="refresh-swings" type="button">Refresh swings</button>
         </div>
       </header>
-      <p>Pivot lookback: <strong>14 candles</strong> on each side. Swings are confirmed after the 14 following candles.</p>
+      <p id="swing-config">Pivot points are counted on each side. A swing is confirmed after the selected number of following candles.</p>
       <small class="attribution">
         Adapted from Liquidity Swings by LuxAlgo. Noncommercial use under
         <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>.
@@ -498,6 +527,9 @@ const CANDLES_HTML = `<!doctype html>
     const swingMessage = document.querySelector("#swing-message");
     const swingUpdated = document.querySelector("#swing-updated");
     const refreshSwings = document.querySelector("#refresh-swings");
+    const swingResolution = document.querySelector("#swing-resolution");
+    const swingPivot = document.querySelector("#swing-pivot");
+    const swingConfig = document.querySelector("#swing-config");
 
     async function loadCandles() {
       refresh.disabled = true;
@@ -546,7 +578,11 @@ const CANDLES_HTML = `<!doctype html>
       swingMessage.classList.remove("error");
 
       try {
-        const response = await fetch("/api/liquidity-swings", { cache: "no-store" });
+        const params = new URLSearchParams({
+          resolution: swingResolution.value,
+          pivot: swingPivot.value
+        });
+        const response = await fetch("/api/liquidity-swings?" + params, { cache: "no-store" });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not load liquidity swings");
 
@@ -580,7 +616,10 @@ const CANDLES_HTML = `<!doctype html>
         }
 
         swingUpdated.textContent = swings.length + " swings · " + result.candleCount +
-          " candles · Updated " + new Date().toLocaleTimeString();
+          " " + result.resolution + " candles · Updated " + new Date().toLocaleTimeString();
+        swingConfig.textContent = "Pivot lookback: " + result.pivotLookback +
+          " candles on each side. Swings are confirmed after the " +
+          result.pivotLookback + " following candles.";
         if (swings.length === 0) {
           swingMessage.textContent = "No confirmed pivot swings in the current 24-hour window.";
           swingMessage.hidden = false;
@@ -597,6 +636,8 @@ const CANDLES_HTML = `<!doctype html>
 
     refresh.addEventListener("click", loadCandles);
     refreshSwings.addEventListener("click", loadLiquiditySwings);
+    swingResolution.addEventListener("change", loadLiquiditySwings);
+    swingPivot.addEventListener("change", loadLiquiditySwings);
     loadCandles();
     loadLiquiditySwings();
     setInterval(loadCandles, 60_000);
