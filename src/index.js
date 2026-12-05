@@ -2,6 +2,9 @@ import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
 
 const DELTA_API = "https://api.india.delta.exchange";
 const DELTA_WS = "wss://public-socket.india.delta.exchange";
+const DELTA_DEMO_ORDER_API = "https://trade.brinto.in/api/delta-demo/orders";
+const DELTA_DEMO_PRODUCT_ID = 84;
+const DELTA_DEMO_MAX_ORDER_SIZE = 118;
 const PAPER_CONFIG = Object.freeze({
   positionSizeBtc: 0.118,
   contractSizeBtc: 0.001,
@@ -156,6 +159,80 @@ async function adminSessionMatches(request, expectedToken) {
   return difference === 0;
 }
 
+function validateDeltaDemoOrder(body) {
+  const allowedFields = new Set([
+    "product_id",
+    "product_symbol",
+    "size",
+    "side",
+    "order_type",
+    "stop_order_type",
+    "stop_price",
+    "limit_price",
+    "stop_trigger_method",
+    "time_in_force",
+    "post_only",
+    "reduce_only"
+  ]);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return { error: "Expected an order object" };
+  }
+  if (Object.keys(body).some(key => !allowedFields.has(key))) {
+    return { error: "Order contains unsupported fields" };
+  }
+  if (body.product_id !== DELTA_DEMO_PRODUCT_ID || body.product_symbol !== "BTCUSD") {
+    return { error: "Only the BTCUSD demo product (id 84) is supported" };
+  }
+  if (
+    !Number.isSafeInteger(body.size) ||
+    body.size < 1 ||
+    body.size > DELTA_DEMO_MAX_ORDER_SIZE
+  ) {
+    return { error: `Order size must be an integer from 1 to ${DELTA_DEMO_MAX_ORDER_SIZE}` };
+  }
+  if (body.side !== "buy" && body.side !== "sell") {
+    return { error: "Side must be buy or sell" };
+  }
+  if (body.order_type !== "limit_order" || body.stop_order_type !== "stop_loss_order") {
+    return { error: "Only limit orders with stop_loss_order are supported" };
+  }
+  for (const field of ["stop_price", "limit_price"]) {
+    if (
+      typeof body[field] !== "string" ||
+      !/^\d+(?:\.\d+)?$/.test(body[field]) ||
+      !Number.isFinite(Number(body[field])) ||
+      Number(body[field]) <= 0
+    ) {
+      return { error: `${field} must be a positive decimal string` };
+    }
+  }
+  if (body.stop_trigger_method !== "last_traded_price") {
+    return { error: "Only last_traded_price stop triggers are supported" };
+  }
+  if (body.time_in_force !== "gtc") {
+    return { error: "Only gtc time_in_force is supported" };
+  }
+  if (typeof body.post_only !== "boolean" || typeof body.reduce_only !== "boolean") {
+    return { error: "post_only and reduce_only must be booleans" };
+  }
+  return {
+    order: {
+      product_id: body.product_id,
+      product_symbol: body.product_symbol,
+      size: body.size,
+      side: body.side,
+      order_type: body.order_type,
+      stop_order_type: body.stop_order_type,
+      stop_price: body.stop_price,
+      limit_price: body.limit_price,
+      stop_trigger_method: body.stop_trigger_method,
+      time_in_force: body.time_in_force,
+      post_only: body.post_only,
+      reduce_only: body.reduce_only
+    }
+  };
+}
+
 function adminSessionCookie(value, request, maxAge) {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   return `${ADMIN_SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
@@ -207,6 +284,69 @@ export default {
           "set-cookie": adminSessionCookie("", request, 0)
         }
       });
+    }
+
+    if (url.pathname === "/api/exchange/orders") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
+      }
+      if (!await adminSessionMatches(request, expectedToken)) {
+        return jsonResponse({ error: "Admin session is missing or expired" }, 401);
+      }
+      if (!request.headers.get("content-type")?.includes("application/json")) {
+        return jsonResponse({ error: "Expected application/json" }, 415);
+      }
+      const apiKey = env.DELTA_DEMO_API_KEY?.trim();
+      if (!apiKey) {
+        return jsonResponse({ error: "Delta demo API key is not configured on this Worker" }, 503);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      const validation = validateDeltaDemoOrder(body);
+      if (!validation.order) {
+        return jsonResponse({ error: validation.error }, 400);
+      }
+
+      let upstream;
+      try {
+        upstream = await fetch(DELTA_DEMO_ORDER_API, {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            "x-api-key": apiKey
+          },
+          body: JSON.stringify(validation.order)
+        });
+      } catch (error) {
+        console.error("Delta demo order placement request failed", error);
+        return jsonResponse({ error: "Unable to reach the Delta demo order gateway" }, 502);
+      }
+
+      let responseBody;
+      try {
+        responseBody = await upstream.json();
+      } catch {
+        return jsonResponse(
+          { error: "Delta demo order gateway returned an invalid response" },
+          502
+        );
+      }
+      if (!upstream.ok || responseBody?.success !== true) {
+        return jsonResponse(
+          responseBody,
+          upstream.ok ? 502 : upstream.status
+        );
+      }
+      return jsonResponse(responseBody, upstream.status);
     }
 
     if (url.pathname === "/login") {
