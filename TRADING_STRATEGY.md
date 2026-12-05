@@ -4,10 +4,10 @@ This document describes the active BTCUSD paper-trading rules implemented by the
 
 ## Active setups
 
-| Setup | Candle interval | Pivot lookback | Level refresh | Break-even | Trailing stop |
+| Setup | Candle interval | Pivot lookback | Level refresh | Initial stop | Break-even | Trailing stop |
 | --- | --- | --- | --- | --- | --- |
-| 15m/14 | 15 minutes | 14 | Every 15 minutes | Move stop to entry after +0.50% favorable movement | Starts at +0.90%; trails the best price by 0.50% |
-| 1m/14 (new positions) | 1 minute | 14 | Every minute | Not used | Activates at +0.40%; follows completed 1-minute candle lows/highs |
+| 15m/14 | 15 minutes | 14 | Every 15 minutes | Trigger candle low (long) / high (short) | Move stop to entry after +0.50% favorable movement | Starts at +0.90%; trails the best price by 0.50% |
+| 1m/14 (new positions) | 1 minute | 14 | Every minute | Fixed 0.25% from entry | Not used | Activates at +0.40%; follows completed 1-minute candle lows/highs |
 
 ## Swing levels and entries
 
@@ -20,13 +20,14 @@ Entries fill at the swing level when a live trade-price update crosses it:
 - **Long:** price crosses upward through the swing high.
 - **Short:** price crosses downward through the swing low.
 
-The initial protective stop is based on the trigger candle at the time of the fill: its low for a long or its high for a short. If that candle extreme is not on the protective side of the entry, the entry is rejected.
+For 15m/14 entries, the initial protective stop is based on the trigger candle at the time of the fill: its low for a long or its high for a short. If that candle extreme is not on the protective side of the entry, the entry is rejected. New 1m/14 entries instead use a fixed stop 0.25% from entry: 0.25% below entry for a long and 0.25% above entry for a short. This fixed stop replaces the trigger-candle low/high for new 1m/14 positions.
 
 ## Position management and exits
 
 The engine manages each open position independently using live BTCUSD trade updates. It tracks the most favorable price reached since entry and never loosens a stop.
 
 - **15m/14:** At +0.50% favorable movement, the stop moves to the entry price. At +0.90%, trailing begins, maintaining a 0.50% distance from the best price.
+- **New 1m/14 positions:** The initial stop is fixed at 0.25% adverse movement from entry.
 - **New 1m/14 positions:** Once favorable movement reaches +0.40%, candle trailing activates. After each completed 1-minute candle at or after activation, a long stop may move up to that candle's low; a short stop may move down to that candle's high. The stop only tightens: a lower long-candle low or a higher short-candle high leaves the existing stop unchanged.
 - **1m/14 positions already open when this change is deployed:** They keep the previous rule—trailing starts at +0.20% and follows the best price at a 0.20% distance—until they close.
 - **Exit:** A long closes when price reaches or falls below its stop; a short closes when price reaches or rises above its stop. The full position closes at the stop price. There is no fixed profit target.
