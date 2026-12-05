@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "btc-delta-ltp",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-05",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "BTC_LTP",
+        "class_name": "BtcLtpDurableObject"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_classes": ["BtcLtpDurableObject"]
+    }
+  ]
+}
