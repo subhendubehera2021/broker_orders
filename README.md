@@ -11,7 +11,7 @@ npm run dev
 
 Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, candle JSON is at `/api/candles`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
 
-The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute.
+The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute. Its liquidity-swings section analyzes the last 24 hours of 15-minute candles with a 14-candle pivot lookback. The swing logic is attributed to LuxAlgo and licensed for noncommercial use under CC BY-NC-SA 4.0.
 
 ## Deploy
 

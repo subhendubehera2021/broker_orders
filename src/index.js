@@ -1,3 +1,5 @@
+import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
+
 const DELTA_API = "https://api.india.delta.exchange";
 const DELTA_WS = "wss://public-socket.india.delta.exchange";
 
@@ -7,6 +9,10 @@ export default {
 
     if (url.pathname === "/api/candles") {
       return getCandles();
+    }
+
+    if (url.pathname === "/api/liquidity-swings") {
+      return getLiquiditySwings();
     }
 
     if (url.pathname === "/api/ltp") {
@@ -31,8 +37,70 @@ export default {
 async function getCandles() {
   const end = Math.floor(Date.now() / 60_000) * 60;
   const start = end - 24 * 60 * 60;
-  const params = new URLSearchParams({
+  const candles = await fetchDeltaCandles("1m", start, end);
+
+  if (!candles) {
+    return jsonResponse(
+      { error: "Unable to load BTCUSD candle history from Delta Exchange" },
+      502
+    );
+  }
+
+  return jsonResponse({
+    symbol: "BTCUSD",
     resolution: "1m",
+    start,
+    end,
+    candles
+  });
+}
+
+async function getLiquiditySwings() {
+  const end = Math.floor(Date.now() / (15 * 60_000)) * 15 * 60;
+  const start = end - 24 * 60 * 60;
+  const pivotLookback = 14;
+  const sourceCandles = await fetchDeltaCandles("15m", start, end);
+
+  if (!sourceCandles) {
+    return jsonResponse(
+      { error: "Unable to load 15-minute BTCUSD history from Delta Exchange" },
+      502
+    );
+  }
+
+  const candles = sourceCandles.map(candle => ({
+    time: Number(candle.time),
+    open: Number(candle.open),
+    high: Number(candle.high),
+    low: Number(candle.low),
+    close: Number(candle.close),
+    volume: Number(candle.volume)
+  }));
+  const validCandles = candles.every(candle =>
+    Number.isSafeInteger(candle.time) &&
+    [candle.open, candle.high, candle.low, candle.close, candle.volume]
+      .every(Number.isFinite)
+  );
+
+  if (!validCandles) {
+    return jsonResponse(
+      { error: "Delta Exchange returned invalid 15-minute BTCUSD candles" },
+      502
+    );
+  }
+
+  return jsonResponse({
+    symbol: "BTCUSD",
+    resolution: "15m",
+    pivotLookback,
+    candleCount: candles.length,
+    ...findLiquiditySwings(candles, pivotLookback)
+  });
+}
+
+async function fetchDeltaCandles(resolution, start, end) {
+  const params = new URLSearchParams({
+    resolution,
     symbol: "BTCUSD",
     start: String(start),
     end: String(end)
@@ -45,32 +113,18 @@ async function getCandles() {
   });
 
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
-    return jsonResponse(
-      { error: "Delta Exchange did not return candle data" },
-      502
-    );
+    return null;
   }
 
   const body = await response.json();
 
   if (!body.success || !Array.isArray(body.result)) {
-    return jsonResponse(
-      { error: "Unable to load BTCUSD candle history from Delta Exchange" },
-      502
-    );
+    return null;
   }
 
-  const candles = body.result
+  return body.result
     .filter(candle => Number(candle.time) >= start && Number(candle.time) < end)
     .sort((left, right) => Number(left.time) - Number(right.time));
-
-  return jsonResponse({
-    symbol: "BTCUSD",
-    resolution: "1m",
-    start,
-    end,
-    candles
-  });
 }
 
 export class BtcLtpDurableObject {
@@ -380,8 +434,14 @@ const CANDLES_HTML = `<!doctype html>
     th { position: sticky; top: 0; z-index: 1; background: #142337; color: #a9bdd3; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
     th:first-child, td:first-child { text-align: left; }
     tbody tr:hover { background: #ffffff09; }
-    #message { padding: 16px; color: #a9bdd3; }
-    #message.error { color: #ff9a9a; }
+    .message { padding: 16px; color: #a9bdd3; }
+    .message.error { color: #ff9a9a; }
+    .swing-section { margin-top: 32px; }
+    .swing-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+    .swing-heading h2 { margin: 8px 0 0; font-size: 22px; }
+    .attribution { display: block; margin: 12px 0; color: #87a4c2; font-size: 12px; line-height: 1.5; }
+    .status-qualified { color: #52d9a2; }
+    .status-broken { color: #ff9a9a; }
   </style>
 </head>
 <body>
@@ -402,14 +462,42 @@ const CANDLES_HTML = `<!doctype html>
         <thead><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr></thead>
         <tbody id="candles"></tbody>
       </table>
-      <div id="message" hidden></div>
+      <div class="message" id="message" hidden></div>
     </div>
+    <section class="swing-section">
+      <header class="swing-heading">
+        <div>
+          <div class="eyebrow">BTCUSD Perpetual</div>
+          <h2>Liquidity swings · 15-minute candles</h2>
+        </div>
+        <div class="actions">
+          <span id="swing-updated" aria-live="polite">Loading swings…</span>
+          <button id="refresh-swings" type="button">Refresh swings</button>
+        </div>
+      </header>
+      <p>Pivot lookback: <strong>14 candles</strong> on each side. Swings are confirmed after the 14 following candles.</p>
+      <small class="attribution">
+        Adapted from Liquidity Swings by LuxAlgo. Noncommercial use under
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>.
+      </small>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Side</th><th>Pivot time</th><th>Confirmed</th><th>Level</th><th>Zone</th><th>Intersections</th><th>Intersection volume</th><th>Status</th></tr></thead>
+          <tbody id="swings"></tbody>
+        </table>
+        <div class="message" id="swing-message" hidden></div>
+      </div>
+    </section>
   </main>
   <script>
     const body = document.querySelector("#candles");
     const message = document.querySelector("#message");
     const updated = document.querySelector("#updated");
     const refresh = document.querySelector("#refresh");
+    const swingsBody = document.querySelector("#swings");
+    const swingMessage = document.querySelector("#swing-message");
+    const swingUpdated = document.querySelector("#swing-updated");
+    const refreshSwings = document.querySelector("#refresh-swings");
 
     async function loadCandles() {
       refresh.disabled = true;
@@ -451,9 +539,68 @@ const CANDLES_HTML = `<!doctype html>
       }
     }
 
+    async function loadLiquiditySwings() {
+      refreshSwings.disabled = true;
+      swingUpdated.textContent = "Loading swings…";
+      swingMessage.hidden = true;
+      swingMessage.classList.remove("error");
+
+      try {
+        const response = await fetch("/api/liquidity-swings", { cache: "no-store" });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not load liquidity swings");
+
+        const swings = [
+          ...result.highs.map(swing => ({ ...swing, side: "High" })),
+          ...result.lows.map(swing => ({ ...swing, side: "Low" }))
+        ].sort((left, right) => right.pivotTime - left.pivotTime);
+        swingsBody.replaceChildren();
+
+        for (const swing of swings) {
+          const row = document.createElement("tr");
+          const values = [
+            swing.side,
+            new Date(swing.pivotTime * 1000).toLocaleString(),
+            new Date(swing.confirmedAt * 1000).toLocaleString(),
+            Number(swing.level).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            Number(swing.zoneTop).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+              " – " +
+              Number(swing.zoneBottom).toLocaleString(undefined, { maximumFractionDigits: 2 }),
+            String(swing.intersectionCount),
+            Number(swing.intersectionVolume).toLocaleString(undefined, { maximumFractionDigits: 4 }),
+            swing.status
+          ];
+          for (const value of values) {
+            const cell = document.createElement("td");
+            cell.textContent = value;
+            row.append(cell);
+          }
+          row.lastElementChild.classList.add("status-" + swing.status);
+          swingsBody.append(row);
+        }
+
+        swingUpdated.textContent = swings.length + " swings · " + result.candleCount +
+          " candles · Updated " + new Date().toLocaleTimeString();
+        if (swings.length === 0) {
+          swingMessage.textContent = "No confirmed pivot swings in the current 24-hour window.";
+          swingMessage.hidden = false;
+        }
+      } catch (error) {
+        swingMessage.textContent = error.message;
+        swingMessage.classList.add("error");
+        swingMessage.hidden = false;
+        swingUpdated.textContent = "Update failed";
+      } finally {
+        refreshSwings.disabled = false;
+      }
+    }
+
     refresh.addEventListener("click", loadCandles);
+    refreshSwings.addEventListener("click", loadLiquiditySwings);
     loadCandles();
+    loadLiquiditySwings();
     setInterval(loadCandles, 60_000);
+    setInterval(loadLiquiditySwings, 60_000);
   </script>
 </body>
 </html>`;
