@@ -1,7 +1,27 @@
 import { createHmac } from "node:crypto";
 
 const API_BASE_URL = "https://cdn-ind.testnet.deltaex.org";
-const PLACE_ORDER_PATH = "/v2/orders";
+const ORDERS_PATH = "/v2/orders";
+
+type DeltaDemoMmp = "disabled" | "mmp1" | "mmp2" | "mmp3" | "mmp4" | "mmp5";
+
+export interface DeltaDemoModifyOrderInput {
+  id: number;
+  product_id: number;
+  product_symbol?: string;
+  limit_price?: string;
+  size?: number;
+  mmp?: DeltaDemoMmp;
+  post_only?: boolean;
+  stop_price?: string;
+  trail_amount?: string;
+}
+
+export interface DeltaDemoCancelOrderInput {
+  product_id: number;
+  id?: number;
+  client_order_id?: string;
+}
 
 export interface DeltaDemoCreateOrderInput {
   product_id: number;
@@ -21,7 +41,7 @@ export interface DeltaDemoCreateOrderInput {
   bracket_take_profit_limit_price?: string;
   bracket_take_profit_price?: string;
   time_in_force?: "gtc" | "ioc";
-  mmp?: "disabled" | "mmp1" | "mmp2" | "mmp3" | "mmp4" | "mmp5";
+  mmp?: DeltaDemoMmp;
   post_only?: boolean;
   reduce_only?: boolean;
   client_order_id?: string;
@@ -57,16 +77,32 @@ export class DeltaExchangeDemoClient {
   }
 
   async placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("POST", order, "placement");
+  }
+
+  async modifyOrder(order: DeltaDemoModifyOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("PUT", order, "modification");
+  }
+
+  async cancelOrder(order: DeltaDemoCancelOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("DELETE", order, "cancellation");
+  }
+
+  private async submitOrderRequest(
+    method: "POST" | "PUT" | "DELETE",
+    order: object,
+    operation: string,
+  ): Promise<Record<string, unknown>> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const payload = JSON.stringify(order);
     const signature = createHmac("sha256", this.options.apiSecret)
-      .update(`POST${timestamp}${PLACE_ORDER_PATH}${payload}`)
+      .update(`${method}${timestamp}${ORDERS_PATH}${payload}`)
       .digest("hex");
 
     let response: Response;
     try {
-      response = await this.fetchImpl(`${API_BASE_URL}${PLACE_ORDER_PATH}`, {
-        method: "POST",
+      response = await this.fetchImpl(`${API_BASE_URL}${ORDERS_PATH}`, {
+        method,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -112,7 +148,7 @@ export class DeltaExchangeDemoClient {
           : undefined;
       const statusCode = response.ok ? 400 : response.status;
       throw new DeltaExchangeDemoError(
-        `Delta Exchange Demo rejected the order${code ? ` (${code})` : ""}${message ? `: ${message}` : ""}`,
+        `Delta Exchange Demo rejected order ${operation}${code ? ` (${code})` : ""}${message ? `: ${message}` : ""}`,
         statusCode,
         code,
       );

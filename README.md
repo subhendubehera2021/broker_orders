@@ -141,6 +141,9 @@ example, `/api/auth/login` is also available as
 - `POST /api/delta-demo/orders` — place a buy or sell order in Delta Exchange
   Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
   credentials configured server-side.
+- `PUT /api/delta-demo/orders` — modify a Demo order by `id` and `product_id`.
+- `DELETE /api/delta-demo/orders` — cancel a Demo order by `id` or
+  `client_order_id`, together with `product_id`.
 
 ## Delta Exchange Demo orders
 
@@ -169,6 +172,9 @@ curl http://127.0.0.1:3000/api/delta-demo/orders \
 
 Order submission is not retried automatically and has no idempotency guarantee.
 If the response is uncertain, check the Demo order book before submitting again.
+For modification or cancellation, use the `id` returned in Delta's order
+response and the matching `product_id`. A client order ID can also be used to
+cancel an order.
 
 Example login request:
 

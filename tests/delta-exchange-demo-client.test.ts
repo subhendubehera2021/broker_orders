@@ -70,4 +70,40 @@ describe("DeltaExchangeDemoClient", () => {
         /Not enough margin/.test(error.message),
     );
   });
+
+  it("signs modify and cancel requests with their HTTP method and exact payload", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const client = new DeltaExchangeDemoClient(clientOptions, async (input, init) => {
+      calls.push({ url: input.toString(), init: init ?? {} });
+      return Response.json({ success: true, result: { id: 123 } });
+    });
+    const modifyOrder = {
+      id: 123,
+      product_id: 84,
+      limit_price: "45200",
+      size: 2,
+    };
+    const cancelOrder = { id: 123, product_id: 84 };
+
+    await client.modifyOrder(modifyOrder);
+    await client.cancelOrder(cancelOrder);
+
+    assert.equal(calls.length, 2);
+    for (const [index, method, body] of [
+      [0, "PUT", modifyOrder],
+      [1, "DELETE", cancelOrder],
+    ] as const) {
+      const { url, init } = calls[index];
+      assert.equal(url, "https://cdn-ind.testnet.deltaex.org/v2/orders");
+      assert.equal(init.method, method);
+      assert.equal(init.body, JSON.stringify(body));
+      const headers = new Headers(init.headers);
+      assert.equal(
+        headers.get("signature"),
+        createHmac("sha256", clientOptions.apiSecret)
+          .update(`${method}${headers.get("timestamp")}/v2/orders${JSON.stringify(body)}`)
+          .digest("hex"),
+      );
+    }
+  });
 });

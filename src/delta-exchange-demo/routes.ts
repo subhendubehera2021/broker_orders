@@ -3,7 +3,9 @@ import type { AppConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
 import {
   DeltaExchangeDemoError,
+  type DeltaDemoCancelOrderInput,
   type DeltaDemoCreateOrderInput,
+  type DeltaDemoModifyOrderInput,
 } from "./client.js";
 
 const decimalString = {
@@ -51,7 +53,16 @@ const orderResponseSchema = {
 
 export interface DeltaExchangeDemoRouteClient {
   placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>>;
+  modifyOrder(order: DeltaDemoModifyOrderInput): Promise<Record<string, unknown>>;
+  cancelOrder(order: DeltaDemoCancelOrderInput): Promise<Record<string, unknown>>;
 }
+
+const orderIdProperty = { type: "integer", minimum: 1 };
+const productIdProperty = { type: "integer", minimum: 1 };
+const mmpProperty = {
+  type: "string",
+  enum: ["disabled", "mmp1", "mmp2", "mmp3", "mmp4", "mmp5"],
+};
 
 export function registerDeltaExchangeDemoRoutes(
   api: FastifyInstance,
@@ -116,6 +127,137 @@ export function registerDeltaExchangeDemoRoutes(
             error instanceof DeltaExchangeDemoError
               ? error.message
               : "Delta Exchange Demo order could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.put<{ Body: DeltaDemoModifyOrderInput }>(
+    "/api/delta-demo/orders",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Modify a Delta Exchange Demo order",
+        description:
+          "Modifies an existing Demo/testnet order by its Delta order ID. Requires the app's x-api-key header.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["id", "product_id"],
+          additionalProperties: false,
+          properties: {
+            id: orderIdProperty,
+            product_id: productIdProperty,
+            product_symbol: { type: "string", minLength: 1, maxLength: 64 },
+            limit_price: decimalString,
+            size: { type: "integer", minimum: 1 },
+            mmp: mmpProperty,
+            post_only: { type: "boolean" },
+            stop_price: decimalString,
+            trail_amount: decimalString,
+          },
+          anyOf: [
+            { required: ["limit_price"] },
+            { required: ["size"] },
+            { required: ["mmp"] },
+            { required: ["post_only"] },
+            { required: ["stop_price"] },
+            { required: ["trail_amount"] },
+          ],
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.modifyOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo order modification failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo order could not be modified",
+        });
+      }
+    },
+  );
+
+  api.delete<{ Body: DeltaDemoCancelOrderInput }>(
+    "/api/delta-demo/orders",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Cancel a Delta Exchange Demo order",
+        description:
+          "Cancels an existing Demo/testnet order by Delta order ID or client order ID. Requires the app's x-api-key header.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["product_id"],
+          additionalProperties: false,
+          properties: {
+            id: orderIdProperty,
+            client_order_id: { type: "string", minLength: 1, maxLength: 64 },
+            product_id: productIdProperty,
+          },
+          anyOf: [{ required: ["id"] }, { required: ["client_order_id"] }],
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.cancelOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo order cancellation failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo order could not be cancelled",
         });
       }
     },

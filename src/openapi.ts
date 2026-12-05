@@ -14,7 +14,10 @@ export const openapiOptions: SwaggerOptions = {
       { name: "Authentication", description: "Kotak Neo session authentication" },
       { name: "Paytm Money", description: "Paytm Money authentication and account details" },
       { name: "Paytm Money Orders", description: "Paytm Money regular order placement" },
-      { name: "Delta Exchange Demo Orders", description: "Delta Exchange Demo/testnet order placement" },
+      {
+        name: "Delta Exchange Demo Orders",
+        description: "Delta Exchange Demo/testnet order placement and management",
+      },
       { name: "Orders", description: "Kotak Neo order placement" },
       { name: "Market Data", description: "Kotak Neo market data APIs" },
     ],

@@ -40,6 +40,12 @@ describe("Delta Exchange Demo order route", () => {
           submittedOrder = order;
           return { success: true, result: { id: 123 } };
         },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
       },
     });
     apps.push(app);
@@ -136,5 +142,52 @@ describe("Delta Exchange Demo order route", () => {
 
     assert.equal(response.statusCode, 503);
     assert.match(response.json().error, /credentials are not configured/);
+  });
+
+  it("modifies and cancels Delta Demo orders through the corresponding methods", async () => {
+    let modifiedOrder: unknown;
+    let cancelledOrder: unknown;
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async placeOrder() {
+          return { success: true };
+        },
+        async modifyOrder(order) {
+          modifiedOrder = order;
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          cancelledOrder = order;
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const modifyPayload = {
+      id: 123,
+      product_id: 84,
+      limit_price: "45200",
+      size: 2,
+    };
+    const modifyResponse = await app.inject({
+      method: "PUT",
+      url: "/api/delta-demo/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: modifyPayload,
+    });
+    assert.equal(modifyResponse.statusCode, 200);
+    assert.deepEqual(modifiedOrder, modifyPayload);
+
+    const cancelPayload = { id: 123, product_id: 84 };
+    const cancelResponse = await app.inject({
+      method: "DELETE",
+      url: "/api/delta-demo/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: cancelPayload,
+    });
+    assert.equal(cancelResponse.statusCode, 200);
+    assert.deepEqual(cancelledOrder, cancelPayload);
   });
 });
