@@ -6,6 +6,7 @@ const DELTA_DEMO_PRIVATE_WS = "wss://socket-ind.testnet.deltaex.org";
 const DELTA_DEMO_ORDER_API = "https://trade.brinto.in/api/delta-demo/orders";
 const DELTA_DEMO_PRODUCT_ID = 84;
 const DELTA_DEMO_MAX_ORDER_SIZE = 118;
+const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
 const PAPER_CONFIG = Object.freeze({
   positionSizeBtc: 0.118,
   contractSizeBtc: 0.001,
@@ -270,6 +271,36 @@ function validateDeltaDemoOrder(body) {
       reduce_only: body.reduce_only
     }
   };
+}
+
+export function calculateInitialExchangeStopPrice(
+  entryPrice,
+  candle,
+  isLong,
+  maxInitialStopLossPercent
+) {
+  const candleExtreme = isLong ? candle.low : candle.high;
+  let stopPrice = candleExtreme;
+  if (maxInitialStopLossPercent !== undefined) {
+    const maxLossStop = isLong
+      ? entryPrice * (1 - maxInitialStopLossPercent / 100)
+      : entryPrice * (1 + maxInitialStopLossPercent / 100);
+    const protectiveExtreme = isLong
+      ? candleExtreme < entryPrice
+      : candleExtreme > entryPrice;
+    stopPrice = protectiveExtreme
+      ? isLong
+        ? Math.max(candleExtreme, maxLossStop)
+        : Math.min(candleExtreme, maxLossStop)
+      : maxLossStop;
+  }
+
+  const minimumDistanceStop = isLong
+    ? entryPrice * (1 - MIN_INITIAL_STOP_LOSS_PERCENT / 100)
+    : entryPrice * (1 + MIN_INITIAL_STOP_LOSS_PERCENT / 100);
+  return isLong
+    ? Math.min(stopPrice, minimumDistanceStop)
+    : Math.max(stopPrice, minimumDistanceStop);
 }
 
 function paperOrderToDeltaDemoOrder(order) {
@@ -1119,23 +1150,12 @@ export class BtcLtpDurableObject {
     }
 
     const isLong = event.side === "buy";
-    let stopPrice;
-    if (strategy.maxInitialStopLossPercent === undefined) {
-      stopPrice = isLong ? candle.low : candle.high;
-    } else {
-      const maxLossStop = isLong
-        ? entryPrice * (1 - strategy.maxInitialStopLossPercent / 100)
-        : entryPrice * (1 + strategy.maxInitialStopLossPercent / 100);
-      const candleExtreme = isLong ? candle.low : candle.high;
-      const protectiveExtreme = isLong
-        ? candleExtreme < entryPrice
-        : candleExtreme > entryPrice;
-      stopPrice = protectiveExtreme
-        ? isLong
-          ? Math.max(candleExtreme, maxLossStop)
-          : Math.min(candleExtreme, maxLossStop)
-        : maxLossStop;
-    }
+    const stopPrice = calculateInitialExchangeStopPrice(
+      entryPrice,
+      candle,
+      isLong,
+      strategy.maxInitialStopLossPercent
+    );
     if (
       !Number.isFinite(stopPrice) ||
       (isLong ? stopPrice >= entryPrice : stopPrice <= entryPrice)
