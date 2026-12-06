@@ -429,7 +429,14 @@ export default {
         return jsonResponse({ error: "Expected a Delta orders WebSocket event" }, 400);
       }
 
-      return jsonResponse({ accepted: true }, 202);
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(
+        new Request(url.origin + "/delta-order-update-webhook", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: bodyText
+        })
+      );
     }
 
     if (url.pathname === "/login") {
@@ -732,6 +739,22 @@ export class BtcLtpDurableObject {
   async fetch(request) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/delta-order-update-webhook") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      let event;
+      try {
+        event = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      if (!event || typeof event !== "object" || Array.isArray(event) || event.type !== "orders") {
+        return jsonResponse({ error: "Expected a Delta orders WebSocket event" }, 400);
+      }
+      return this.handleDeltaOrderWebhook(event);
+    }
+
     if (url.pathname === "/exchange-order-placement") {
       if (request.method !== "POST") {
         return jsonResponse({ error: "Method not allowed" }, 405);
@@ -1011,6 +1034,234 @@ export class BtcLtpDurableObject {
     }
 
     return new Response("Not found", { status: 404 });
+  }
+
+  async handleDeltaOrderWebhook(event) {
+    const now = Date.now();
+    const eventOrderId = Number(event.id);
+    const filledSize = Number(event.filled_size);
+    if (
+      event.state === "closed" &&
+      event.reduce_only === true &&
+      Number.isSafeInteger(eventOrderId) &&
+      Number.isSafeInteger(filledSize) &&
+      filledSize > 0
+    ) {
+      const stop = this.sql.exec(
+        "SELECT entry_order_id FROM exchange_protective_stops WHERE stop_order_id = ?",
+        eventOrderId
+      ).toArray()[0];
+      if (stop) {
+        this.sql.exec(
+          "UPDATE exchange_protective_stops SET status = 'closed', updated_at = ? WHERE entry_order_id = ?",
+          now,
+          stop.entry_order_id
+        );
+        return jsonResponse({ accepted: true, stopClosed: true }, 202);
+      }
+      return jsonResponse({ accepted: true, ignored: "unmatched_reduce_only_fill" }, 202);
+    }
+
+    if (
+      event.state !== "closed" ||
+      event.reduce_only !== false ||
+      !Number.isSafeInteger(eventOrderId) ||
+      !Number.isSafeInteger(filledSize) ||
+      filledSize < 1 ||
+      filledSize > DELTA_DEMO_MAX_ORDER_SIZE ||
+      event.product_id !== DELTA_DEMO_PRODUCT_ID ||
+      event.product_symbol !== "BTCUSD" ||
+      typeof event.client_order_id !== "string"
+    ) {
+      return jsonResponse({ accepted: true, ignored: "not_a_filled_entry" }, 202);
+    }
+    const strategyMatch = /^(1m14|15m14)_\d+$/.exec(event.client_order_id);
+    if (!strategyMatch) {
+      return jsonResponse({ accepted: true, ignored: "unrecognized_client_order_id" }, 202);
+    }
+    const strategy = strategyMatch[1] === "1m14" ? PAPER_STRATEGIES[1] : PAPER_STRATEGIES[0];
+    if (event.side !== "buy" && event.side !== "sell") {
+      return jsonResponse({ error: "Filled order is missing a valid side" }, 400);
+    }
+    const entryPrice = Number(event.average_fill_price);
+    if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
+      return jsonResponse({ error: "Filled order is missing a valid average_fill_price" }, 400);
+    }
+    if (!await this.getEngineEnabled()) {
+      return jsonResponse({ accepted: true, skipped: "paper_engine_off" }, 202);
+    }
+
+    const existing = this.sql.exec(
+      "SELECT status FROM exchange_protective_stops WHERE entry_order_id = ?",
+      eventOrderId
+    ).toArray()[0];
+    if (existing) {
+      return jsonResponse({
+        accepted: true,
+        duplicate: true,
+        stopStatus: existing.status
+      }, 202);
+    }
+
+    const candle = await this.exchangeEntryCandle(event, strategy);
+    if (!candle) {
+      return jsonResponse({ error: "Could not load the entry candle for the filled order" }, 502);
+    }
+
+    const isLong = event.side === "buy";
+    let stopPrice;
+    if (strategy.maxInitialStopLossPercent === undefined) {
+      stopPrice = isLong ? candle.low : candle.high;
+    } else {
+      const maxLossStop = isLong
+        ? entryPrice * (1 - strategy.maxInitialStopLossPercent / 100)
+        : entryPrice * (1 + strategy.maxInitialStopLossPercent / 100);
+      const candleExtreme = isLong ? candle.low : candle.high;
+      const protectiveExtreme = isLong
+        ? candleExtreme < entryPrice
+        : candleExtreme > entryPrice;
+      stopPrice = protectiveExtreme
+        ? isLong
+          ? Math.max(candleExtreme, maxLossStop)
+          : Math.min(candleExtreme, maxLossStop)
+        : maxLossStop;
+    }
+    if (
+      !Number.isFinite(stopPrice) ||
+      (isLong ? stopPrice >= entryPrice : stopPrice <= entryPrice)
+    ) {
+      return jsonResponse({ error: "Entry candle did not produce a protective stop price" }, 422);
+    }
+
+    const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+    if (!apiKey) {
+      return jsonResponse({ error: "Delta demo API key is not configured on this Worker" }, 503);
+    }
+    let upstream;
+    try {
+      upstream = await fetch(
+        `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
+        {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            "x-api-key": apiKey
+          },
+          body: JSON.stringify({
+            size: filledSize,
+            stop_limit_price: String(stopPrice)
+          })
+        }
+      );
+    } catch (error) {
+      console.error("Delta demo stop-loss request failed", eventOrderId, error);
+      return jsonResponse({ error: "Stop-loss gateway request failed" }, 502);
+    }
+
+    let responseText;
+    try {
+      responseText = await upstream.text();
+    } catch (error) {
+      console.error("Could not read Delta demo stop-loss response", eventOrderId, error);
+      return jsonResponse({ error: "Could not read the stop-loss gateway response" }, 502);
+    }
+    let responseBody;
+    try {
+      responseBody = JSON.parse(responseText);
+    } catch {
+      return jsonResponse({ error: "Stop-loss gateway returned invalid JSON" }, 502);
+    }
+    const stopOrderId = Number(responseBody?.result?.id);
+    const sourceOrderId = Number(responseBody?.source_order_id);
+    if (
+      !upstream.ok ||
+      responseBody?.success !== true ||
+      !Number.isSafeInteger(stopOrderId) ||
+      stopOrderId < 1 ||
+      sourceOrderId !== eventOrderId
+    ) {
+      const error = typeof responseBody?.error === "string"
+        ? responseBody.error
+        : `Stop-loss gateway returned HTTP ${upstream.status} or an unexpected response`;
+      console.error("Delta demo stop-loss was not confirmed", eventOrderId, upstream.status, error);
+      return jsonResponse({ error }, 502);
+    }
+
+    try {
+      this.sql.exec(
+        `INSERT INTO exchange_protective_stops (
+          entry_order_id, stop_order_id, client_order_id, resolution, pivot_lookback,
+          trade_side, size, entry_price, stop_price, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+        eventOrderId,
+        stopOrderId,
+        event.client_order_id,
+        strategy.resolution,
+        strategy.pivotLookback,
+        isLong ? "long" : "short",
+        filledSize,
+        entryPrice,
+        stopPrice,
+        now,
+        now
+      );
+    } catch (error) {
+      console.error("Could not record the confirmed Delta demo stop-loss", eventOrderId, error);
+      return jsonResponse({ error: "Stop-loss was placed but could not be recorded" }, 500);
+    }
+
+    return jsonResponse({
+      accepted: true,
+      stopLoss: {
+        status: "active",
+        entryOrderId: eventOrderId,
+        stopOrderId,
+        size: filledSize,
+        stopLimitPrice: String(stopPrice)
+      }
+    }, 202);
+  }
+
+  async exchangeEntryCandle(event, strategy) {
+    const rawTimestamp = Number(event.timestamp);
+    const timestampSeconds = Number.isFinite(rawTimestamp) && rawTimestamp > 0
+      ? Math.floor(rawTimestamp > 1e14
+        ? rawTimestamp / 1e6
+        : rawTimestamp > 1e11
+          ? rawTimestamp / 1e3
+          : rawTimestamp)
+      : Math.floor(Date.parse(event.updated_at ?? event.created_at) / 1000);
+    if (!Number.isFinite(timestampSeconds) || timestampSeconds <= 0) return null;
+
+    const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
+    const candleStart = Math.floor(timestampSeconds / candleSeconds) * candleSeconds;
+    const runtime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
+    if (
+      runtime?.candle_start === candleStart &&
+      Date.now() - this.lastLtpUpdatedAt <= 30_000 &&
+      Number.isFinite(runtime.candle_high) &&
+      Number.isFinite(runtime.candle_low)
+    ) {
+      return { high: runtime.candle_high, low: runtime.candle_low };
+    }
+
+    let candles;
+    try {
+      candles = await fetchDeltaCandles(
+        strategy.resolution,
+        candleStart,
+        candleStart + candleSeconds
+      );
+    } catch (error) {
+      console.error("Could not fetch the filled order's entry candle", error);
+      return null;
+    }
+    const candle = candles?.find(item => Number(item.time) === candleStart);
+    if (!candle) return null;
+    const high = Number(candle.high);
+    const low = Number(candle.low);
+    return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : null;
   }
 
   async submitPendingExchangeOrders(blockedGroups = new Set()) {
@@ -1634,6 +1885,20 @@ export class BtcLtpDurableObject {
         cancel_response_payload TEXT,
         cancel_error_message TEXT,
         cancelled_at INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS exchange_protective_stops (
+        entry_order_id INTEGER PRIMARY KEY,
+        stop_order_id INTEGER NOT NULL UNIQUE,
+        client_order_id TEXT NOT NULL UNIQUE,
+        resolution TEXT NOT NULL,
+        pivot_lookback INTEGER NOT NULL,
+        trade_side TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        entry_price REAL NOT NULL,
+        stop_price REAL NOT NULL,
+        status TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`);
