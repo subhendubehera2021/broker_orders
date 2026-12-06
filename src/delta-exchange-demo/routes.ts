@@ -18,6 +18,8 @@ const decimalString = {
   maxLength: 32,
 };
 
+const STOP_LOSS_BUFFER_POINTS = 10n;
+
 const orderProperties = {
   product_id: { type: "integer", minimum: 1 },
   product_symbol: { type: "string", minLength: 1, maxLength: 64 },
@@ -52,6 +54,12 @@ const orderProperties = {
 const orderResponseSchema = {
   type: "object",
   additionalProperties: true,
+};
+
+type StopLossPriceFields = {
+  stop_price?: string;
+  limit_price?: string;
+  stop_limit_price?: string;
 };
 
 export interface DeltaExchangeDemoRouteClient {
@@ -146,14 +154,17 @@ export function registerDeltaExchangeDemoRoutes(
     },
   );
 
-  api.post<{ Params: { orderId: string }; Body: { size: number; stop_limit_price: string } }>(
+  api.post<{
+    Params: { orderId: string };
+    Body: StopLossPriceFields & { size: number };
+  }>(
     "/api/delta-demo/orders/:orderId/stop-loss",
     {
       schema: {
         tags: ["Delta Exchange Demo Orders"],
         summary: "Place a reduce-only stop-loss for an executed order",
         description:
-          "Looks up the executed Demo order, verifies the requested quantity was filled, then places a reduce-only stop-limit order on the opposite side. stop_limit_price is used for both stop_price and limit_price.",
+          "Looks up the executed Demo order, verifies the requested quantity was filled, then places a reduce-only stop-limit order on the opposite side. If limit_price is omitted, a 10-point buffer is applied in the closing order's direction.",
         security: [{ AppApiKey: [] }],
         params: {
           type: "object",
@@ -165,12 +176,18 @@ export function registerDeltaExchangeDemoRoutes(
         },
         body: {
           type: "object",
-          required: ["size", "stop_limit_price"],
+          required: ["size"],
           additionalProperties: false,
           properties: {
             size: { type: "integer", minimum: 1 },
             stop_limit_price: decimalString,
+            stop_price: decimalString,
+            limit_price: decimalString,
           },
+          anyOf: [
+            { required: ["stop_limit_price"] },
+            { required: ["stop_price"] },
+          ],
         },
         response: {
           201: orderResponseSchema,
@@ -190,6 +207,12 @@ export function registerDeltaExchangeDemoRoutes(
       const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
       if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
         return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      const stopPrice = resolveStopPrice(request.body);
+      if (!stopPrice) {
+        return reply.code(400).send({
+          error: "Provide exactly one of stop_price or stop_limit_price",
+        });
       }
       if (!options.client) {
         return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
@@ -269,17 +292,26 @@ export function registerDeltaExchangeDemoRoutes(
         });
       }
 
+      const closingSide = entrySide === "buy" ? "sell" : "buy";
+      const limitPrice =
+        request.body.limit_price ?? bufferedStopLimitPrice(stopPrice, closingSide);
+      if (!limitPrice) {
+        return reply.code(400).send({
+          error: "The 10-point stop-loss buffer would produce a non-positive limit price",
+        });
+      }
+
       const stopLossOrder: DeltaDemoCreateOrderInput = {
         product_id: productId,
         ...(typeof sourceOrder.product_symbol === "string"
           ? { product_symbol: sourceOrder.product_symbol }
           : {}),
         size: request.body.size,
-        side: entrySide === "buy" ? "sell" : "buy",
+        side: closingSide,
         order_type: "limit_order",
         stop_order_type: "stop_loss_order",
-        stop_price: request.body.stop_limit_price,
-        limit_price: request.body.stop_limit_price,
+        stop_price: stopPrice,
+        limit_price: limitPrice,
         stop_trigger_method: "last_traded_price",
         time_in_force: "gtc",
         reduce_only: true,
@@ -311,7 +343,7 @@ export function registerDeltaExchangeDemoRoutes(
 
   api.put<{
     Params: { orderId: string };
-    Body: { stop_limit_price: string; size?: number };
+    Body: StopLossPriceFields & { size?: number };
   }>(
     "/api/delta-demo/orders/:orderId/stop-loss",
     {
@@ -319,7 +351,7 @@ export function registerDeltaExchangeDemoRoutes(
         tags: ["Delta Exchange Demo Orders"],
         summary: "Modify a standalone stop-loss order",
         description:
-          "Looks up the specified reduce-only stop-loss order, then modifies its trigger and limit price. The order ID must be the SL order ID returned when it was placed.",
+          "Looks up the specified reduce-only stop-loss order, then modifies its trigger and limit price. If limit_price is omitted, a 10-point buffer is applied in the stop order's direction. The order ID must be the SL order ID returned when it was placed.",
         security: [{ AppApiKey: [] }],
         params: {
           type: "object",
@@ -331,12 +363,17 @@ export function registerDeltaExchangeDemoRoutes(
         },
         body: {
           type: "object",
-          required: ["stop_limit_price"],
           additionalProperties: false,
           properties: {
             stop_limit_price: decimalString,
+            stop_price: decimalString,
+            limit_price: decimalString,
             size: { type: "integer", minimum: 1 },
           },
+          anyOf: [
+            { required: ["stop_limit_price"] },
+            { required: ["stop_price"] },
+          ],
         },
         response: {
           200: orderResponseSchema,
@@ -356,6 +393,12 @@ export function registerDeltaExchangeDemoRoutes(
       const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
       if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
         return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      const stopPrice = resolveStopPrice(request.body);
+      if (!stopPrice) {
+        return reply.code(400).send({
+          error: "Provide exactly one of stop_price or stop_limit_price",
+        });
       }
       if (!options.client) {
         return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
@@ -402,10 +445,20 @@ export function registerDeltaExchangeDemoRoutes(
         productId === undefined ||
         productId < 1 ||
         stopLossOrder.stop_order_type !== "stop_loss_order" ||
-        stopLossOrder.reduce_only !== true
+        stopLossOrder.reduce_only !== true ||
+        (stopLossOrder.side !== "buy" && stopLossOrder.side !== "sell")
       ) {
         return reply.code(409).send({
           error: "orderId must identify a reduce-only stop-loss order",
+        });
+      }
+
+      const limitPrice =
+        request.body.limit_price ??
+        bufferedStopLimitPrice(stopPrice, stopLossOrder.side);
+      if (!limitPrice) {
+        return reply.code(400).send({
+          error: "The 10-point stop-loss buffer would produce a non-positive limit price",
         });
       }
 
@@ -435,8 +488,8 @@ export function registerDeltaExchangeDemoRoutes(
         ...(typeof stopLossOrder.product_symbol === "string"
           ? { product_symbol: stopLossOrder.product_symbol }
           : {}),
-        stop_price: request.body.stop_limit_price,
-        limit_price: request.body.stop_limit_price,
+        stop_price: stopPrice,
+        limit_price: limitPrice,
         ...(request.body.size !== undefined ? { size: request.body.size } : {}),
       };
 
@@ -876,4 +929,30 @@ function integerValue(value: unknown): number | undefined {
   return parsed !== undefined && Number.isSafeInteger(parsed) && parsed >= 0
     ? parsed
     : undefined;
+}
+
+function resolveStopPrice(fields: StopLossPriceFields): string | undefined {
+  if (fields.stop_price !== undefined && fields.stop_limit_price !== undefined) {
+    return undefined;
+  }
+  return fields.stop_price ?? fields.stop_limit_price;
+}
+
+function bufferedStopLimitPrice(
+  stopPrice: string,
+  orderSide: "buy" | "sell",
+): string | undefined {
+  const [wholePart, fractionalPart = ""] = stopPrice.split(".");
+  const scale = 10n ** BigInt(fractionalPart.length);
+  const price = BigInt(wholePart) * scale + BigInt(fractionalPart || "0");
+  const buffer = STOP_LOSS_BUFFER_POINTS * scale;
+  const bufferedPrice = orderSide === "sell" ? price - buffer : price + buffer;
+  if (bufferedPrice <= 0n) return undefined;
+
+  const whole = bufferedPrice / scale;
+  const fraction = (bufferedPrice % scale)
+    .toString()
+    .padStart(fractionalPart.length, "0")
+    .replace(/0+$/, "");
+  return fraction ? `${whole}.${fraction}` : whole.toString();
 }

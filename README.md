@@ -189,32 +189,40 @@ cancel an order.
 To protect a filled order with a standalone SL, call
 `POST /api/delta-demo/orders/{orderId}/stop-loss`. The service looks up the
 source order to infer the product and closing side, checks that the requested
-quantity has filled, then submits a reduce-only stop-limit order. The
-`stop_limit_price` is used as both the trigger and limit price, with
-`last_traded_price` as the trigger method. This is one request to this app; it
-makes a signed order lookup followed by a signed order placement to Delta.
+quantity has filled, then submits a reduce-only stop-limit order. Pass
+`stop_price` as the trigger. If `limit_price` is omitted, the service adds a
+10-price-point buffer: below the trigger for a SELL stop and above it for a
+BUY stop. You can pass `limit_price` to override the automatic buffer.
+`last_traded_price` is used as the trigger method. This is one request to this
+app; it makes a signed order lookup followed by a signed order placement to
+Delta. The older `stop_limit_price` field is still accepted as an alias for
+`stop_price`.
 Example for a filled BUY:
 
 ```sh
 curl http://127.0.0.1:3000/api/delta-demo/orders/2181029800/stop-loss \
   -H 'Content-Type: application/json' \
   -H 'x-api-key: YOUR_APP_API_KEY' \
-  --data '{"size":118,"stop_limit_price":"44800"}'
+  --data '{"size":118,"stop_price":"44800"}'
 ```
 
 For a filled SELL the service submits the stop order on the BUY side. A
-stop-limit can remain unfilled if the market moves past its limit.
+stop-limit can remain unfilled if the market moves past its limit. The
+10-point buffer is in the product's price units, not a number of ticks.
 
 To modify that standalone SL, use the **SL order's ID** returned in the
 placement response's `result.id` (not the original entry order ID). The service
-verifies that it is a reduce-only stop-loss, then updates both its trigger and
-limit price. `size` is optional; omit it to keep the current quantity.
+verifies that it is a reduce-only stop-loss, then updates its trigger and limit
+price. If `limit_price` is omitted, it applies the same 10-point directional
+buffer; you may pass `limit_price` to override it. `size` is optional; omit it
+to keep the current quantity. The older `stop_limit_price` field is still
+accepted as an alias for `stop_price`.
 
 ```sh
 curl -X PUT http://127.0.0.1:3000/api/delta-demo/orders/123456789/stop-loss \
   -H 'Content-Type: application/json' \
   -H 'x-api-key: YOUR_APP_API_KEY' \
-  --data '{"size":1,"stop_limit_price":"44000"}'
+  --data '{"size":1,"stop_price":"44000"}'
 ```
 
 The bracket entry endpoint accepts a stop-limit entry plus both SL and TP

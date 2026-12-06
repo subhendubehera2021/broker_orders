@@ -206,7 +206,7 @@ describe("Delta Exchange Demo order route", () => {
       method: "POST",
       url: "/api/delta-demo/orders/2181029800/stop-loss",
       headers: { "x-api-key": "APP-KEY" },
-      payload: { size: 118, stop_limit_price: "44800" },
+      payload: { size: 118, stop_price: "44800" },
     });
 
     assert.equal(response.statusCode, 201);
@@ -220,7 +220,7 @@ describe("Delta Exchange Demo order route", () => {
       order_type: "limit_order",
       stop_order_type: "stop_loss_order",
       stop_price: "44800",
-      limit_price: "44800",
+      limit_price: "44790",
       stop_trigger_method: "last_traded_price",
       time_in_force: "gtc",
       reduce_only: true,
@@ -236,6 +236,7 @@ describe("Delta Exchange Demo order route", () => {
     assert.equal(shortPositionResponse.statusCode, 201);
     assert.equal(submittedOrders[1]?.side, "buy");
     assert.equal(submittedOrders[1]?.size, 15);
+    assert.equal(submittedOrders[1]?.limit_price, "47010");
   });
 
   it("modifies the price and quantity of a reduce-only stop-loss by its order ID", async () => {
@@ -252,6 +253,7 @@ describe("Delta Exchange Demo order route", () => {
               product_symbol: "BTCUSD",
               stop_order_type: "stop_loss_order",
               reduce_only: orderId === 123,
+              side: "sell",
               size: 2,
               unfilled_size: 1,
             },
@@ -281,7 +283,7 @@ describe("Delta Exchange Demo order route", () => {
       method: "PUT",
       url: "/api/delta-demo/orders/123/stop-loss",
       headers: { "x-api-key": "APP-KEY" },
-      payload: { size: 2, stop_limit_price: "44000" },
+      payload: { size: 2, stop_price: "44000" },
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(modifiedOrder, {
@@ -289,7 +291,7 @@ describe("Delta Exchange Demo order route", () => {
       product_id: 84,
       product_symbol: "BTCUSD",
       stop_price: "44000",
-      limit_price: "44000",
+      limit_price: "43990",
       size: 2,
     });
 
@@ -305,7 +307,7 @@ describe("Delta Exchange Demo order route", () => {
       product_id: 84,
       product_symbol: "BTCUSD",
       stop_price: "44000",
-      limit_price: "44000",
+      limit_price: "43990",
       size: 2,
     });
   });
