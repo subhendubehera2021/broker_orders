@@ -57,8 +57,10 @@ function sendAuthentication(socket, apiKey, apiSecret) {
 }
 
 async function main() {
-  let apiKey = (await promptHidden("Delta Demo API key (input hidden): ")).trim();
-  let apiSecret = (await promptHidden("Delta Demo API secret (input hidden): ")).trim();
+  let apiKey = process.env.DELTA_DEMO_WS_API_KEY?.trim() ||
+    (await promptHidden("Delta Demo API key (input hidden): ")).trim();
+  let apiSecret = process.env.DELTA_DEMO_WS_API_SECRET?.trim() ||
+    (await promptHidden("Delta Demo API secret (input hidden): ")).trim();
   if (!apiKey || !apiSecret) throw new Error("Both API key and secret are required.");
 
   console.log(`Connecting to ${ENDPOINT}`);
