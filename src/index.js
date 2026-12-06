@@ -61,12 +61,6 @@ const ADMIN_TABLES = Object.freeze({
     keyType: "string",
     label: "Demo order attempts",
     orderBy: "created_at"
-  }),
-  exchange_websocket_events: Object.freeze({
-    primaryKey: "id",
-    keyType: "number",
-    label: "Demo WebSocket events",
-    orderBy: "created_at"
   })
 });
 const ADMIN_API_PATHS = new Set([
@@ -411,6 +405,23 @@ export default {
       });
     }
 
+    if (url.pathname === "/order-updates") {
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken || !await adminSessionMatches(request, expectedToken)) {
+        return Response.redirect(new URL("/login", url), 302);
+      }
+      return new Response(ORDER_UPDATES_HTML, {
+        headers: {
+          "content-type": "text/html;charset=UTF-8",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-frame-options": "DENY",
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      });
+    }
+
     if (ADMIN_API_PATHS.has(url.pathname)) {
       const expectedToken = env.ADMIN_TOKEN?.trim();
       if (!expectedToken) {
@@ -457,6 +468,21 @@ export default {
     if (url.pathname === "/events") {
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + "/events", request));
+    }
+
+    if (url.pathname === "/api/order-updates/events") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "GET" });
+      }
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
+      }
+      if (!await adminSessionMatches(request, expectedToken)) {
+        return jsonResponse({ error: "Admin session is missing or expired" }, 401);
+      }
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + "/order-updates/events", request));
     }
 
     const page = url.pathname === "/candles"
@@ -587,6 +613,7 @@ export class BtcLtpDurableObject {
     this.engineEnabledPromise = null;
     this.clients = new Set();
     this.paperClients = new Set();
+    this.orderUpdatesClients = new Set();
     this.paperRevision = 0;
     this.socket = null;
     this.keepAliveTimer = null;
@@ -876,6 +903,13 @@ export class BtcLtpDurableObject {
       );
     }
 
+    if (url.pathname === "/order-updates/events") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "GET" });
+      }
+      return this.createPrivateWebSocketSseResponse(request);
+    }
+
     return new Response("Not found", { status: 404 });
   }
 
@@ -1070,10 +1104,6 @@ export class BtcLtpDurableObject {
       errorMessage,
       exchangeOrderId
     );
-    if (exchangeOrderId !== null) {
-      this.associatePrivateWebSocketEvents(exchangeOrderId, attemptId, sourceOrderId);
-    }
-
     if (invalidJson) {
       return exchangeOrderResponse(
         { error: "Delta demo order gateway returned an invalid response", attemptId },
@@ -1507,28 +1537,7 @@ export class BtcLtpDurableObject {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`);
-    this.sql.exec(`CREATE TABLE IF NOT EXISTS exchange_websocket_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_type TEXT NOT NULL,
-        channel TEXT,
-        message_type TEXT,
-        action TEXT,
-        reason TEXT,
-        exchange_order_id INTEGER,
-        order_state TEXT,
-        attempt_id TEXT,
-        source_order_id TEXT,
-        details TEXT NOT NULL,
-        created_at INTEGER NOT NULL
-      )`);
-    this.sql.exec(
-      `CREATE INDEX IF NOT EXISTS exchange_websocket_events_created_at_idx
-       ON exchange_websocket_events (created_at DESC)`
-    );
-    this.sql.exec(
-      `CREATE INDEX IF NOT EXISTS exchange_websocket_events_order_id_idx
-       ON exchange_websocket_events (exchange_order_id)`
-    );
+    this.sql.exec("DROP TABLE IF EXISTS exchange_websocket_events");
     const exchangeAttemptColumns =
       this.sql.exec("PRAGMA table_info(exchange_order_attempts)").toArray();
     if (!exchangeAttemptColumns.some(column => column.name === "source_order_id")) {
@@ -1653,6 +1662,7 @@ export class BtcLtpDurableObject {
     if (this.privateSocketStatus === status) return;
     this.privateSocketStatus = status;
     this.broadcastPaperState();
+    this.broadcastPrivateWebSocketEvent("connection_status", { status });
   }
 
   async setEngineEnabled(enabled) {
@@ -1741,7 +1751,7 @@ export class BtcLtpDurableObject {
 
     const privateSocket = this.privateSocket;
     if (privateSocket) {
-      this.recordPrivateWebSocketEvent("connection_stopped", {
+      this.broadcastPrivateWebSocketEvent("connection_stopped", {
         reason: "Paper engine disabled"
       });
     }
@@ -1885,7 +1895,7 @@ export class BtcLtpDurableObject {
       this.setPrivateWebSocketStatus("not_configured");
       if (!this.privateCredentialsWarningLogged) {
         this.privateCredentialsWarningLogged = true;
-        this.recordPrivateWebSocketEvent("credentials_missing", {
+        this.broadcastPrivateWebSocketEvent("credentials_missing", {
           requiredSecrets: ["DELTA_DEMO_WS_API_KEY", "DELTA_DEMO_WS_API_SECRET"]
         });
       }
@@ -1899,7 +1909,7 @@ export class BtcLtpDurableObject {
     ) return;
 
     this.setPrivateWebSocketStatus("connecting");
-    this.recordPrivateWebSocketEvent("connection_attempt", {
+    this.broadcastPrivateWebSocketEvent("connection_attempt", {
       endpoint: "Delta Exchange Demo private WebSocket"
     });
 
@@ -1908,22 +1918,22 @@ export class BtcLtpDurableObject {
       this.privateSocket = socket;
       socket.addEventListener("open", () => {
         if (this.privateSocket !== socket) return;
-        this.recordPrivateWebSocketEvent("connection_open", {
+        this.broadcastPrivateWebSocketEvent("connection_open", {
           endpoint: "Delta Exchange Demo private WebSocket"
         });
         this.setPrivateWebSocketStatus("authenticating");
         try {
           socket.send(JSON.stringify({ type: "enable_heartbeat" }));
-          this.recordPrivateWebSocketEvent("heartbeat_enabled");
+          this.broadcastPrivateWebSocketEvent("heartbeat_enabled");
           this.resetPrivateHeartbeatTimeout(socket);
         } catch (error) {
-          this.recordPrivateWebSocketEvent("heartbeat_enable_error", {
+          this.broadcastPrivateWebSocketEvent("heartbeat_enable_error", {
             error: error instanceof Error ? error.message : String(error)
           });
         }
         this.authenticatePrivateWebSocket(socket, apiKey, apiSecret).catch(error => {
           if (this.privateSocket !== socket) return;
-          this.recordPrivateWebSocketEvent("authentication_error", {
+          this.broadcastPrivateWebSocketEvent("authentication_error", {
             error: error instanceof Error ? error.message : String(error)
           });
           this.setPrivateWebSocketStatus("error");
@@ -1935,7 +1945,7 @@ export class BtcLtpDurableObject {
       });
       socket.addEventListener("close", event => {
         if (this.privateSocket !== socket) return;
-        this.recordPrivateWebSocketEvent("connection_closed", {
+        this.broadcastPrivateWebSocketEvent("connection_closed", {
           code: event.code,
           reason: event.reason,
           wasClean: event.wasClean
@@ -1944,14 +1954,14 @@ export class BtcLtpDurableObject {
       });
       socket.addEventListener("error", event => {
         if (this.privateSocket !== socket) return;
-        this.recordPrivateWebSocketEvent("connection_error", {
+        this.broadcastPrivateWebSocketEvent("connection_error", {
           message: event.message || "WebSocket error"
         });
         this.setPrivateWebSocketStatus("error");
         this.schedulePrivateWebSocketReconnect();
       });
     } catch (error) {
-      this.recordPrivateWebSocketEvent("connection_error", {
+      this.broadcastPrivateWebSocketEvent("connection_error", {
         error: error instanceof Error ? error.message : String(error)
       });
       this.setPrivateWebSocketStatus("error");
@@ -1975,7 +1985,7 @@ export class BtcLtpDurableObject {
         timestamp
       }
     }));
-    this.recordPrivateWebSocketEvent("authentication_sent", { timestamp });
+    this.broadcastPrivateWebSocketEvent("authentication_sent", { timestamp });
   }
 
   handlePrivateWebSocketMessage(socket, raw) {
@@ -1984,7 +1994,7 @@ export class BtcLtpDurableObject {
     try {
       message = JSON.parse(rawText);
     } catch (error) {
-      this.recordPrivateWebSocketEvent("invalid_message", {
+      this.broadcastPrivateWebSocketEvent("invalid_message", {
         error: error instanceof Error ? error.message : String(error),
         raw: rawText.slice(0, 16_384)
       });
@@ -1994,15 +2004,15 @@ export class BtcLtpDurableObject {
 
     if (message.type === "heartbeat") {
       this.resetPrivateHeartbeatTimeout(socket);
-      this.recordPrivateWebSocketEvent("heartbeat", { message });
+      this.broadcastPrivateWebSocketEvent("heartbeat", { message });
       return;
     }
     if (message.type === "ping") {
       try {
         socket.send(JSON.stringify({ type: "pong" }));
-        this.recordPrivateWebSocketEvent("ping_received", { message });
+        this.broadcastPrivateWebSocketEvent("ping_received", { message });
       } catch (error) {
-        this.recordPrivateWebSocketEvent("pong_send_error", {
+        this.broadcastPrivateWebSocketEvent("pong_send_error", {
           error: error instanceof Error ? error.message : String(error)
         });
         this.schedulePrivateWebSocketReconnect();
@@ -2010,7 +2020,7 @@ export class BtcLtpDurableObject {
       return;
     }
     if (message.type === "key-auth") {
-      this.recordPrivateWebSocketEvent(
+      this.broadcastPrivateWebSocketEvent(
         message.success === true ? "authentication_succeeded" : "authentication_failed",
         { message }
       );
@@ -2031,12 +2041,12 @@ export class BtcLtpDurableObject {
           type: "subscribe",
           payload: { channels }
         }));
-        this.recordPrivateWebSocketEvent("subscription_sent", {
+        this.broadcastPrivateWebSocketEvent("subscription_sent", {
           channels: ["orders", "positions"],
           symbols: ["BTCUSD"]
         });
       } catch (error) {
-        this.recordPrivateWebSocketEvent("subscription_error", {
+        this.broadcastPrivateWebSocketEvent("subscription_error", {
           error: error instanceof Error ? error.message : String(error),
           channels: ["orders", "positions"],
           symbols: ["BTCUSD"]
@@ -2059,7 +2069,7 @@ export class BtcLtpDurableObject {
       const missingChannels = ["orders", "positions"]
         .filter(name => !subscribedChannelNames.has(name));
       const subscriptionFailed = failedChannels.length > 0 || missingChannels.length > 0;
-      this.recordPrivateWebSocketEvent(
+      this.broadcastPrivateWebSocketEvent(
         subscriptionFailed ? "subscription_failed" : "subscription_succeeded",
         { message, missingChannels }
       );
@@ -2072,7 +2082,7 @@ export class BtcLtpDurableObject {
       : message.type === "positions"
         ? "position_update"
         : "private_message";
-    this.recordPrivateWebSocketEvent(eventType, { message }, message);
+    this.broadcastPrivateWebSocketEvent(eventType, { message }, message);
   }
 
   resetPrivateHeartbeatTimeout(socket) {
@@ -2085,7 +2095,7 @@ export class BtcLtpDurableObject {
         this.resetPrivateHeartbeatTimeout(socket);
         return;
       }
-      this.recordPrivateWebSocketEvent("heartbeat_timeout", { elapsedMs: elapsed });
+      this.broadcastPrivateWebSocketEvent("heartbeat_timeout", { elapsedMs: elapsed });
       this.setPrivateWebSocketStatus("error");
       this.schedulePrivateWebSocketReconnect();
     }, 35_000);
@@ -2116,7 +2126,7 @@ export class BtcLtpDurableObject {
       60_000
     );
     this.setPrivateWebSocketStatus("reconnecting");
-    this.recordPrivateWebSocketEvent("reconnect_scheduled", {
+    this.broadcastPrivateWebSocketEvent("reconnect_scheduled", {
       attempt: this.privateReconnectAttempts,
       delayMs: retryDelay
     });
@@ -2126,61 +2136,16 @@ export class BtcLtpDurableObject {
     }, retryDelay);
   }
 
-  recordPrivateWebSocketEvent(eventType, details = {}, message = null) {
-    try {
-      const orderId = Number(message?.order_id);
-      const exchangeOrderId = Number.isSafeInteger(orderId) && orderId > 0
-        ? orderId
-        : null;
-      const attempt = exchangeOrderId === null
-        ? null
-        : this.sql.exec(
-          `SELECT id, source_order_id FROM exchange_order_attempts
-           WHERE exchange_order_id = ? ORDER BY created_at DESC LIMIT 1`,
-          exchangeOrderId
-        ).toArray()[0] ?? null;
-      const channel = message?.type === "orders" || message?.type === "positions"
-        ? message.type
-        : null;
-      this.sql.exec(
-        `INSERT INTO exchange_websocket_events (
-          event_type, channel, message_type, action, reason, exchange_order_id,
-          order_state, attempt_id, source_order_id, details, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        eventType,
-        channel,
-        typeof message?.type === "string" ? message.type : null,
-        typeof message?.action === "string" ? message.action : null,
-        typeof message?.reason === "string" ? message.reason : null,
-        exchangeOrderId,
-        typeof message?.state === "string" ? message.state : null,
-        attempt?.id ?? null,
-        attempt?.source_order_id ?? null,
-        JSON.stringify(details),
-        Date.now()
-      );
-    } catch (error) {
-      console.error("Could not persist Delta private WebSocket event", eventType, error);
-    }
-  }
-
-  associatePrivateWebSocketEvents(exchangeOrderId, attemptId, sourceOrderId) {
-    try {
-      this.sql.exec(
-        `UPDATE exchange_websocket_events
-         SET attempt_id = ?, source_order_id = ?
-         WHERE exchange_order_id = ? AND attempt_id IS NULL`,
-        attemptId,
-        sourceOrderId,
-        exchangeOrderId
-      );
-    } catch (error) {
-      console.error(
-        "Could not associate Delta private WebSocket events with the placement attempt",
-        attemptId,
-        error
-      );
-    }
+  broadcastPrivateWebSocketEvent(eventType, details = {}, message = null) {
+    if (this.orderUpdatesClients.size === 0) return;
+    const event = {
+      eventType,
+      timestamp: Date.now(),
+      status: this.getPrivateWebSocketStatus(),
+      ...details
+    };
+    if (message !== null && event.message === undefined) event.message = message;
+    for (const send of this.orderUpdatesClients) send(event);
   }
 
   updateTicker(ticker, isTrade = false) {
@@ -3246,6 +3211,52 @@ export class BtcLtpDurableObject {
     });
   }
 
+  async createPrivateWebSocketSseResponse(request) {
+    const enabled = await this.getEngineEnabled();
+    const { readable, writable } = new TransformStream();
+    const writer = writable.getWriter();
+    const encoder = new TextEncoder();
+    let closed = false;
+
+    const close = async () => {
+      if (closed) return;
+      closed = true;
+      this.orderUpdatesClients.delete(send);
+      try {
+        await writer.close();
+      } catch {
+        return;
+      }
+    };
+    const send = async event => {
+      if (closed) return;
+      try {
+        await writer.write(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      } catch {
+        await close();
+      }
+    };
+
+    this.orderUpdatesClients.add(send);
+    await send({
+      eventType: "connection_status",
+      timestamp: Date.now(),
+      status: this.getPrivateWebSocketStatus(),
+      enabled
+    });
+    request.signal?.addEventListener("abort", () => close());
+    if (enabled) this.connectPrivateWebSocket();
+
+    return new Response(readable, {
+      headers: {
+        "content-type": "text/event-stream",
+        "cache-control": "no-store, no-transform",
+        "connection": "keep-alive",
+        "x-content-type-options": "nosniff"
+      }
+    });
+  }
+
   startKeepAlive() {
     if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
     this.keepAliveTimer = setInterval(() => {
@@ -3309,6 +3320,106 @@ function jsonResponse(value, status = 200, extraHeaders = {}) {
   });
 }
 
+const ORDER_UPDATES_HTML = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delta Demo Order Updates</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at top, #18324d, #080d14 55%); color: #eef6ff; }
+    main { width: min(1100px, calc(100% - 32px)); margin: 36px auto; padding: 28px; border: 1px solid #ffffff20; border-radius: 20px; background: #0d1624ed; box-shadow: 0 24px 80px #0008; }
+    header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 16px; }
+    .eyebrow { color: #87a4c2; letter-spacing: .16em; font-size: 13px; text-transform: uppercase; }
+    h1 { margin: 8px 0 0; font-size: clamp(24px, 5vw, 32px); }
+    nav { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 16px; }
+    a { color: #85c7ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .badge { display: inline-flex; gap: 9px; align-items: center; padding: 9px 12px; border: 1px solid #ffffff25; border-radius: 999px; color: #f5d38b; font-size: 13px; font-weight: 700; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #f5b642; }
+    .dot.live { background: #52d9a2; box-shadow: 0 0 12px #52d9a2; }
+    .dot.error { background: #ff7777; }
+    .notice { margin: 22px 0; padding: 14px 16px; border: 1px solid #ffffff18; border-radius: 10px; background: #142337; color: #a9bdd3; line-height: 1.5; }
+    .events { display: grid; gap: 10px; }
+    .event { padding: 13px 15px; border: 1px solid #ffffff18; border-radius: 10px; background: #101b2a; }
+    .event-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .event-type { color: #eef6ff; font-weight: 700; overflow-wrap: anywhere; }
+    time { color: #87a4c2; font-size: 12px; }
+    pre { margin: 0; color: #a9bdd3; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    #empty { padding: 24px; color: #87a4c2; text-align: center; border: 1px dashed #ffffff25; border-radius: 10px; }
+    @media (max-width: 600px) { main { padding: 20px 14px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <div class="eyebrow">Delta Exchange Demo · Private WebSocket</div>
+        <h1>Order and position updates</h1>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
+      </div>
+      <span class="badge"><span id="status-dot" class="dot"></span><span id="status">Connecting to monitor…</span></span>
+    </header>
+    <div class="notice">
+      Live WebSocket messages are streamed to this page only and are not saved. The monitor does not
+      start the paper engine; when it is off, this page stays open and reports <strong>off</strong>.
+    </div>
+    <section id="events" class="events" aria-live="polite">
+      <div id="empty">Waiting for live WebSocket events…</div>
+    </section>
+  </main>
+  <script>
+    const status = document.querySelector("#status");
+    const statusDot = document.querySelector("#status-dot");
+    const events = document.querySelector("#events");
+    const empty = document.querySelector("#empty");
+    const maxEvents = 200;
+    const source = new EventSource("/api/order-updates/events");
+
+    function setStatus(value) {
+      status.textContent = value.replaceAll("_", " ");
+      statusDot.classList.toggle("live", value === "connected" || value === "subscribed");
+      statusDot.classList.toggle("error", value === "error" || value === "authentication_failed" || value === "not_configured");
+    }
+
+    function appendEvent(event) {
+      if (event.status) setStatus(event.status);
+      if (empty.isConnected) empty.remove();
+      const card = document.createElement("article");
+      card.className = "event";
+      const head = document.createElement("div");
+      head.className = "event-head";
+      const label = document.createElement("span");
+      label.className = "event-type";
+      label.textContent = event.eventType || "WebSocket event";
+      const timestamp = document.createElement("time");
+      timestamp.dateTime = new Date(event.timestamp || Date.now()).toISOString();
+      timestamp.textContent = new Date(event.timestamp || Date.now()).toLocaleString();
+      const details = document.createElement("pre");
+      const rest = { ...event };
+      delete rest.eventType;
+      delete rest.timestamp;
+      details.textContent = JSON.stringify(rest, null, 2);
+      head.append(label, timestamp);
+      card.append(head, details);
+      events.prepend(card);
+      while (events.children.length > maxEvents) events.lastElementChild.remove();
+    }
+
+    source.onmessage = message => {
+      try {
+        appendEvent(JSON.parse(message.data));
+      } catch {
+        setStatus("invalid event received");
+      }
+    };
+    source.onerror = () => setStatus("monitor stream reconnecting");
+  </script>
+</body>
+</html>`;
+
 const INDEX_HTML = `<!doctype html>
 <html lang="en">
 <head>
@@ -3339,7 +3450,7 @@ const INDEX_HTML = `<!doctype html>
   <main>
     <div class="eyebrow">Delta Exchange</div>
     <h1>BTCUSD Perpetual LTP</h1>
-    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
+    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a><a href="/order-updates">Order updates</a><a href="/database">SQLite data</a></nav>
     <div class="engine-control">
       <div>
         <strong id="engine-state">Checking engine…</strong>
@@ -3491,7 +3602,7 @@ const CANDLES_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">Delta Exchange · BTCUSD Perpetual</div>
         <h1>Last 24 hours · 1-minute candles</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/order-updates">Order updates</a><a href="/database">SQLite data</a></nav>
       </div>
       <div class="actions">
         <span id="updated" aria-live="polite">Loading candles…</span>
@@ -3721,7 +3832,7 @@ const PAPER_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
         <h1>Paper trading</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/database">SQLite data</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/order-updates">Order updates</a><a href="/database">SQLite data</a></nav>
       </div>
       <div class="actions">
         <span class="muted" id="updated" aria-live="polite">Not refreshed yet</span>
@@ -4055,7 +4166,7 @@ const DATABASE_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
         <h1>Database records</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/order-updates">Order updates</a></nav>
       </div>
     </header>
     <div class="notice">
