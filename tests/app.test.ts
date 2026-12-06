@@ -95,6 +95,8 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/delta-demo/orders"]);
     assert.ok(openapi.paths["/api/delta-demo/orders"].put);
     assert.ok(openapi.paths["/api/delta-demo/orders"].delete);
+    assert.ok(openapi.paths["/api/delta-demo/orders/bracket"].post);
+    assert.ok(openapi.paths["/api/delta-demo/orders/bracket"].put);
     assert.deepEqual(
       openapi.paths["/api/delta-demo/orders"].post.security,
       [{ AppApiKey: [] }],
@@ -105,6 +107,14 @@ describe("app routes", () => {
     );
     assert.deepEqual(
       openapi.paths["/api/delta-demo/orders"].delete.security,
+      [{ AppApiKey: [] }],
+    );
+    assert.deepEqual(
+      openapi.paths["/api/delta-demo/orders/bracket"].post.security,
+      [{ AppApiKey: [] }],
+    );
+    assert.deepEqual(
+      openapi.paths["/api/delta-demo/orders/bracket"].put.security,
       [{ AppApiKey: [] }],
     );
     assert.deepEqual(

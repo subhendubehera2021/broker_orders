@@ -2,8 +2,29 @@ import { createHmac } from "node:crypto";
 
 const API_BASE_URL = "https://cdn-ind.testnet.deltaex.org";
 const ORDERS_PATH = "/v2/orders";
+const BRACKET_ORDERS_PATH = "/v2/orders/bracket";
 
 type DeltaDemoMmp = "disabled" | "mmp1" | "mmp2" | "mmp3" | "mmp4" | "mmp5";
+type DeltaDemoTriggerMethod = "mark_price" | "last_traded_price" | "spot_price";
+
+export interface DeltaDemoBracketEntryOrderInput extends DeltaDemoCreateOrderInput {
+  order_type: "limit_order";
+  stop_order_type: "stop_loss_order";
+  stop_price: string;
+  limit_price: string;
+  bracket_stop_loss_limit_price: string;
+  bracket_stop_loss_price: string;
+}
+
+export interface DeltaDemoModifyBracketOrderInput {
+  id: number;
+  product_id: number;
+  product_symbol?: string;
+  bracket_stop_loss_limit_price: string;
+  bracket_stop_loss_price: string;
+  bracket_trail_amount?: string;
+  bracket_stop_trigger_method?: DeltaDemoTriggerMethod;
+}
 
 export interface DeltaDemoModifyOrderInput {
   id: number;
@@ -33,8 +54,8 @@ export interface DeltaDemoCreateOrderInput {
   stop_order_type?: "stop_loss_order" | "take_profit_order";
   stop_price?: string;
   trail_amount?: string;
-  stop_trigger_method?: "mark_price" | "last_traded_price" | "spot_price";
-  bracket_stop_trigger_method?: "mark_price" | "last_traded_price" | "spot_price";
+  stop_trigger_method?: DeltaDemoTriggerMethod;
+  bracket_stop_trigger_method?: DeltaDemoTriggerMethod;
   bracket_stop_loss_limit_price?: string;
   bracket_stop_loss_price?: string;
   bracket_trail_amount?: string;
@@ -84,6 +105,12 @@ export class DeltaExchangeDemoClient {
     return this.submitOrderRequest("PUT", order, "modification");
   }
 
+  async modifyBracketOrder(
+    order: DeltaDemoModifyBracketOrderInput,
+  ): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("PUT", order, "bracket modification", BRACKET_ORDERS_PATH);
+  }
+
   async cancelOrder(order: DeltaDemoCancelOrderInput): Promise<Record<string, unknown>> {
     return this.submitOrderRequest("DELETE", order, "cancellation");
   }
@@ -92,16 +119,17 @@ export class DeltaExchangeDemoClient {
     method: "POST" | "PUT" | "DELETE",
     order: object,
     operation: string,
+    path = ORDERS_PATH,
   ): Promise<Record<string, unknown>> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const payload = JSON.stringify(order);
     const signature = createHmac("sha256", this.options.apiSecret)
-      .update(`${method}${timestamp}${ORDERS_PATH}${payload}`)
+      .update(`${method}${timestamp}${path}${payload}`)
       .digest("hex");
 
     let response: Response;
     try {
-      response = await this.fetchImpl(`${API_BASE_URL}${ORDERS_PATH}`, {
+      response = await this.fetchImpl(`${API_BASE_URL}${path}`, {
         method,
         headers: {
           "Content-Type": "application/json",

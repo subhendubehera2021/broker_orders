@@ -106,4 +106,32 @@ describe("DeltaExchangeDemoClient", () => {
       );
     }
   });
+
+  it("uses the dedicated bracket endpoint when changing bracket stop-loss prices", async () => {
+    let capturedUrl: string | undefined;
+    let capturedInit: RequestInit | undefined;
+    const client = new DeltaExchangeDemoClient(clientOptions, async (input, init) => {
+      capturedUrl = input.toString();
+      capturedInit = init;
+      return Response.json({ success: true });
+    });
+    const order = {
+      id: 123,
+      product_id: 84,
+      bracket_stop_loss_price: "44000",
+      bracket_stop_loss_limit_price: "43900",
+    };
+
+    assert.deepEqual(await client.modifyBracketOrder(order), { success: true });
+    assert.equal(capturedUrl, "https://cdn-ind.testnet.deltaex.org/v2/orders/bracket");
+    assert.equal(capturedInit?.method, "PUT");
+    assert.equal(capturedInit?.body, JSON.stringify(order));
+    const headers = new Headers(capturedInit?.headers);
+    assert.equal(
+      headers.get("signature"),
+      createHmac("sha256", clientOptions.apiSecret)
+        .update(`PUT${headers.get("timestamp")}/v2/orders/bracket${JSON.stringify(order)}`)
+        .digest("hex"),
+    );
+  });
 });

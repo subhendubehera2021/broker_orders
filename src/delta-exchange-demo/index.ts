@@ -1,7 +1,9 @@
 export { DeltaExchangeDemoClient, DeltaExchangeDemoError } from "./client.js";
 export type {
+  DeltaDemoBracketEntryOrderInput,
   DeltaDemoCancelOrderInput,
   DeltaDemoCreateOrderInput,
+  DeltaDemoModifyBracketOrderInput,
   DeltaDemoModifyOrderInput,
 } from "./client.js";
 export { registerDeltaExchangeDemoRoutes } from "./routes.js";

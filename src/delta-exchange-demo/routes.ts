@@ -3,8 +3,10 @@ import type { AppConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
 import {
   DeltaExchangeDemoError,
+  type DeltaDemoBracketEntryOrderInput,
   type DeltaDemoCancelOrderInput,
   type DeltaDemoCreateOrderInput,
+  type DeltaDemoModifyBracketOrderInput,
   type DeltaDemoModifyOrderInput,
 } from "./client.js";
 
@@ -53,6 +55,9 @@ const orderResponseSchema = {
 
 export interface DeltaExchangeDemoRouteClient {
   placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>>;
+  modifyBracketOrder(
+    order: DeltaDemoModifyBracketOrderInput,
+  ): Promise<Record<string, unknown>>;
   modifyOrder(order: DeltaDemoModifyOrderInput): Promise<Record<string, unknown>>;
   cancelOrder(order: DeltaDemoCancelOrderInput): Promise<Record<string, unknown>>;
 }
@@ -62,6 +67,10 @@ const productIdProperty = { type: "integer", minimum: 1 };
 const mmpProperty = {
   type: "string",
   enum: ["disabled", "mmp1", "mmp2", "mmp3", "mmp4", "mmp5"],
+};
+const triggerMethodProperty = {
+  type: "string",
+  enum: ["mark_price", "last_traded_price", "spot_price"],
 };
 
 export function registerDeltaExchangeDemoRoutes(
@@ -127,6 +136,157 @@ export function registerDeltaExchangeDemoRoutes(
             error instanceof DeltaExchangeDemoError
               ? error.message
               : "Delta Exchange Demo order could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.post<{ Body: DeltaDemoBracketEntryOrderInput }>(
+    "/api/delta-demo/orders/bracket",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Place a stop-limit entry with a bracket stop-loss",
+        description:
+          "Places a BUY or SELL stop-limit entry with an attached stop-loss limit exit and no take-profit. Requires the app's x-api-key header.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: [
+            "product_id",
+            "size",
+            "side",
+            "order_type",
+            "limit_price",
+            "stop_order_type",
+            "stop_price",
+            "bracket_stop_loss_price",
+            "bracket_stop_loss_limit_price",
+          ],
+          additionalProperties: false,
+          properties: {
+            product_id: orderProperties.product_id,
+            product_symbol: orderProperties.product_symbol,
+            size: orderProperties.size,
+            side: orderProperties.side,
+            order_type: { const: "limit_order" },
+            limit_price: decimalString,
+            stop_order_type: { const: "stop_loss_order" },
+            stop_price: decimalString,
+            stop_trigger_method: triggerMethodProperty,
+            bracket_stop_loss_price: decimalString,
+            bracket_stop_loss_limit_price: decimalString,
+            bracket_trail_amount: decimalString,
+            bracket_stop_trigger_method: triggerMethodProperty,
+            time_in_force: orderProperties.time_in_force,
+            mmp: mmpProperty,
+            post_only: { type: "boolean" },
+            reduce_only: { type: "boolean" },
+            client_order_id: orderProperties.client_order_id,
+            cancel_orders_accepted: { type: "boolean" },
+          },
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.placeOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo bracket entry request failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo bracket entry could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.put<{ Body: DeltaDemoModifyBracketOrderInput }>(
+    "/api/delta-demo/orders/bracket",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Update a Delta Exchange Demo bracket stop-loss",
+        description:
+          "Updates the stop-loss trigger and limit prices for an existing attached bracket. Requires the original order id and product_id.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: [
+            "id",
+            "product_id",
+            "bracket_stop_loss_price",
+            "bracket_stop_loss_limit_price",
+          ],
+          additionalProperties: false,
+          properties: {
+            id: orderProperties.product_id,
+            product_id: orderProperties.product_id,
+            product_symbol: orderProperties.product_symbol,
+            bracket_stop_loss_price: decimalString,
+            bracket_stop_loss_limit_price: decimalString,
+            bracket_trail_amount: decimalString,
+            bracket_stop_trigger_method: triggerMethodProperty,
+          },
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.modifyBracketOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo bracket stop-loss modification failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo bracket stop-loss could not be modified",
         });
       }
     },
