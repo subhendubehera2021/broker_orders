@@ -2,6 +2,22 @@ import { createHmac } from "node:crypto";
 import { emitKeypressEvents } from "node:readline";
 
 const ENDPOINT = "wss://socket-ind.testnet.deltaex.org";
+const ORDER_WEBHOOK_URL = process.env.DELTA_ORDER_WEBHOOK_URL?.trim();
+
+async function forwardOrderUpdate(message, token) {
+  const response = await fetch(ORDER_WEBHOOK_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(message)
+  });
+
+  if (!response.ok) {
+    console.error(`Order webhook request failed: HTTP ${response.status}`);
+  }
+}
 
 function promptHidden(label) {
   return new Promise((resolve, reject) => {
@@ -61,6 +77,9 @@ async function main() {
   let apiSecret = process.env.DELTA_DEMO_WS_API_SECRET?.trim() ||
     (await promptHidden("Delta Demo API secret (input hidden): ")).trim();
   if (!apiKey || !apiSecret) throw new Error("Both API key and secret are required.");
+  if (!ORDER_WEBHOOK_URL) throw new Error("DELTA_ORDER_WEBHOOK_URL is required.");
+  const webhookToken = process.env.DELTA_ORDER_WEBHOOK_TOKEN?.trim();
+  if (!webhookToken) throw new Error("DELTA_ORDER_WEBHOOK_TOKEN is required.");
 
   const socket = new WebSocket(ENDPOINT);
   let authenticated = false;
@@ -75,7 +94,7 @@ async function main() {
     apiKey = "";
     apiSecret = "";
   });
-  socket.addEventListener("message", event => {
+  socket.addEventListener("message", async event => {
     let message;
     try {
       message = JSON.parse(typeof event.data === "string" ? event.data : "");
@@ -89,8 +108,15 @@ async function main() {
       socket.send(JSON.stringify({ type: "pong" }));
       return;
     }
-    if (message.type === "orders" && message.state === "closed") {
-      console.log(JSON.stringify(message, null, 2));
+    if (message.type === "orders") {
+      try {
+        await forwardOrderUpdate(message, webhookToken);
+      } catch (error) {
+        console.error("Failed to forward order update:", error);
+      }
+      if (message.state === "closed") {
+        console.log(JSON.stringify(message, null, 2));
+      }
       return;
     }
     if (message.type !== "key-auth") return;
