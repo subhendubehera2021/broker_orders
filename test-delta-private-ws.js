@@ -89,7 +89,7 @@ async function main() {
       socket.send(JSON.stringify({ type: "pong" }));
       return;
     }
-    if (message.type === "orders") {
+    if (message.type === "orders" && message.state === "closed") {
       console.log(JSON.stringify(message, null, 2));
       return;
     }
