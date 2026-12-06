@@ -3,6 +3,7 @@ import type { AppConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
 import {
   DeltaExchangeDemoError,
+  type DeltaDemoCreatePositionBracketInput,
   type DeltaDemoBracketEntryOrderInput,
   type DeltaDemoCancelOrderInput,
   type DeltaDemoCreateOrderInput,
@@ -55,6 +56,9 @@ const orderResponseSchema = {
 
 export interface DeltaExchangeDemoRouteClient {
   placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>>;
+  createPositionBracket(
+    order: DeltaDemoCreatePositionBracketInput,
+  ): Promise<Record<string, unknown>>;
   modifyBracketOrder(
     order: DeltaDemoModifyBracketOrderInput,
   ): Promise<Record<string, unknown>>;
@@ -146,9 +150,9 @@ export function registerDeltaExchangeDemoRoutes(
     {
       schema: {
         tags: ["Delta Exchange Demo Orders"],
-        summary: "Place a stop-limit entry with a bracket stop-loss",
+        summary: "Place a stop-limit entry with stop-loss and take-profit brackets",
         description:
-          "Places a BUY or SELL stop-limit entry with an attached stop-loss limit exit and no take-profit. Requires the app's x-api-key header.",
+          "Places a BUY or SELL stop-limit entry with attached stop-loss and take-profit limit exits. Requires the app's x-api-key header.",
         security: [{ AppApiKey: [] }],
         body: {
           type: "object",
@@ -162,6 +166,8 @@ export function registerDeltaExchangeDemoRoutes(
             "stop_price",
             "bracket_stop_loss_price",
             "bracket_stop_loss_limit_price",
+            "bracket_take_profit_price",
+            "bracket_take_profit_limit_price",
           ],
           additionalProperties: false,
           properties: {
@@ -176,6 +182,8 @@ export function registerDeltaExchangeDemoRoutes(
             stop_trigger_method: triggerMethodProperty,
             bracket_stop_loss_price: decimalString,
             bracket_stop_loss_limit_price: decimalString,
+            bracket_take_profit_price: decimalString,
+            bracket_take_profit_limit_price: decimalString,
             bracket_trail_amount: decimalString,
             bracket_stop_trigger_method: triggerMethodProperty,
             time_in_force: orderProperties.time_in_force,
@@ -225,23 +233,98 @@ export function registerDeltaExchangeDemoRoutes(
     },
   );
 
+  api.post<{ Body: DeltaDemoCreatePositionBracketInput }>(
+    "/api/delta-demo/positions/bracket",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Attach a stop-loss and take-profit bracket to a position",
+        description:
+          "Creates Delta's paired stop-loss and take-profit bracket for an existing Demo position. The bracket closes the position; size is not supplied.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["product_id", "stop_loss_order", "take_profit_order"],
+          additionalProperties: false,
+          properties: {
+            product_id: productIdProperty,
+            product_symbol: orderProperties.product_symbol,
+            stop_loss_order: {
+              type: "object",
+              required: ["order_type", "stop_price", "limit_price"],
+              additionalProperties: false,
+              properties: {
+                order_type: { const: "limit_order" },
+                stop_price: decimalString,
+                limit_price: decimalString,
+                trail_amount: decimalString,
+              },
+            },
+            take_profit_order: {
+              type: "object",
+              required: ["order_type", "stop_price", "limit_price"],
+              additionalProperties: false,
+              properties: {
+                order_type: { const: "limit_order" },
+                stop_price: decimalString,
+                limit_price: decimalString,
+                trail_amount: decimalString,
+              },
+            },
+            bracket_stop_trigger_method: triggerMethodProperty,
+          },
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      try {
+        return await options.client.createPositionBracket(request.body);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo position bracket request failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo position bracket could not be submitted",
+        });
+      }
+    },
+  );
+
   api.put<{ Body: DeltaDemoModifyBracketOrderInput }>(
     "/api/delta-demo/orders/bracket",
     {
       schema: {
         tags: ["Delta Exchange Demo Orders"],
-        summary: "Update a Delta Exchange Demo bracket stop-loss",
+        summary: "Update Delta Exchange Demo bracket legs",
         description:
-          "Updates the stop-loss trigger and limit prices for an existing attached bracket. Requires the original order id and product_id.",
+          "Updates the stop-loss and/or take-profit trigger and limit prices for an existing attached bracket. Requires the original order id and product_id.",
         security: [{ AppApiKey: [] }],
         body: {
           type: "object",
-          required: [
-            "id",
-            "product_id",
-            "bracket_stop_loss_price",
-            "bracket_stop_loss_limit_price",
-          ],
+          required: ["id", "product_id"],
           additionalProperties: false,
           properties: {
             id: orderProperties.product_id,
@@ -249,9 +332,39 @@ export function registerDeltaExchangeDemoRoutes(
             product_symbol: orderProperties.product_symbol,
             bracket_stop_loss_price: decimalString,
             bracket_stop_loss_limit_price: decimalString,
+            bracket_take_profit_price: decimalString,
+            bracket_take_profit_limit_price: decimalString,
             bracket_trail_amount: decimalString,
             bracket_stop_trigger_method: triggerMethodProperty,
           },
+          anyOf: [
+            { required: ["bracket_stop_loss_price", "bracket_stop_loss_limit_price"] },
+            { required: ["bracket_take_profit_price", "bracket_take_profit_limit_price"] },
+          ],
+          allOf: [
+            {
+              if: {
+                anyOf: [
+                  { required: ["bracket_stop_loss_price"] },
+                  { required: ["bracket_stop_loss_limit_price"] },
+                ],
+              },
+              then: {
+                required: ["bracket_stop_loss_price", "bracket_stop_loss_limit_price"],
+              },
+            },
+            {
+              if: {
+                anyOf: [
+                  { required: ["bracket_take_profit_price"] },
+                  { required: ["bracket_take_profit_limit_price"] },
+                ],
+              },
+              then: {
+                required: ["bracket_take_profit_price", "bracket_take_profit_limit_price"],
+              },
+            },
+          ],
         },
         response: {
           200: orderResponseSchema,

@@ -40,6 +40,9 @@ describe("Delta Exchange Demo order route", () => {
           submittedOrder = order;
           return { success: true, result: { id: 123 } };
         },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
         async modifyBracketOrder(order) {
           return { success: true, result: order };
         },
@@ -107,6 +110,9 @@ describe("Delta Exchange Demo order route", () => {
           called = true;
           return {};
         },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
         async modifyBracketOrder(order) {
           return { success: true, result: order };
         },
@@ -165,6 +171,9 @@ describe("Delta Exchange Demo order route", () => {
         async placeOrder() {
           return { success: true };
         },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
         async modifyBracketOrder(order) {
           modifiedOrder = order;
           return { success: true, result: order };
@@ -207,7 +216,7 @@ describe("Delta Exchange Demo order route", () => {
     assert.deepEqual(cancelledOrder, cancelPayload);
   });
 
-  it("places stop-limit entries with SL brackets and updates their stop-loss prices", async () => {
+  it("places stop-limit entries with SL and TP brackets and updates both bracket legs", async () => {
     let placedOrder: unknown;
     let modifiedBracket: unknown;
     const app = buildApp({
@@ -216,6 +225,9 @@ describe("Delta Exchange Demo order route", () => {
         async placeOrder(order) {
           placedOrder = order;
           return { success: true, result: { id: 321 } };
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
         },
         async modifyBracketOrder(order) {
           modifiedBracket = order;
@@ -242,6 +254,8 @@ describe("Delta Exchange Demo order route", () => {
       limit_price: "45300",
       bracket_stop_loss_price: "44000",
       bracket_stop_loss_limit_price: "43900",
+      bracket_take_profit_price: "47000",
+      bracket_take_profit_limit_price: "46900",
       bracket_stop_trigger_method: "mark_price",
     };
     const placeResponse = await app.inject({
@@ -258,6 +272,8 @@ describe("Delta Exchange Demo order route", () => {
       product_id: 84,
       bracket_stop_loss_price: "44100",
       bracket_stop_loss_limit_price: "44000",
+      bracket_take_profit_price: "47100",
+      bracket_take_profit_limit_price: "47000",
     };
     const updateResponse = await app.inject({
       method: "PUT",
@@ -269,7 +285,7 @@ describe("Delta Exchange Demo order route", () => {
     assert.deepEqual(modifiedBracket, updatePayload);
   });
 
-  it("rejects bracket entries without both stop-loss prices", async () => {
+  it("rejects bracket entries without both SL and TP legs", async () => {
     let called = false;
     const app = buildApp({
       config,
@@ -277,6 +293,9 @@ describe("Delta Exchange Demo order route", () => {
         async placeOrder() {
           called = true;
           return {};
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
         },
         async modifyBracketOrder(order) {
           return { success: true, result: order };
@@ -303,9 +322,62 @@ describe("Delta Exchange Demo order route", () => {
         stop_order_type: "stop_loss_order",
         stop_price: "45200",
         limit_price: "45300",
+        bracket_stop_loss_price: "44000",
+        bracket_stop_loss_limit_price: "43900",
       },
     });
     assert.equal(response.statusCode, 400);
     assert.equal(called, false);
+  });
+
+  it("creates a paired bracket for an existing position", async () => {
+    let submittedBracket: unknown;
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async placeOrder(order) {
+          return { success: true, result: order };
+        },
+        async createPositionBracket(order) {
+          submittedBracket = order;
+          return { success: true };
+        },
+        async modifyBracketOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const payload = {
+      product_id: 84,
+      product_symbol: "BTCUSD",
+      stop_loss_order: {
+        order_type: "limit_order",
+        stop_price: "44000",
+        limit_price: "43900",
+      },
+      take_profit_order: {
+        order_type: "limit_order",
+        stop_price: "47000",
+        limit_price: "46900",
+      },
+      bracket_stop_trigger_method: "last_traded_price",
+    };
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/positions/bracket",
+      headers: { "x-api-key": "APP-KEY" },
+      payload,
+    });
+
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(submittedBracket, payload);
   });
 });

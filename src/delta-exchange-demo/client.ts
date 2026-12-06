@@ -14,14 +14,33 @@ export interface DeltaDemoBracketEntryOrderInput extends DeltaDemoCreateOrderInp
   limit_price: string;
   bracket_stop_loss_limit_price: string;
   bracket_stop_loss_price: string;
+  bracket_take_profit_limit_price: string;
+  bracket_take_profit_price: string;
+}
+
+export interface DeltaDemoBracketLegInput {
+  order_type: "limit_order";
+  stop_price: string;
+  limit_price: string;
+  trail_amount?: string;
+}
+
+export interface DeltaDemoCreatePositionBracketInput {
+  product_id: number;
+  product_symbol?: string;
+  stop_loss_order: DeltaDemoBracketLegInput;
+  take_profit_order: DeltaDemoBracketLegInput;
+  bracket_stop_trigger_method?: DeltaDemoTriggerMethod;
 }
 
 export interface DeltaDemoModifyBracketOrderInput {
   id: number;
   product_id: number;
   product_symbol?: string;
-  bracket_stop_loss_limit_price: string;
-  bracket_stop_loss_price: string;
+  bracket_stop_loss_limit_price?: string;
+  bracket_stop_loss_price?: string;
+  bracket_take_profit_limit_price?: string;
+  bracket_take_profit_price?: string;
   bracket_trail_amount?: string;
   bracket_stop_trigger_method?: DeltaDemoTriggerMethod;
 }
@@ -109,6 +128,12 @@ export class DeltaExchangeDemoClient {
     order: DeltaDemoModifyBracketOrderInput,
   ): Promise<Record<string, unknown>> {
     return this.submitOrderRequest("PUT", order, "bracket modification", BRACKET_ORDERS_PATH);
+  }
+
+  async createPositionBracket(
+    order: DeltaDemoCreatePositionBracketInput,
+  ): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("POST", order, "bracket placement", BRACKET_ORDERS_PATH);
   }
 
   async cancelOrder(order: DeltaDemoCancelOrderInput): Promise<Record<string, unknown>> {

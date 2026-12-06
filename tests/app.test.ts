@@ -97,6 +97,7 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/delta-demo/orders"].delete);
     assert.ok(openapi.paths["/api/delta-demo/orders/bracket"].post);
     assert.ok(openapi.paths["/api/delta-demo/orders/bracket"].put);
+    assert.ok(openapi.paths["/api/delta-demo/positions/bracket"].post);
     assert.deepEqual(
       openapi.paths["/api/delta-demo/orders"].post.security,
       [{ AppApiKey: [] }],
@@ -117,6 +118,18 @@ describe("app routes", () => {
       openapi.paths["/api/delta-demo/orders/bracket"].put.security,
       [{ AppApiKey: [] }],
     );
+    assert.deepEqual(
+      openapi.paths["/api/delta-demo/positions/bracket"].post.security,
+      [{ AppApiKey: [] }],
+    );
+    const bracketEntryRequestExample =
+      openapi.paths["/api/delta-demo/orders/bracket"].post.requestBody.content[
+        "application/json"
+      ].example;
+    assert.equal(bracketEntryRequestExample.product_symbol, "BTCUSD");
+    assert.equal(bracketEntryRequestExample.product_id, 84);
+    assert.equal(bracketEntryRequestExample.bracket_stop_loss_price, "44800");
+    assert.equal(bracketEntryRequestExample.bracket_take_profit_price, "47000");
     assert.deepEqual(
       openapi.paths["/api/paytm-money/user-details"].get.security,
       [{ AppApiKey: [] }],

@@ -1,6 +1,46 @@
 import type { SwaggerOptions } from "@fastify/swagger";
 
+const btcBracketEntryRequestExample = {
+  product_id: 84,
+  product_symbol: "BTCUSD",
+  size: 118,
+  side: "buy",
+  order_type: "limit_order",
+  stop_order_type: "stop_loss_order",
+  stop_price: "45101",
+  stop_trigger_method: "last_traded_price",
+  limit_price: "45101",
+  bracket_stop_loss_price: "44800",
+  bracket_stop_loss_limit_price: "44750",
+  bracket_take_profit_price: "47000",
+  bracket_take_profit_limit_price: "46900",
+  bracket_stop_trigger_method: "last_traded_price",
+  time_in_force: "gtc",
+  mmp: "disabled",
+  post_only: false,
+  reduce_only: false,
+  client_order_id: "BTC_LONG_001",
+  cancel_orders_accepted: false,
+};
+
 export const openapiOptions: SwaggerOptions = {
+  transformObject: (documentObject) => {
+    if (!("openapiObject" in documentObject)) {
+      return documentObject.swaggerObject;
+    }
+
+    const openapiObject = documentObject.openapiObject;
+    const requestBody =
+      openapiObject.paths?.["/api/delta-demo/orders/bracket"]?.post?.requestBody;
+    if (!requestBody || "$ref" in requestBody) {
+      return openapiObject;
+    }
+    const content = requestBody?.content?.["application/json"];
+    if (content) {
+      content.example = btcBracketEntryRequestExample;
+    }
+    return openapiObject;
+  },
   openapi: {
     openapi: "3.0.3",
     info: {

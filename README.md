@@ -142,10 +142,11 @@ example, `/api/auth/login` is also available as
   Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
   credentials configured server-side.
 - `POST /api/delta-demo/orders/bracket` — place a BUY/SELL stop-limit entry
-  with an attached stop-loss limit bracket; this ticket does not include
-  take-profit fields.
+  with attached stop-loss and take-profit limit brackets.
+- `POST /api/delta-demo/positions/bracket` — attach paired stop-loss and
+  take-profit exits to an existing Demo position.
 - `PUT /api/delta-demo/orders/bracket` — update an existing order's attached
-  bracket stop-loss trigger and limit prices.
+  bracket stop-loss and/or take-profit trigger and limit prices.
 - `PUT /api/delta-demo/orders` — modify a Demo order by `id` and `product_id`.
 - `DELETE /api/delta-demo/orders` — cancel a Demo order by `id` or
   `client_order_id`, together with `product_id`.
@@ -181,15 +182,16 @@ For modification or cancellation, use the `id` returned in Delta's order
 response and the matching `product_id`. A client order ID can also be used to
 cancel an order.
 
-The bracket entry endpoint accepts a stop-limit entry plus stop-loss bracket
-prices only. The entry's `stop_price`/`limit_price` are distinct from the
-bracket exit's `bracket_stop_loss_price` (trigger) and
-`bracket_stop_loss_limit_price` (limit). To move the attached stop-loss later,
-send `PUT /api/delta-demo/orders/bracket` with the original entry `id`,
-`product_id`, and the new pair of bracket stop-loss prices. This uses Delta's
+The bracket entry endpoint accepts a stop-limit entry plus both SL and TP
+bracket prices. The entry's `stop_price`/`limit_price` are distinct from the
+bracket exit fields `bracket_stop_loss_price`,
+`bracket_stop_loss_limit_price`, `bracket_take_profit_price`, and
+`bracket_take_profit_limit_price`. To update either bracket leg later, send
+`PUT /api/delta-demo/orders/bracket` with the original entry `id`, `product_id`,
+and a complete trigger/limit pair for the SL and/or TP leg. This uses Delta's
 `PUT /v2/orders/bracket`; it does not change the entry order's own stop price.
 
-Example stop-limit entry with a stop-loss bracket:
+Example stop-limit entry with stop-loss and take-profit brackets:
 
 ```json
 {
@@ -203,11 +205,13 @@ Example stop-limit entry with a stop-loss bracket:
   "limit_price": "45300",
   "bracket_stop_loss_price": "44000",
   "bracket_stop_loss_limit_price": "43900",
+  "bracket_take_profit_price": "47000",
+  "bracket_take_profit_limit_price": "46900",
   "bracket_stop_trigger_method": "mark_price"
 }
 ```
 
-Example update of that bracket's stop-loss:
+Example update of both bracket legs:
 
 ```json
 {
@@ -215,7 +219,31 @@ Example update of that bracket's stop-loss:
   "product_id": 84,
   "bracket_stop_loss_price": "44100",
   "bracket_stop_loss_limit_price": "44000",
+  "bracket_take_profit_price": "47100",
+  "bracket_take_profit_limit_price": "47000",
   "bracket_stop_trigger_method": "mark_price"
+}
+```
+
+For an already-open position, `POST /api/delta-demo/positions/bracket` uses
+Delta's dedicated `POST /v2/orders/bracket` endpoint. Delta defines this as a
+paired SL/TP bracket that closes the full position, so do not provide a size:
+
+```json
+{
+  "product_id": 84,
+  "product_symbol": "BTCUSD",
+  "stop_loss_order": {
+    "order_type": "limit_order",
+    "stop_price": "44000",
+    "limit_price": "43900"
+  },
+  "take_profit_order": {
+    "order_type": "limit_order",
+    "stop_price": "47000",
+    "limit_price": "46900"
+  },
+  "bracket_stop_trigger_method": "last_traded_price"
 }
 ```
 

@@ -134,4 +134,41 @@ describe("DeltaExchangeDemoClient", () => {
         .digest("hex"),
     );
   });
+
+  it("places a paired stop-loss and take-profit bracket on the Demo endpoint", async () => {
+    let capturedUrl: string | undefined;
+    let capturedInit: RequestInit | undefined;
+    const client = new DeltaExchangeDemoClient(clientOptions, async (input, init) => {
+      capturedUrl = input.toString();
+      capturedInit = init;
+      return Response.json({ success: true });
+    });
+    const order = {
+      product_id: 84,
+      product_symbol: "BTCUSD",
+      stop_loss_order: {
+        order_type: "limit_order" as const,
+        stop_price: "44000",
+        limit_price: "43900",
+      },
+      take_profit_order: {
+        order_type: "limit_order" as const,
+        stop_price: "47000",
+        limit_price: "46900",
+      },
+      bracket_stop_trigger_method: "last_traded_price" as const,
+    };
+
+    assert.deepEqual(await client.createPositionBracket(order), { success: true });
+    assert.equal(capturedUrl, "https://cdn-ind.testnet.deltaex.org/v2/orders/bracket");
+    assert.equal(capturedInit?.method, "POST");
+    assert.equal(capturedInit?.body, JSON.stringify(order));
+    const headers = new Headers(capturedInit?.headers);
+    assert.equal(
+      headers.get("signature"),
+      createHmac("sha256", clientOptions.apiSecret)
+        .update(`POST${headers.get("timestamp")}/v2/orders/bracket${JSON.stringify(order)}`)
+        .digest("hex"),
+    );
+  });
 });

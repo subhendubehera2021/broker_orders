@@ -1,7 +1,9 @@
 export { DeltaExchangeDemoClient, DeltaExchangeDemoError } from "./client.js";
 export type {
+  DeltaDemoBracketLegInput,
   DeltaDemoBracketEntryOrderInput,
   DeltaDemoCancelOrderInput,
+  DeltaDemoCreatePositionBracketInput,
   DeltaDemoCreateOrderInput,
   DeltaDemoModifyBracketOrderInput,
   DeltaDemoModifyOrderInput,
