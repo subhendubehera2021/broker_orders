@@ -713,6 +713,15 @@ export class BtcLtpDurableObject {
         "SELECT * FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
       ).toArray().map(order => [order.id, order])
     );
+    this.exchangeProtectiveStopCache = new Map(
+      this.sql.exec(
+        "SELECT * FROM exchange_protective_stops WHERE status = 'active'"
+      ).toArray().map(position => [String(position.entry_order_id), position])
+    );
+    this.lastExchangeStopSnapshotAt = new Map(
+      [...this.exchangeProtectiveStopCache.keys()].map(orderId => [orderId, Date.now()])
+    );
+    this.exchangeStopUpdatesInFlight = new Set();
     this.openPositionCache = new Map(
       this.sql.exec("SELECT * FROM paper_positions WHERE status = 'open'")
         .toArray()
@@ -1057,6 +1066,7 @@ export class BtcLtpDurableObject {
           now,
           stop.entry_order_id
         );
+        this.exchangeProtectiveStopCache.delete(String(stop.entry_order_id));
         return jsonResponse({ accepted: true, stopClosed: true }, 202);
       }
       return jsonResponse({ accepted: true, ignored: "unmatched_reduce_only_fill" }, 202);
@@ -1192,8 +1202,10 @@ export class BtcLtpDurableObject {
       this.sql.exec(
         `INSERT INTO exchange_protective_stops (
           entry_order_id, stop_order_id, client_order_id, resolution, pivot_lookback,
-          trade_side, size, entry_price, stop_price, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+          trade_side, size, entry_price, stop_price, desired_stop_price, best_price,
+          stop_mode, trail_type, trail_started_candle, last_trail_candle_start,
+          next_update_at, last_stop_error, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'initial', ?, NULL, NULL, 0, NULL, 'active', ?, ?)`,
         eventOrderId,
         stopOrderId,
         event.client_order_id,
@@ -1203,6 +1215,9 @@ export class BtcLtpDurableObject {
         filledSize,
         entryPrice,
         stopPrice,
+        stopPrice,
+        entryPrice,
+        strategy.candleTrailingStartAtPercent === undefined ? "percent" : "candle",
         now,
         now
       );
@@ -1210,6 +1225,29 @@ export class BtcLtpDurableObject {
       console.error("Could not record the confirmed Delta demo stop-loss", eventOrderId, error);
       return jsonResponse({ error: "Stop-loss was placed but could not be recorded" }, 500);
     }
+    this.exchangeProtectiveStopCache.set(String(eventOrderId), {
+      entry_order_id: eventOrderId,
+      stop_order_id: stopOrderId,
+      client_order_id: event.client_order_id,
+      resolution: strategy.resolution,
+      pivot_lookback: strategy.pivotLookback,
+      trade_side: isLong ? "long" : "short",
+      size: filledSize,
+      entry_price: entryPrice,
+      stop_price: stopPrice,
+      desired_stop_price: stopPrice,
+      best_price: entryPrice,
+      stop_mode: "initial",
+      trail_type: strategy.candleTrailingStartAtPercent === undefined ? "percent" : "candle",
+      trail_started_candle: null,
+      last_trail_candle_start: null,
+      next_update_at: 0,
+      last_stop_error: null,
+      status: "active",
+      created_at: now,
+      updated_at: now
+    });
+    this.lastExchangeStopSnapshotAt.set(String(eventOrderId), now);
 
     return jsonResponse({
       accepted: true,
@@ -1898,10 +1936,60 @@ export class BtcLtpDurableObject {
         size INTEGER NOT NULL,
         entry_price REAL NOT NULL,
         stop_price REAL NOT NULL,
+        desired_stop_price REAL,
+        best_price REAL,
+        stop_mode TEXT NOT NULL DEFAULT 'initial',
+        trail_type TEXT NOT NULL DEFAULT 'percent',
+        trail_started_candle INTEGER,
+        last_trail_candle_start INTEGER,
+        next_update_at INTEGER NOT NULL DEFAULT 0,
+        last_stop_error TEXT,
         status TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`);
+    const protectiveStopColumns =
+      this.sql.exec("PRAGMA table_info(exchange_protective_stops)").toArray();
+    if (!protectiveStopColumns.some(column => column.name === "desired_stop_price")) {
+      this.sql.exec("ALTER TABLE exchange_protective_stops ADD COLUMN desired_stop_price REAL");
+    }
+    if (!protectiveStopColumns.some(column => column.name === "best_price")) {
+      this.sql.exec("ALTER TABLE exchange_protective_stops ADD COLUMN best_price REAL");
+    }
+    if (!protectiveStopColumns.some(column => column.name === "stop_mode")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_protective_stops ADD COLUMN stop_mode TEXT NOT NULL DEFAULT 'initial'"
+      );
+    }
+    if (!protectiveStopColumns.some(column => column.name === "trail_type")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_protective_stops ADD COLUMN trail_type TEXT NOT NULL DEFAULT 'percent'"
+      );
+    }
+    if (!protectiveStopColumns.some(column => column.name === "trail_started_candle")) {
+      this.sql.exec("ALTER TABLE exchange_protective_stops ADD COLUMN trail_started_candle INTEGER");
+    }
+    if (!protectiveStopColumns.some(column => column.name === "last_trail_candle_start")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_protective_stops ADD COLUMN last_trail_candle_start INTEGER"
+      );
+    }
+    if (!protectiveStopColumns.some(column => column.name === "next_update_at")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_protective_stops ADD COLUMN next_update_at INTEGER NOT NULL DEFAULT 0"
+      );
+    }
+    if (!protectiveStopColumns.some(column => column.name === "last_stop_error")) {
+      this.sql.exec("ALTER TABLE exchange_protective_stops ADD COLUMN last_stop_error TEXT");
+    }
+    this.sql.exec(
+      `UPDATE exchange_protective_stops
+       SET desired_stop_price = stop_price WHERE desired_stop_price IS NULL`
+    );
+    this.sql.exec(
+      `UPDATE exchange_protective_stops
+       SET best_price = entry_price WHERE best_price IS NULL`
+    );
     this.sql.exec("DROP TABLE IF EXISTS exchange_websocket_events");
     const exchangeAttemptColumns =
       this.sql.exec("PRAGMA table_info(exchange_order_attempts)").toArray();
@@ -2838,6 +2926,7 @@ export class BtcLtpDurableObject {
     };
     this.lastPaperLtp = ltp;
     this.lastLtpUpdatedAt = now;
+    this.scheduleExchangeProtectiveStopUpdates(ltp, now, candlesByStrategy);
     this.flushRuntimeSnapshot(now);
     this.broadcastLatest();
     this.broadcastPaperState();
@@ -3040,6 +3129,268 @@ export class BtcLtpDurableObject {
         this.openPositionCache.set(updatedPosition.id, updatedPosition);
       }
     }
+  }
+
+  scheduleExchangeProtectiveStopUpdates(ltp, now, candlesByStrategy) {
+    if (this.exchangeProtectiveStopCache.size === 0) return;
+    const task = this.manageExchangeProtectiveStops(ltp, now, candlesByStrategy);
+    this.state.waitUntil(task.catch(error => {
+      console.error("Could not manage Delta demo protective stops", error);
+    }));
+  }
+
+  async manageExchangeProtectiveStops(ltp, now, candlesByStrategy) {
+    for (const [orderKey, position] of this.exchangeProtectiveStopCache) {
+      const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
+      if (!strategy) {
+        console.error(
+          "Unknown strategy on Delta demo protective stop",
+          position.entry_order_id,
+          position.resolution,
+          position.pivot_lookback
+        );
+        continue;
+      }
+      const candleData = candlesByStrategy.get(paperStrategyKey(strategy));
+      if (!candleData) continue;
+
+      const updated = this.calculateExchangeProtectiveStop(
+        position,
+        ltp,
+        strategy,
+        candleData.candleStart,
+        candleData.completedCandle
+      );
+      const changed = [
+        "best_price",
+        "desired_stop_price",
+        "stop_mode",
+        "trail_started_candle",
+        "last_trail_candle_start"
+      ].some(field => updated[field] !== position[field]);
+      if (changed) this.exchangeProtectiveStopCache.set(orderKey, updated);
+
+      const isLong = updated.trade_side === "long";
+      const stopNeedsUpdate = updated.stop_price === null ||
+        (isLong
+          ? updated.desired_stop_price > updated.stop_price + 1e-9
+          : updated.desired_stop_price < updated.stop_price - 1e-9);
+      if (
+        stopNeedsUpdate &&
+        now >= updated.next_update_at &&
+        !this.exchangeStopUpdatesInFlight.has(orderKey)
+      ) {
+        this.exchangeStopUpdatesInFlight.add(orderKey);
+        const requestPosition = {
+          ...updated,
+          next_update_at: now + 1_000,
+          updated_at: now
+        };
+        this.exchangeProtectiveStopCache.set(orderKey, requestPosition);
+        await this.modifyExchangeProtectiveStop(requestPosition);
+        continue;
+      }
+
+      const lastSnapshotAt = this.lastExchangeStopSnapshotAt.get(orderKey) ?? 0;
+      if (changed && now - lastSnapshotAt >= POSITION_SNAPSHOT_INTERVAL_MS) {
+        this.persistExchangeProtectiveStop(updated, now);
+      }
+    }
+  }
+
+  calculateExchangeProtectiveStop(position, ltp, strategy, candleStart, completedCandle) {
+    const isLong = position.trade_side === "long";
+    const previousBestPrice = position.best_price ?? position.entry_price;
+    const bestPrice = isLong
+      ? Math.max(previousBestPrice, ltp)
+      : Math.min(previousBestPrice, ltp);
+    const favorableMovePercent =
+      (bestPrice - position.entry_price) / position.entry_price * (isLong ? 100 : -100);
+    const usesCandleTrail = position.trail_type === "candle";
+    const breakEvenReached = !usesCandleTrail &&
+      strategy.breakEvenAtPercent !== null &&
+      favorableMovePercent + 1e-9 >= strategy.breakEvenAtPercent;
+    const trailingReached = favorableMovePercent + 1e-9 >= (
+      usesCandleTrail
+        ? strategy.candleTrailingStartAtPercent
+        : strategy.trailingStartAtPercent
+    );
+    let stopMode = position.stop_mode;
+    let desiredStopPrice = position.desired_stop_price ?? position.stop_price;
+    let trailStartedCandle = position.trail_started_candle;
+    let lastTrailCandleStart = position.last_trail_candle_start;
+
+    if (usesCandleTrail) {
+      if (stopMode !== "candle_trailing" && trailingReached) {
+        stopMode = "candle_trailing";
+        trailStartedCandle = candleStart;
+      } else if (position.stop_mode === "candle_trailing" && completedCandle) {
+        const updatedPosition = this.applyCompletedCandleToPosition({
+          ...position,
+          best_price: bestPrice,
+          stop_price: desiredStopPrice,
+          trail_started_candle: trailStartedCandle,
+          last_trail_candle_start: lastTrailCandleStart
+        }, completedCandle);
+        desiredStopPrice = updatedPosition.stop_price;
+        lastTrailCandleStart = updatedPosition.last_trail_candle_start;
+      }
+    } else {
+      if (stopMode === "initial" && breakEvenReached) {
+        stopMode = "breakeven";
+        desiredStopPrice = isLong
+          ? Math.max(desiredStopPrice, position.entry_price)
+          : Math.min(desiredStopPrice, position.entry_price);
+      }
+
+      if (trailingReached) {
+        stopMode = "trailing";
+        const trailDistance = strategy.trailingDistancePercent / 100;
+        const trailingStop = isLong
+          ? bestPrice * (1 - trailDistance)
+          : bestPrice * (1 + trailDistance);
+        desiredStopPrice = isLong
+          ? Math.max(desiredStopPrice, trailingStop)
+          : Math.min(desiredStopPrice, trailingStop);
+      }
+    }
+
+    return {
+      ...position,
+      best_price: bestPrice,
+      desired_stop_price: desiredStopPrice,
+      stop_mode: stopMode,
+      trail_started_candle: trailStartedCandle,
+      last_trail_candle_start: lastTrailCandleStart
+    };
+  }
+
+  async modifyExchangeProtectiveStop(position) {
+    const orderKey = String(position.entry_order_id);
+    try {
+      const recordFailure = error => {
+        const latestPosition = this.exchangeProtectiveStopCache.get(orderKey);
+        if (!latestPosition) return;
+        const now = Date.now();
+        const failedPosition = {
+          ...latestPosition,
+          next_update_at: now + 5_000,
+          last_stop_error: error,
+          updated_at: now
+        };
+        this.exchangeProtectiveStopCache.set(orderKey, failedPosition);
+        this.persistExchangeProtectiveStop(failedPosition, now);
+        console.error(
+          "Delta demo trailing stop update failed",
+          position.entry_order_id,
+          position.stop_order_id,
+          error
+        );
+      };
+
+      const latestPosition = this.exchangeProtectiveStopCache.get(orderKey);
+      if (!latestPosition) return;
+      const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+      if (!apiKey) {
+        recordFailure("Delta demo API key is not configured on this Worker");
+        return;
+      }
+
+      let upstream;
+      try {
+        upstream = await fetch(
+          `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(position.stop_order_id))}/stop-loss`,
+          {
+            method: "PUT",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+              "x-api-key": apiKey
+            },
+            body: JSON.stringify({
+              stop_limit_price: String(position.desired_stop_price),
+              size: position.size
+            })
+          }
+        );
+      } catch (requestError) {
+        recordFailure(requestError instanceof Error
+          ? requestError.message
+          : "Gateway request failed");
+        return;
+      }
+
+      let responseText;
+      try {
+        responseText = await upstream.text();
+      } catch (readError) {
+        recordFailure(readError instanceof Error
+          ? readError.message
+          : "Could not read gateway response");
+        return;
+      }
+      let responseBody;
+      try {
+        responseBody = JSON.parse(responseText);
+      } catch {
+        recordFailure("Stop-loss modification gateway returned invalid JSON");
+        return;
+      }
+      if (
+        !upstream.ok ||
+        responseBody?.success !== true ||
+        (responseBody?.source_order_id !== undefined &&
+          Number(responseBody.source_order_id) !== Number(position.entry_order_id))
+      ) {
+        recordFailure(typeof responseBody?.error === "string"
+          ? responseBody.error
+          : `Stop-loss modification returned HTTP ${upstream.status}`);
+        return;
+      }
+
+      const currentPosition = this.exchangeProtectiveStopCache.get(orderKey);
+      if (!currentPosition) return;
+      const resultStopOrderId = Number(responseBody?.result?.id);
+      const now = Date.now();
+      const updatedPosition = {
+        ...currentPosition,
+        stop_order_id: Number.isSafeInteger(resultStopOrderId) && resultStopOrderId > 0
+          ? resultStopOrderId
+          : currentPosition.stop_order_id,
+        stop_price: position.desired_stop_price,
+        next_update_at: now + 1_000,
+        last_stop_error: null,
+        updated_at: now
+      };
+      this.exchangeProtectiveStopCache.set(orderKey, updatedPosition);
+      this.persistExchangeProtectiveStop(updatedPosition, now);
+    } finally {
+      this.exchangeStopUpdatesInFlight.delete(orderKey);
+    }
+  }
+
+  persistExchangeProtectiveStop(position, now) {
+    this.sql.exec(
+      `UPDATE exchange_protective_stops
+       SET stop_order_id = ?, stop_price = ?, desired_stop_price = ?, best_price = ?,
+           stop_mode = ?, trail_type = ?, trail_started_candle = ?,
+           last_trail_candle_start = ?, next_update_at = ?, last_stop_error = ?,
+           updated_at = ?
+       WHERE entry_order_id = ? AND status = 'active'`,
+      position.stop_order_id,
+      position.stop_price,
+      position.desired_stop_price,
+      position.best_price,
+      position.stop_mode,
+      position.trail_type,
+      position.trail_started_candle,
+      position.last_trail_candle_start,
+      position.next_update_at,
+      position.last_stop_error,
+      now,
+      position.entry_order_id
+    );
+    this.lastExchangeStopSnapshotAt.set(String(position.entry_order_id), now);
   }
 
   managePaperStop(position, ltp, now, strategy, candleStart, completedCandle) {
