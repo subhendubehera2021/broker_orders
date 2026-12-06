@@ -53,7 +53,6 @@ function sendAuthentication(socket, apiKey, apiSecret) {
       signature
     }
   }));
-  console.log("Authentication request sent.");
 }
 
 async function main() {
@@ -63,17 +62,14 @@ async function main() {
     (await promptHidden("Delta Demo API secret (input hidden): ")).trim();
   if (!apiKey || !apiSecret) throw new Error("Both API key and secret are required.");
 
-  console.log(`Connecting to ${ENDPOINT}`);
   const socket = new WebSocket(ENDPOINT);
   let authenticated = false;
 
   process.once("SIGINT", () => {
-    console.log("\nClosing WebSocket…");
     socket.close(1000, "Test stopped");
   });
 
   socket.addEventListener("open", () => {
-    console.log("Connected. Enabling heartbeat.");
     socket.send(JSON.stringify({ type: "enable_heartbeat" }));
     sendAuthentication(socket, apiKey, apiSecret);
     apiKey = "";
@@ -83,19 +79,24 @@ async function main() {
     let message;
     try {
       message = JSON.parse(typeof event.data === "string" ? event.data : "");
-    } catch (error) {
-      console.error("Could not parse WebSocket message:", error.message);
+    } catch {
+      process.exitCode = 1;
+      socket.close();
       return;
     }
 
-    console.log(JSON.stringify(message, null, 2));
     if (message.type === "ping") {
       socket.send(JSON.stringify({ type: "pong" }));
       return;
     }
+    if (message.type === "orders") {
+      console.log(JSON.stringify(message, null, 2));
+      return;
+    }
     if (message.type !== "key-auth") return;
     if (message.success !== true) {
-      console.error("Authentication failed; check the Delta Demo API credentials.");
+      console.error(JSON.stringify(message, null, 2));
+      process.exitCode = 1;
       socket.close();
       return;
     }
@@ -110,22 +111,14 @@ async function main() {
         }))
       }
     }));
-    console.log("Subscribed to BTCUSD orders and positions.");
   });
   socket.addEventListener("error", () => {
-    console.error("WebSocket connection error.");
+    process.exitCode = 1;
+    socket.close();
   });
   socket.addEventListener("close", event => {
-    console.log(JSON.stringify({
-      code: event.code,
-      reason: event.reason,
-      wasClean: event.wasClean,
-      authenticated
-    }, null, 2));
+    if (!authenticated || event.code !== 1000) process.exitCode = 1;
   });
 }
 
-main().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+await main();
