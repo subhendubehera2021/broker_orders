@@ -372,6 +372,50 @@ export default {
       );
     }
 
+    if (url.pathname === "/api/webhooks/delta/order-updates") {
+      if (request.method !== "POST") {
+        return jsonResponse(
+          { error: "Method not allowed" },
+          405,
+          { allow: "POST" }
+        );
+      }
+
+      const expectedToken = env.DELTA_WS_RELAY_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Delta WebSocket relay token is not configured" }, 503);
+      }
+      const authorization = request.headers.get("authorization") ?? "";
+      const bearerToken = /^Bearer\s+(\S+)$/i.exec(authorization)?.[1] ?? "";
+      if (!constantTimeStringEquals(bearerToken, expectedToken)) {
+        return jsonResponse({ error: "Unauthorized" }, 401);
+      }
+      if (!request.headers.get("content-type")?.includes("application/json")) {
+        return jsonResponse({ error: "Expected application/json" }, 415);
+      }
+
+      const contentLength = Number(request.headers.get("content-length"));
+      if (Number.isFinite(contentLength) && contentLength > 65_536) {
+        return jsonResponse({ error: "Event payload is too large" }, 413);
+      }
+      const bodyText = await request.text();
+      if (new TextEncoder().encode(bodyText).byteLength > 65_536) {
+        return jsonResponse({ error: "Event payload is too large" }, 413);
+      }
+
+      let event;
+      try {
+        event = JSON.parse(bodyText);
+      } catch {
+        return jsonResponse({ error: "Expected a valid JSON event" }, 400);
+      }
+      if (!event || typeof event !== "object" || Array.isArray(event) || event.type !== "orders") {
+        return jsonResponse({ error: "Expected a Delta orders WebSocket event" }, 400);
+      }
+
+      return jsonResponse({ accepted: true }, 202);
+    }
+
     if (url.pathname === "/login") {
       const expectedToken = env.ADMIN_TOKEN?.trim();
       if (expectedToken && await adminSessionMatches(request, expectedToken)) {
