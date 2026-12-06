@@ -1079,7 +1079,7 @@ export class BtcLtpDurableObject {
 
     for (const order of orders) {
       const group = `${order.resolution}:${order.pivot_lookback}:${order.trade_side}`;
-      if (order.cancel_status === "success") continue;
+      if (order.cancel_status === "success" || order.cancel_status === "not_open") continue;
       if (order.cancel_status !== null) {
         blockedGroups.add(group);
         continue;
@@ -1158,7 +1158,7 @@ export class BtcLtpDurableObject {
           console.error("Delta demo cancellation record could not be finalized", attemptId);
           return false;
         }
-        return status === "success";
+        return status === "success" || status === "not_open";
       } catch (error) {
         console.error("Could not finalize Delta demo cancellation record", error);
         return false;
@@ -1221,6 +1221,18 @@ export class BtcLtpDurableObject {
         "Gateway returned a non-JSON response; cancellation outcome is unknown"
       );
       return false;
+    }
+
+    const alreadyNotOpen = upstream.status === 400 &&
+      typeof responseBody?.error === "string" &&
+      responseBody.error.includes("(open_order_not_found)");
+    if (alreadyNotOpen) {
+      return finalizeCancellation(
+        "not_open",
+        upstream.status,
+        responseText,
+        "Exchange reports the order is not open; proceeding with replacement"
+      );
     }
 
     const result = responseBody?.result;
