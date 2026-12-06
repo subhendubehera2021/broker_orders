@@ -71,6 +71,29 @@ describe("DeltaExchangeDemoClient", () => {
     );
   });
 
+  it("looks up an order by ID with the signed GET path and no request body", async () => {
+    let capturedUrl: string | undefined;
+    let capturedInit: RequestInit | undefined;
+    const response = { success: true, result: { id: 123, size: 2 } };
+    const client = new DeltaExchangeDemoClient(clientOptions, async (input, init) => {
+      capturedUrl = input.toString();
+      capturedInit = init;
+      return Response.json(response);
+    });
+
+    assert.deepEqual(await client.getOrder(123), response);
+    assert.equal(capturedUrl, "https://cdn-ind.testnet.deltaex.org/v2/orders/123");
+    assert.equal(capturedInit?.method, "GET");
+    assert.equal(capturedInit?.body, undefined);
+    const headers = new Headers(capturedInit?.headers);
+    assert.equal(
+      headers.get("signature"),
+      createHmac("sha256", clientOptions.apiSecret)
+        .update(`GET${headers.get("timestamp")}/v2/orders/123`)
+        .digest("hex"),
+    );
+  });
+
   it("signs modify and cancel requests with their HTTP method and exact payload", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const client = new DeltaExchangeDemoClient(clientOptions, async (input, init) => {

@@ -55,6 +55,7 @@ const orderResponseSchema = {
 };
 
 export interface DeltaExchangeDemoRouteClient {
+  getOrder?(orderId: number): Promise<Record<string, unknown>>;
   placeOrder(order: DeltaDemoCreateOrderInput): Promise<Record<string, unknown>>;
   createPositionBracket(
     order: DeltaDemoCreatePositionBracketInput,
@@ -140,6 +141,169 @@ export function registerDeltaExchangeDemoRoutes(
             error instanceof DeltaExchangeDemoError
               ? error.message
               : "Delta Exchange Demo order could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.post<{ Params: { orderId: string }; Body: { size: number; stop_limit_price: string } }>(
+    "/api/delta-demo/orders/:orderId/stop-loss",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Place a reduce-only stop-loss for an executed order",
+        description:
+          "Looks up the executed Demo order, verifies the requested quantity was filled, then places a reduce-only stop-limit order on the opposite side. stop_limit_price is used for both stop_price and limit_price.",
+        security: [{ AppApiKey: [] }],
+        params: {
+          type: "object",
+          required: ["orderId"],
+          additionalProperties: false,
+          properties: {
+            orderId: { type: "string", pattern: "^[1-9][0-9]{0,15}$" },
+          },
+        },
+        body: {
+          type: "object",
+          required: ["size", "stop_limit_price"],
+          additionalProperties: false,
+          properties: {
+            size: { type: "integer", minimum: 1 },
+            stop_limit_price: decimalString,
+          },
+        },
+        response: {
+          201: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          409: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+      if (!options.client.getOrder) {
+        return reply.code(503).send({ error: "Delta Exchange Demo order lookup is not configured" });
+      }
+
+      const orderId = Number(request.params.orderId);
+      if (!Number.isSafeInteger(orderId) || orderId < 1) {
+        return reply.code(400).send({ error: "orderId must be a positive safe integer" });
+      }
+
+      let lookup: Record<string, unknown>;
+      try {
+        lookup = await options.client.getOrder(orderId);
+      } catch (error) {
+        const statusCode =
+          error instanceof DeltaExchangeDemoError && error.statusCode === 404
+            ? 404
+            : deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError", orderId },
+          "Delta Exchange Demo source order lookup failed for stop-loss",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Could not look up the executed Delta Exchange Demo order",
+        });
+      }
+
+      const sourceOrder = isRecord(lookup.result) ? lookup.result : undefined;
+      if (!sourceOrder) {
+        request.log.error({ orderId }, "Delta order lookup returned no order result");
+        return reply.code(502).send({
+          error: "Delta Exchange Demo order lookup returned an invalid response",
+        });
+      }
+
+      const sourceOrderSize = integerValue(sourceOrder.size);
+      const sourceOrderUnfilledSize = integerValue(sourceOrder.unfilled_size);
+      if (
+        sourceOrderSize === undefined ||
+        sourceOrderUnfilledSize === undefined ||
+        sourceOrderSize < 1 ||
+        sourceOrderUnfilledSize < 0 ||
+        sourceOrderUnfilledSize > sourceOrderSize
+      ) {
+        request.log.error(
+          { orderId },
+          "Delta source order response did not contain valid size and unfilled_size values",
+        );
+        return reply.code(502).send({
+          error: "Delta Exchange Demo order response did not include valid fill details",
+        });
+      }
+
+      const filledSize = sourceOrderSize - sourceOrderUnfilledSize;
+      if (filledSize < request.body.size) {
+        return reply.code(409).send({
+          error: "Requested stop-loss quantity exceeds the source order's filled quantity",
+        });
+      }
+
+      const productId = integerValue(sourceOrder.product_id);
+      const entrySide = sourceOrder.side;
+      if (
+        productId === undefined ||
+        productId < 1 ||
+        (entrySide !== "buy" && entrySide !== "sell")
+      ) {
+        request.log.error({ orderId }, "Delta source order is missing product or side details");
+        return reply.code(502).send({
+          error: "Delta Exchange Demo order response did not include product and side details",
+        });
+      }
+
+      const stopLossOrder: DeltaDemoCreateOrderInput = {
+        product_id: productId,
+        ...(typeof sourceOrder.product_symbol === "string"
+          ? { product_symbol: sourceOrder.product_symbol }
+          : {}),
+        size: request.body.size,
+        side: entrySide === "buy" ? "sell" : "buy",
+        order_type: "limit_order",
+        stop_order_type: "stop_loss_order",
+        stop_price: request.body.stop_limit_price,
+        limit_price: request.body.stop_limit_price,
+        stop_trigger_method: "last_traded_price",
+        time_in_force: "gtc",
+        reduce_only: true,
+      };
+
+      try {
+        const response = await options.client.placeOrder(stopLossOrder);
+        return reply.code(201).send({
+          ...response,
+          source_order_id: orderId,
+        });
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError", orderId },
+          "Delta Exchange Demo stop-loss placement failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            statusCode >= 500
+              ? "Stop-loss placement outcome may be uncertain; check Delta before retrying"
+              : error instanceof DeltaExchangeDemoError
+                ? error.message
+                : "Delta Exchange Demo stop-loss could not be submitted",
         });
       }
     },
@@ -545,4 +709,20 @@ function deltaDemoRequestStatus(error: unknown): 400 | 401 | 429 | 502 | 503 | 5
   if (error.statusCode === 503) return 503;
   if (error.statusCode === 504) return 504;
   return 502;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function integerValue(value: unknown): number | undefined {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value)
+        ? Number(value)
+        : undefined;
+  return parsed !== undefined && Number.isSafeInteger(parsed) && parsed >= 0
+    ? parsed
+    : undefined;
 }

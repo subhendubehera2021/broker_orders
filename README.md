@@ -141,6 +141,8 @@ example, `/api/auth/login` is also available as
 - `POST /api/delta-demo/orders` — place a buy or sell order in Delta Exchange
   Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
   credentials configured server-side.
+- `POST /api/delta-demo/orders/{orderId}/stop-loss` — place a reduce-only
+  stop-limit order for an executed order.
 - `POST /api/delta-demo/orders/bracket` — place a BUY/SELL stop-limit entry
   with attached stop-loss and take-profit limit brackets.
 - `POST /api/delta-demo/positions/bracket` — attach paired stop-loss and
@@ -181,6 +183,25 @@ If the response is uncertain, check the Demo order book before submitting again.
 For modification or cancellation, use the `id` returned in Delta's order
 response and the matching `product_id`. A client order ID can also be used to
 cancel an order.
+
+To protect a filled order with a standalone SL, call
+`POST /api/delta-demo/orders/{orderId}/stop-loss`. The service looks up the
+source order to infer the product and closing side, checks that the requested
+quantity has filled, then submits a reduce-only stop-limit order. The
+`stop_limit_price` is used as both the trigger and limit price, with
+`last_traded_price` as the trigger method. This is one request to this app; it
+makes a signed order lookup followed by a signed order placement to Delta.
+Example for a filled BUY:
+
+```sh
+curl http://127.0.0.1:3000/api/delta-demo/orders/2181029800/stop-loss \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{"size":118,"stop_limit_price":"44800"}'
+```
+
+For a filled SELL the service submits the stop order on the BUY side. A
+stop-limit can remain unfilled if the market moves past its limit.
 
 The bracket entry endpoint accepts a stop-limit entry plus both SL and TP
 bracket prices. The entry's `stop_price`/`limit_price` are distinct from the

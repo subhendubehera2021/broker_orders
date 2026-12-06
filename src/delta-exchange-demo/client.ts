@@ -120,6 +120,18 @@ export class DeltaExchangeDemoClient {
     return this.submitOrderRequest("POST", order, "placement");
   }
 
+  async getOrder(orderId: number): Promise<Record<string, unknown>> {
+    if (!Number.isSafeInteger(orderId) || orderId < 1) {
+      throw new Error("Delta Demo order ID must be a positive safe integer");
+    }
+    return this.submitOrderRequest(
+      "GET",
+      undefined,
+      "lookup",
+      `${ORDERS_PATH}/${orderId}`,
+    );
+  }
+
   async modifyOrder(order: DeltaDemoModifyOrderInput): Promise<Record<string, unknown>> {
     return this.submitOrderRequest("PUT", order, "modification");
   }
@@ -141,13 +153,13 @@ export class DeltaExchangeDemoClient {
   }
 
   private async submitOrderRequest(
-    method: "POST" | "PUT" | "DELETE",
-    order: object,
+    method: "GET" | "POST" | "PUT" | "DELETE",
+    order: object | undefined,
     operation: string,
     path = ORDERS_PATH,
   ): Promise<Record<string, unknown>> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
-    const payload = JSON.stringify(order);
+    const payload = order ? JSON.stringify(order) : "";
     const signature = createHmac("sha256", this.options.apiSecret)
       .update(`${method}${timestamp}${path}${payload}`)
       .digest("hex");
@@ -164,7 +176,7 @@ export class DeltaExchangeDemoClient {
           timestamp,
           signature,
         },
-        body: payload,
+        ...(order ? { body: payload } : {}),
         signal: AbortSignal.timeout(this.options.requestTimeoutMs),
       });
     } catch (error) {

@@ -162,6 +162,130 @@ describe("Delta Exchange Demo order route", () => {
     assert.match(response.json().error, /credentials are not configured/);
   });
 
+  it("places a reduce-only SL for the filled quantity of an executed order", async () => {
+    let lookedUpOrderId: number | undefined;
+    const submittedOrders: DeltaDemoCreateOrderInput[] = [];
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async getOrder(orderId) {
+          lookedUpOrderId = orderId;
+          return {
+            success: true,
+            result: {
+              id: orderId,
+              product_id: 84,
+              product_symbol: "BTCUSD",
+              size: 118,
+              unfilled_size: 0,
+              side: orderId === 2181029800 ? "buy" : "sell",
+            },
+          };
+        },
+        async placeOrder(order) {
+          submittedOrders.push(order);
+          return { success: true, result: { id: 456 } };
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
+        async modifyBracketOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/orders/2181029800/stop-loss",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { size: 118, stop_limit_price: "44800" },
+    });
+
+    assert.equal(response.statusCode, 201);
+    assert.equal(lookedUpOrderId, 2181029800);
+    assert.equal(response.json().source_order_id, 2181029800);
+    assert.deepEqual(submittedOrders[0], {
+      product_id: 84,
+      product_symbol: "BTCUSD",
+      size: 118,
+      side: "sell",
+      order_type: "limit_order",
+      stop_order_type: "stop_loss_order",
+      stop_price: "44800",
+      limit_price: "44800",
+      stop_trigger_method: "last_traded_price",
+      time_in_force: "gtc",
+      reduce_only: true,
+    });
+
+    const shortPositionResponse = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/orders/2181029801/stop-loss",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { size: 15, stop_limit_price: "47000" },
+    });
+
+    assert.equal(shortPositionResponse.statusCode, 201);
+    assert.equal(submittedOrders[1]?.side, "buy");
+    assert.equal(submittedOrders[1]?.size, 15);
+  });
+
+  it("does not place an SL larger than the executed quantity", async () => {
+    let placeCalled = false;
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async getOrder(orderId) {
+          return {
+            success: true,
+            result: {
+              id: orderId,
+              product_id: 84,
+              size: 118,
+              unfilled_size: 3,
+              side: "buy",
+            },
+          };
+        },
+        async placeOrder() {
+          placeCalled = true;
+          return { success: true };
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
+        async modifyBracketOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/orders/123/stop-loss",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { size: 118, stop_limit_price: "44800" },
+    });
+
+    assert.equal(response.statusCode, 409);
+    assert.equal(placeCalled, false);
+  });
+
   it("modifies and cancels Delta Demo orders through the corresponding methods", async () => {
     let modifiedOrder: unknown;
     let cancelledOrder: unknown;
