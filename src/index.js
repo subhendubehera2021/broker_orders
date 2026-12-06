@@ -67,7 +67,8 @@ const ADMIN_API_PATHS = new Set([
   "/api/admin/tables",
   "/api/admin/table",
   "/api/admin/row",
-  "/api/runtime/control"
+  "/api/runtime/control",
+  "/api/paper/ws-connection"
 ]);
 
 function paperStrategyKey(strategy) {
@@ -374,7 +375,8 @@ export default {
     if (url.pathname === "/login") {
       const expectedToken = env.ADMIN_TOKEN?.trim();
       if (expectedToken && await adminSessionMatches(request, expectedToken)) {
-        return Response.redirect(new URL("/database", url), 302);
+        const destination = url.searchParams.get("next") === "/paper" ? "/paper" : "/database";
+        return Response.redirect(new URL(destination, url), 302);
       }
       return new Response(LOGIN_HTML, {
         headers: {
@@ -620,6 +622,7 @@ export class BtcLtpDurableObject {
     this.reconnectTimer = null;
     this.privateSocket = null;
     this.privateSocketStatus = "off";
+    this.temporaryPrivateCredentials = null;
     this.privateReconnectTimer = null;
     this.privateReconnectAttempts = 0;
     this.privateHeartbeatTimer = null;
@@ -726,6 +729,39 @@ export class BtcLtpDurableObject {
           : "off",
         orderUpdates: this.getPrivateWebSocketStatus()
       });
+    }
+
+    if (url.pathname === "/paper/ws-connection") {
+      if (request.method === "GET") {
+        await this.getEngineEnabled();
+        return jsonResponse(this.privateWebSocketConfiguration());
+      }
+      if (request.method === "POST") {
+        await this.getEngineEnabled();
+        let body;
+        try {
+          body = await request.json();
+        } catch {
+          return jsonResponse({ error: "Expected a JSON body" }, 400);
+        }
+        const apiKey = typeof body?.apiKey === "string" ? body.apiKey.trim() : "";
+        const apiSecret = typeof body?.apiSecret === "string" ? body.apiSecret.trim() : "";
+        if (!apiKey || !apiSecret || apiKey.length > 512 || apiSecret.length > 512) {
+          return jsonResponse({ error: "A valid API key and secret are required" }, 400);
+        }
+        this.setTemporaryPrivateCredentials(apiKey, apiSecret);
+        return jsonResponse(this.privateWebSocketConfiguration());
+      }
+      if (request.method === "DELETE") {
+        await this.getEngineEnabled();
+        this.setTemporaryPrivateCredentials(null);
+        return jsonResponse(this.privateWebSocketConfiguration());
+      }
+      return jsonResponse(
+        { error: "Method not allowed" },
+        405,
+        { allow: "GET, POST, DELETE" }
+      );
     }
 
     if (url.pathname === "/admin/tables") {
@@ -1649,12 +1685,58 @@ export class BtcLtpDurableObject {
     return this.engineEnabledPromise;
   }
 
-  getPrivateWebSocketStatus() {
-    if (!this.engineEnabled) return "off";
+  privateWebSocketCredentials() {
+    if (this.temporaryPrivateCredentials) {
+      return { ...this.temporaryPrivateCredentials, source: "temporary" };
+    }
+    const apiKey = this.env?.DELTA_DEMO_WS_API_KEY?.trim();
+    const apiSecret = this.env?.DELTA_DEMO_WS_API_SECRET?.trim();
+    return apiKey && apiSecret
+      ? { apiKey, apiSecret, source: "worker_secrets" }
+      : null;
+  }
+
+  privateWebSocketConfiguration() {
+    return {
+      status: this.getPrivateWebSocketStatus(),
+      credentialSource: this.privateWebSocketCredentials()?.source ?? "none",
+      paperEngineEnabled: this.engineEnabled
+    };
+  }
+
+  setTemporaryPrivateCredentials(credentials) {
+    this.temporaryPrivateCredentials = credentials;
+    this.privateCredentialsWarningLogged = false;
+    this.privateReconnectAttempts = 0;
+    if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
+    if (this.privateHeartbeatTimer) clearTimeout(this.privateHeartbeatTimer);
+    this.privateReconnectTimer = null;
+    this.privateHeartbeatTimer = null;
+    this.privateHeartbeatAt = 0;
+
+    const previousSocket = this.privateSocket;
+    this.privateSocket = null;
     if (
-      !this.env?.DELTA_DEMO_WS_API_KEY?.trim() ||
-      !this.env?.DELTA_DEMO_WS_API_SECRET?.trim()
-    ) return "not_configured";
+      previousSocket &&
+      (previousSocket.readyState === WebSocket.OPEN ||
+        previousSocket.readyState === WebSocket.CONNECTING)
+    ) {
+      try {
+        previousSocket.close(1000, "WebSocket credentials changed");
+      } catch (error) {
+        console.error("Could not close Delta private WebSocket after credential change", error);
+      }
+    }
+
+    this.setPrivateWebSocketStatus("off");
+    if (this.engineEnabled || this.temporaryPrivateCredentials) {
+      this.connectPrivateWebSocket();
+    }
+  }
+
+  getPrivateWebSocketStatus() {
+    if (!this.engineEnabled && !this.temporaryPrivateCredentials) return "off";
+    if (!this.privateWebSocketCredentials()) return "not_configured";
     return this.privateSocketStatus === "off" ? "connecting" : this.privateSocketStatus;
   }
 
@@ -1729,12 +1811,16 @@ export class BtcLtpDurableObject {
   async stopEngine() {
     if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
-    if (this.privateHeartbeatTimer) clearTimeout(this.privateHeartbeatTimer);
+    if (!this.temporaryPrivateCredentials) {
+      if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
+      if (this.privateHeartbeatTimer) clearTimeout(this.privateHeartbeatTimer);
+    }
     this.keepAliveTimer = null;
     this.reconnectTimer = null;
-    this.privateReconnectTimer = null;
-    this.privateHeartbeatTimer = null;
+    if (!this.temporaryPrivateCredentials) {
+      this.privateReconnectTimer = null;
+      this.privateHeartbeatTimer = null;
+    }
 
     const socket = this.socket;
     this.socket = null;
@@ -1749,24 +1835,26 @@ export class BtcLtpDurableObject {
       }
     }
 
-    const privateSocket = this.privateSocket;
-    if (privateSocket) {
-      this.broadcastPrivateWebSocketEvent("connection_stopped", {
-        reason: "Paper engine disabled"
-      });
-    }
-    this.privateSocket = null;
-    this.privateHeartbeatAt = 0;
-    this.setPrivateWebSocketStatus("off");
-    if (
-      privateSocket &&
-      (privateSocket.readyState === WebSocket.OPEN ||
-        privateSocket.readyState === WebSocket.CONNECTING)
-    ) {
-      try {
-        privateSocket.close(1000, "Paper engine disabled");
-      } catch (error) {
-        console.error("Could not close Delta private WebSocket after disabling engine", error);
+    if (!this.temporaryPrivateCredentials) {
+      const privateSocket = this.privateSocket;
+      if (privateSocket) {
+        this.broadcastPrivateWebSocketEvent("connection_stopped", {
+          reason: "Paper engine disabled"
+        });
+      }
+      this.privateSocket = null;
+      this.privateHeartbeatAt = 0;
+      this.setPrivateWebSocketStatus("off");
+      if (
+        privateSocket &&
+        (privateSocket.readyState === WebSocket.OPEN ||
+          privateSocket.readyState === WebSocket.CONNECTING)
+      ) {
+        try {
+          privateSocket.close(1000, "Paper engine disabled");
+        } catch (error) {
+          console.error("Could not close Delta private WebSocket after disabling engine", error);
+        }
       }
     }
 
@@ -1889,9 +1977,8 @@ export class BtcLtpDurableObject {
   }
 
   connectPrivateWebSocket() {
-    const apiKey = this.env?.DELTA_DEMO_WS_API_KEY?.trim();
-    const apiSecret = this.env?.DELTA_DEMO_WS_API_SECRET?.trim();
-    if (!apiKey || !apiSecret) {
+    const credentials = this.privateWebSocketCredentials();
+    if (!credentials) {
       this.setPrivateWebSocketStatus("not_configured");
       if (!this.privateCredentialsWarningLogged) {
         this.privateCredentialsWarningLogged = true;
@@ -1902,7 +1989,7 @@ export class BtcLtpDurableObject {
       return;
     }
     if (
-      !this.engineEnabled ||
+      (!this.engineEnabled && !this.temporaryPrivateCredentials) ||
       this.privateSocket?.readyState === WebSocket.OPEN ||
       this.privateSocket?.readyState === WebSocket.CONNECTING ||
       this.privateReconnectTimer
@@ -1931,7 +2018,11 @@ export class BtcLtpDurableObject {
             error: error instanceof Error ? error.message : String(error)
           });
         }
-        this.authenticatePrivateWebSocket(socket, apiKey, apiSecret).catch(error => {
+        this.authenticatePrivateWebSocket(
+          socket,
+          credentials.apiKey,
+          credentials.apiSecret
+        ).catch(error => {
           if (this.privateSocket !== socket) return;
           this.broadcastPrivateWebSocketEvent("authentication_error", {
             error: error instanceof Error ? error.message : String(error)
@@ -1975,7 +2066,7 @@ export class BtcLtpDurableObject {
     if (
       this.privateSocket !== socket ||
       socket.readyState !== WebSocket.OPEN ||
-      !this.engineEnabled
+      (!this.engineEnabled && !this.temporaryPrivateCredentials)
     ) return;
     socket.send(JSON.stringify({
       type: "key-auth",
@@ -2102,7 +2193,10 @@ export class BtcLtpDurableObject {
   }
 
   schedulePrivateWebSocketReconnect(delayMs = null) {
-    if (!this.engineEnabled || this.privateReconnectTimer) return;
+    if (
+      (!this.engineEnabled && !this.temporaryPrivateCredentials) ||
+      this.privateReconnectTimer
+    ) return;
     if (this.privateHeartbeatTimer) clearTimeout(this.privateHeartbeatTimer);
     this.privateHeartbeatTimer = null;
     this.privateHeartbeatAt = 0;
@@ -3813,6 +3907,12 @@ const PAPER_HTML = `<!doctype html>
     .label { color: #a9bdd3; font-size: 12px; }
     .value { margin-top: 8px; font-size: 22px; font-variant-numeric: tabular-nums; }
     .section { margin-top: 28px; }
+    .credential-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; align-items: end; }
+    .credential-form label { display: grid; gap: 7px; color: #a9bdd3; font-size: 13px; }
+    .credential-form input { width: 100%; padding: 10px 12px; border: 1px solid #ffffff30; border-radius: 8px; background: #080d14; color: #eef6ff; font: inherit; }
+    .credential-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .credential-note { margin: 12px 0 0; color: #87a4c2; font-size: 13px; line-height: 1.5; }
+    #ws-connection-message { min-height: 1.4em; color: #f5d38b; }
     .table-wrap { overflow: auto; border: 1px solid #ffffff18; border-radius: 10px; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
     th, td { padding: 10px 12px; border-bottom: 1px solid #ffffff12; text-align: left; }
@@ -3856,6 +3956,28 @@ const PAPER_HTML = `<!doctype html>
       P&amp;L is gross and excludes fees, funding, and slippage.
     </div>
     <div id="error" role="status" aria-live="polite"></div>
+    <section id="ws-credentials-section" class="section" hidden>
+      <h2>Delta Demo private WebSocket</h2>
+      <p class="credential-note">Connection: <strong id="ws-connection-status">Checking…</strong> · Credentials: <strong id="ws-credential-source">—</strong></p>
+      <form id="ws-credentials-form" class="credential-form">
+        <label>API key
+          <input id="ws-api-key" type="password" maxlength="512" autocomplete="off" spellcheck="false" required disabled>
+        </label>
+        <label>API secret
+          <input id="ws-api-secret" type="password" maxlength="512" autocomplete="off" spellcheck="false" required disabled>
+        </label>
+        <div class="credential-actions">
+          <button id="ws-connect" type="submit" disabled>Connect WebSocket</button>
+          <button id="ws-clear" type="button" hidden disabled>Clear temporary credentials</button>
+        </div>
+      </form>
+      <p id="ws-connection-message" role="status" aria-live="polite"></p>
+      <p class="credential-note">Credentials are held in server memory only, not saved to SQLite or browser storage, and are lost if the Durable Object restarts. Connecting here does not start the paper engine or place orders.</p>
+    </section>
+    <div id="ws-admin-required" class="notice" hidden>
+      Sign in to manage the private WebSocket credentials.
+      <a href="/login?next=%2Fpaper">Admin sign in</a>
+    </div>
     <section class="cards" aria-label="Paper trading summary">
       <div class="card"><div class="label">BTCUSD LTP</div><div class="value" id="ltp">Connecting…</div></div>
       <div class="card"><div class="label">Feed</div><div class="value" id="feed">Connecting…</div></div>
@@ -3901,8 +4023,117 @@ const PAPER_HTML = `<!doctype html>
     const formatTime = value => value == null ? "—" : new Date(Number(value)).toLocaleString();
     const setText = (selector, value) => { document.querySelector(selector).textContent = value; };
     const refreshButton = document.querySelector("#refresh");
+    const wsCredentialsSection = document.querySelector("#ws-credentials-section");
+    const wsAdminRequired = document.querySelector("#ws-admin-required");
+    const wsCredentialsForm = document.querySelector("#ws-credentials-form");
+    const wsApiKey = document.querySelector("#ws-api-key");
+    const wsApiSecret = document.querySelector("#ws-api-secret");
+    const wsConnectButton = document.querySelector("#ws-connect");
+    const wsClearButton = document.querySelector("#ws-clear");
+    const wsConnectionMessage = document.querySelector("#ws-connection-message");
     let refreshInProgress = false;
     let refreshQueued = false;
+    let wsConfigPollTimer = null;
+
+    function setWebSocketControlsEnabled(enabled) {
+      wsApiKey.disabled = !enabled;
+      wsApiSecret.disabled = !enabled;
+      wsConnectButton.disabled = !enabled;
+      wsClearButton.disabled = !enabled;
+    }
+
+    async function loadPrivateWebSocketConfiguration() {
+      try {
+        const response = await fetch("/api/paper/ws-connection", {
+          cache: "no-store",
+          credentials: "same-origin"
+        });
+        const result = await response.json();
+        if (response.status === 401) {
+          if (wsConfigPollTimer) clearInterval(wsConfigPollTimer);
+          wsConfigPollTimer = null;
+          setWebSocketControlsEnabled(false);
+          wsCredentialsSection.hidden = true;
+          wsAdminRequired.hidden = false;
+          return;
+        }
+        if (!response.ok) throw new Error(result.error || "Could not load WebSocket settings");
+        wsAdminRequired.hidden = true;
+        wsCredentialsSection.hidden = false;
+        setWebSocketControlsEnabled(true);
+        setText("#ws-connection-status", result.status.replaceAll("_", " "));
+        setText("#ws-credential-source", result.credentialSource === "temporary"
+          ? "temporary server memory"
+          : result.credentialSource === "worker_secrets"
+            ? "Worker secrets"
+            : "not configured");
+        wsClearButton.hidden = result.credentialSource !== "temporary";
+        if (!wsConfigPollTimer) {
+          wsConfigPollTimer = setInterval(loadPrivateWebSocketConfiguration, 5_000);
+        }
+      } catch (error) {
+        document.querySelector("#error").textContent = error.message;
+      }
+    }
+
+    wsCredentialsForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      wsConnectionMessage.textContent = "";
+      let apiKey = wsApiKey.value.trim();
+      let apiSecret = wsApiSecret.value.trim();
+      wsApiKey.value = "";
+      wsApiSecret.value = "";
+      wsConnectButton.disabled = true;
+      try {
+        const response = await fetch("/api/paper/ws-connection", {
+          method: "POST",
+          cache: "no-store",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ apiKey, apiSecret })
+        });
+        const result = await response.json();
+        if (response.status === 401) {
+          setWebSocketControlsEnabled(false);
+          wsAdminRequired.hidden = false;
+          wsCredentialsSection.hidden = true;
+          throw new Error("Please sign in again before connecting.");
+        }
+        if (!response.ok) throw new Error(result.error || "Could not connect WebSocket");
+        wsConnectionMessage.textContent = "Connection started. Check the status above or the Order updates page.";
+        await loadPrivateWebSocketConfiguration();
+      } catch (error) {
+        wsConnectionMessage.textContent = error.message;
+      } finally {
+        apiKey = "";
+        apiSecret = "";
+        wsApiKey.value = "";
+        wsApiSecret.value = "";
+        setWebSocketControlsEnabled(!wsCredentialsSection.hidden);
+      }
+    });
+
+    wsClearButton.addEventListener("click", async () => {
+      wsClearButton.disabled = true;
+      wsConnectionMessage.textContent = "";
+      try {
+        const response = await fetch("/api/paper/ws-connection", {
+          method: "DELETE",
+          cache: "no-store",
+          credentials: "same-origin"
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Could not clear temporary credentials");
+        wsConnectionMessage.textContent = "Temporary credentials cleared.";
+        await loadPrivateWebSocketConfiguration();
+      } catch (error) {
+        wsConnectionMessage.textContent = error.message;
+      } finally {
+        setWebSocketControlsEnabled(!wsCredentialsSection.hidden);
+      }
+    });
+
+    loadPrivateWebSocketConfiguration();
 
     function renderRows(selector, emptySelector, rows, columns, emptyMessage) {
       const body = document.querySelector(selector);
@@ -4106,7 +4337,10 @@ const LOGIN_HTML = `<!doctype html>
         const result = await response.json();
         password.value = "";
         if (!response.ok) throw new Error(result.error || "Login failed");
-        location.replace("/database");
+        const destination = new URLSearchParams(location.search).get("next") === "/paper"
+          ? "/paper"
+          : "/database";
+        location.replace(destination);
       } catch (loginError) {
         error.textContent = loginError.message;
       } finally {
