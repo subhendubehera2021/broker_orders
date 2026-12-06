@@ -7,6 +7,7 @@ const DELTA_DEMO_ORDER_API = "https://trade.brinto.in/api/delta-demo/orders";
 const DELTA_DEMO_PRODUCT_ID = 84;
 const DELTA_DEMO_MAX_ORDER_SIZE = 118;
 const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
+const CROSSED_STOP_REBASE_BUFFER_PERCENT = 0.02;
 const PAPER_CONFIG = Object.freeze({
   positionSizeBtc: 0.118,
   contractSizeBtc: 0.001,
@@ -28,7 +29,10 @@ const PAPER_STRATEGIES = Object.freeze([
     breakEvenAtPercent: null,
     trailingStartAtPercent: 0.2,
     trailingDistancePercent: 0.2,
+    candleBreakevenAtPercent: 0.2,
     candleTrailingStartAtPercent: 0.4,
+    candleProfitLockAtPercent: 1,
+    candleProfitLockToPercent: 0.85,
     maxInitialStopLossPercent: 0.2
   })
 ]);
@@ -36,7 +40,10 @@ const LEGACY_PAPER_STRATEGIES = Object.freeze([
   Object.freeze({
     ...PAPER_STRATEGIES[1],
     pivotLookback: 7,
+    candleBreakevenAtPercent: undefined,
     candleTrailingStartAtPercent: undefined,
+    candleProfitLockAtPercent: undefined,
+    candleProfitLockToPercent: undefined,
     maxInitialStopLossPercent: undefined
   })
 ]);
@@ -301,6 +308,69 @@ export function calculateInitialExchangeStopPrice(
   return isLong
     ? Math.min(stopPrice, minimumDistanceStop)
     : Math.max(stopPrice, minimumDistanceStop);
+}
+
+export function calculateExchangeStopUpdatePrice(
+  desiredStopPrice,
+  activeStopPrice,
+  currentPrice,
+  isLong
+) {
+  if (
+    !Number.isFinite(desiredStopPrice) ||
+    !Number.isFinite(currentPrice) ||
+    currentPrice <= 0
+  ) {
+    return null;
+  }
+
+  const crossed = isLong
+    ? currentPrice <= desiredStopPrice
+    : currentPrice >= desiredStopPrice;
+  if (!crossed) {
+    return { stopPrice: desiredStopPrice, rebased: false };
+  }
+
+  const rebasedStopPrice = currentPrice * (
+    isLong
+      ? 1 - CROSSED_STOP_REBASE_BUFFER_PERCENT / 100
+      : 1 + CROSSED_STOP_REBASE_BUFFER_PERCENT / 100
+  );
+  const stillTighter = !Number.isFinite(activeStopPrice) || (
+    isLong
+      ? rebasedStopPrice > activeStopPrice + 1e-9
+      : rebasedStopPrice < activeStopPrice - 1e-9
+  );
+  if (!stillTighter) return null;
+
+  return { stopPrice: rebasedStopPrice, rebased: true };
+}
+
+export function applyCandleProfitLock(
+  stopPrice,
+  entryPrice,
+  favorableMovePercent,
+  isLong,
+  lockAtPercent,
+  lockToPercent
+) {
+  if (
+    !Number.isFinite(stopPrice) ||
+    !Number.isFinite(entryPrice) ||
+    !Number.isFinite(favorableMovePercent) ||
+    !Number.isFinite(lockAtPercent) ||
+    !Number.isFinite(lockToPercent) ||
+    favorableMovePercent + 1e-9 < lockAtPercent
+  ) {
+    return stopPrice;
+  }
+
+  const lockStopPrice = entryPrice * (
+    1 + (isLong ? 1 : -1) * lockToPercent / 100
+  );
+  return isLong
+    ? Math.max(stopPrice, lockStopPrice)
+    : Math.min(stopPrice, lockStopPrice);
 }
 
 function paperOrderToDeltaDemoOrder(order) {
@@ -3235,12 +3305,18 @@ export class BtcLtpDurableObject {
         ? strategy.candleTrailingStartAtPercent
         : strategy.trailingStartAtPercent
     );
+    const candleBreakevenReached = usesCandleTrail &&
+      strategy.candleBreakevenAtPercent !== undefined &&
+      favorableMovePercent + 1e-9 >= strategy.candleBreakevenAtPercent;
     let stopMode = position.stop_mode;
     let desiredStopPrice = position.desired_stop_price ?? position.stop_price;
     let trailStartedCandle = position.trail_started_candle;
     let lastTrailCandleStart = position.last_trail_candle_start;
 
     if (usesCandleTrail) {
+      if (stopMode === "initial" && candleBreakevenReached) {
+        stopMode = "breakeven";
+      }
       if (stopMode !== "candle_trailing" && trailingReached) {
         stopMode = "candle_trailing";
         trailStartedCandle = candleStart;
@@ -3275,6 +3351,23 @@ export class BtcLtpDurableObject {
       }
     }
 
+    desiredStopPrice = applyCandleProfitLock(
+      desiredStopPrice,
+      position.entry_price,
+      favorableMovePercent,
+      isLong,
+      strategy.candleBreakevenAtPercent,
+      0
+    );
+    desiredStopPrice = applyCandleProfitLock(
+      desiredStopPrice,
+      position.entry_price,
+      favorableMovePercent,
+      isLong,
+      strategy.candleProfitLockAtPercent,
+      strategy.candleProfitLockToPercent
+    );
+
     return {
       ...position,
       best_price: bestPrice,
@@ -3308,18 +3401,50 @@ export class BtcLtpDurableObject {
         );
       };
 
-      const latestPosition = this.exchangeProtectiveStopCache.get(orderKey);
-      if (!latestPosition) return;
       const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
       if (!apiKey) {
         recordFailure("Delta demo API key is not configured on this Worker");
         return;
       }
 
+      const currentPosition = this.exchangeProtectiveStopCache.get(orderKey);
+      if (!currentPosition) return;
+      const currentPrice = numberOrNull(this.latest?.ltp);
+      const stopUpdate = calculateExchangeStopUpdatePrice(
+        currentPosition.desired_stop_price,
+        currentPosition.stop_price,
+        currentPrice,
+        currentPosition.trade_side === "long"
+      );
+      if (!stopUpdate) {
+        recordFailure(
+          currentPrice === null
+            ? "Cannot validate trailing stop without a current BTCUSD price"
+            : "Crossed trailing stop cannot be rebased without loosening the active stop"
+        );
+        return;
+      }
+
+      const updatePosition = {
+        ...currentPosition,
+        desired_stop_price: stopUpdate.stopPrice
+      };
+      if (stopUpdate.rebased) {
+        this.exchangeProtectiveStopCache.set(orderKey, updatePosition);
+        console.warn(
+          "Rebased crossed Delta demo trailing stop",
+          position.entry_order_id,
+          position.stop_order_id,
+          currentPrice,
+          currentPosition.desired_stop_price,
+          stopUpdate.stopPrice
+        );
+      }
+
       let upstream;
       try {
         upstream = await fetch(
-          `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(position.stop_order_id))}/stop-loss`,
+          `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
           {
             method: "PUT",
             headers: {
@@ -3328,8 +3453,8 @@ export class BtcLtpDurableObject {
               "x-api-key": apiKey
             },
             body: JSON.stringify({
-              stop_limit_price: String(position.desired_stop_price),
-              size: position.size
+              stop_limit_price: String(updatePosition.desired_stop_price),
+              size: updatePosition.size
             })
           }
         );
@@ -3368,16 +3493,16 @@ export class BtcLtpDurableObject {
         return;
       }
 
-      const currentPosition = this.exchangeProtectiveStopCache.get(orderKey);
-      if (!currentPosition) return;
+      const latestPosition = this.exchangeProtectiveStopCache.get(orderKey);
+      if (!latestPosition) return;
       const resultStopOrderId = Number(responseBody?.result?.id);
       const now = Date.now();
       const updatedPosition = {
-        ...currentPosition,
+        ...latestPosition,
         stop_order_id: Number.isSafeInteger(resultStopOrderId) && resultStopOrderId > 0
           ? resultStopOrderId
-          : currentPosition.stop_order_id,
-        stop_price: position.desired_stop_price,
+          : latestPosition.stop_order_id,
+        stop_price: updatePosition.desired_stop_price,
         next_update_at: now + 1_000,
         last_stop_error: null,
         updated_at: now
@@ -3430,6 +3555,9 @@ export class BtcLtpDurableObject {
         ? strategy.candleTrailingStartAtPercent
         : strategy.trailingStartAtPercent
     );
+    const candleBreakevenReached = usesCandleTrail &&
+      strategy.candleBreakevenAtPercent !== undefined &&
+      favorableMovePercent + 1e-9 >= strategy.candleBreakevenAtPercent;
     const previousMode = position.stop_mode;
     let stopMode = previousMode;
     let stopPrice = position.stop_price;
@@ -3437,6 +3565,9 @@ export class BtcLtpDurableObject {
     let lastTrailCandleStart = position.last_trail_candle_start;
 
     if (usesCandleTrail) {
+      if (stopMode === "initial" && candleBreakevenReached) {
+        stopMode = "breakeven";
+      }
       if (stopMode !== "candle_trailing" && trailingReached) {
         stopMode = "candle_trailing";
         trailStartedCandle = candleStart;
@@ -3471,6 +3602,23 @@ export class BtcLtpDurableObject {
       }
     }
 
+    stopPrice = applyCandleProfitLock(
+      stopPrice,
+      position.entry_price,
+      favorableMovePercent,
+      isLong,
+      strategy.candleBreakevenAtPercent,
+      0
+    );
+    stopPrice = applyCandleProfitLock(
+      stopPrice,
+      position.entry_price,
+      favorableMovePercent,
+      isLong,
+      strategy.candleProfitLockAtPercent,
+      strategy.candleProfitLockToPercent
+    );
+
     const bestChanged = bestPrice !== position.best_price;
     const stopChanged = stopPrice !== position.stop_price;
     const modeChanged = stopMode !== previousMode;
@@ -3490,13 +3638,27 @@ export class BtcLtpDurableObject {
     if (modeChanged) {
       this.state.storage.transactionSync(() => {
         this.persistPositionSnapshot(managedPosition, now);
-        if (usesCandleTrail && modeChanged) {
+        if (
+          usesCandleTrail &&
+          previousMode === "initial" &&
+          candleBreakevenReached
+        ) {
+          this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
+            stopPrice: position.entry_price,
+            bestPrice
+          }, now);
+        }
+        if (
+          usesCandleTrail &&
+          stopMode === "candle_trailing" &&
+          previousMode !== "candle_trailing"
+        ) {
           this.recordPaperEvent("trailing_activated", position.level_key, position.id, {
             trailingStartAtPercent: strategy.candleTrailingStartAtPercent,
             trailingMode: "completed_1m_candle",
             candleStart
           }, now);
-        } else if (previousMode === "initial" && breakEvenReached) {
+        } else if (!usesCandleTrail && previousMode === "initial" && breakEvenReached) {
           this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
             stopPrice: position.entry_price,
             bestPrice
@@ -3523,7 +3685,8 @@ export class BtcLtpDurableObject {
     const grossPnlUsd = (exitPrice - position.entry_price) *
       position.quantity_btc * direction;
     const outcome = grossPnlUsd < 0 ? "loss" : grossPnlUsd > 0 ? "profit" : "breakeven";
-    const exitReason = position.stop_mode === "trailing"
+    const exitReason = position.stop_mode === "trailing" ||
+      position.stop_mode === "candle_trailing"
       ? "trailing_stop"
       : position.stop_mode === "breakeven"
         ? "breakeven_stop"
