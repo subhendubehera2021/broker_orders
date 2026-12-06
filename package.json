@@ -6,6 +6,7 @@
   "scripts": {
     "build": "wrangler deploy --dry-run",
     "dev": "wrangler dev",
+    "local": "wrangler dev --local",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
