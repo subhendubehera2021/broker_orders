@@ -13,6 +13,8 @@ async function forwardOrderUpdate(message, token) {
     },
     body: JSON.stringify(message)
   });
+  const responseBody = await response.text();
+  console.log(`Order webhook response (HTTP ${response.status}):`, responseBody);
 
   if (!response.ok) {
     console.error(`Order webhook request failed: HTTP ${response.status}`);
