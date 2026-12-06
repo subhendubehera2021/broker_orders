@@ -258,6 +258,8 @@ const loginPageTemplate = `<!doctype html>
       <footer>
         <span>For your personal Kotak Neo account</span>
         <span>
+          <a href="/runtime-status">Runtime status</a>
+          &nbsp;·&nbsp;
           <a href="/docs/">API documentation</a>
         </span>
       </footer>

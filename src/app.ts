@@ -19,6 +19,10 @@ import {
   type DeltaExchangeDemoRouteClient,
 } from "./delta-exchange-demo/routes.js";
 import { renderLoginPage } from "./login-page.js";
+import {
+  RUNTIME_STATUS_APIS,
+  renderRuntimeStatusPage,
+} from "./runtime-status-page.js";
 
 interface AppOptions {
   config: AppConfig;
@@ -26,6 +30,7 @@ interface AppOptions {
   paytmMoneyClient?: PaytmMoneyRouteClient;
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
+  runtimeStatusFetch?: typeof fetch;
 }
 
 export function buildApp({
@@ -34,6 +39,7 @@ export function buildApp({
   paytmMoneyClient,
   deltaExchangeDemoClient,
   optionChainCsvLoader,
+  runtimeStatusFetch = fetch,
 }: AppOptions): FastifyInstance {
   const app = Fastify({
     bodyLimit: 1024,
@@ -77,6 +83,13 @@ export function buildApp({
       .send(renderLoginPage(config.kotakNeo));
   });
 
+  app.get("/runtime-status", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "no-store")
+      .type("text/html; charset=utf-8")
+      .send(renderRuntimeStatusPage());
+  });
+
   app.register(async (api) => {
     await api.register(swagger, openapiOptions);
     await api.register(swaggerUi, {
@@ -100,6 +113,41 @@ export function buildApp({
       },
       async () => ({ status: "ok" }),
     );
+
+    api.get("/api/runtime/statuses", async (_request, reply) => {
+      const statuses = await Promise.all(
+        RUNTIME_STATUS_APIS.map(async (service) => {
+          try {
+            const response = await runtimeStatusFetch(service.url, {
+              headers: { Accept: "application/json" },
+              signal: AbortSignal.timeout(5_000),
+            });
+            if (!response.ok) {
+              return {
+                ...service,
+                available: false,
+                error: `HTTP ${response.status}`,
+              };
+            }
+
+            const status: unknown = await response.json();
+            if (typeof status !== "object" || status === null || Array.isArray(status)) {
+              return { ...service, available: false, error: "Invalid status response" };
+            }
+            return { ...service, available: true, status };
+          } catch (error) {
+            const message =
+              error instanceof Error && error.name === "TimeoutError"
+                ? "Request timed out"
+                : error instanceof SyntaxError
+                  ? "Invalid JSON response"
+                  : "Request failed";
+            return { ...service, available: false, error: message };
+          }
+        }),
+      );
+      return reply.header("Cache-Control", "no-store").send({ statuses });
+    });
 
     registerKotakNeoRoutes(api, {
       config,

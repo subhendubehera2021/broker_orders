@@ -65,6 +65,95 @@ describe("app routes", () => {
     assert.match(response.body, /value="TESTUCC" readonly/);
     assert.match(response.body, /href="\/docs\/">Open API Documentation/);
     assert.match(response.body, /fetch\("\/api\/auth\/login"/);
+    assert.match(response.body, /href="\/runtime-status">Runtime status/);
+  });
+
+  it("serves the runtime status dashboard without caching it", async () => {
+    const app = buildApp({ config });
+    apps.push(app);
+
+    const response = await app.inject("/runtime-status");
+
+    assert.equal(response.statusCode, 200);
+    assert.match(String(response.headers["content-type"] ?? ""), /text\/html/);
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.match(response.body, /Runtime status/);
+    assert.match(response.body, /fetch\("\/api\/runtime\/statuses"/);
+    assert.match(response.body, /fetch\(service\.controlUrl/);
+    assert.match(response.body, /https:\/\/btc-trades\.ssinvestmentisland\.workers\.dev\/api\/runtime\/control/);
+    assert.match(response.body, /https:\/\/broker-orders\.subhendubehera-tech\.workers\.dev\/api\/runtime\/control/);
+    assert.match(response.body, /body: JSON\.stringify\(\{ enabled \}\)/);
+    assert.match(response.body, /credentials: "include"/);
+    assert.match(response.body, /allow this page’s origin and session credentials via CORS/);
+    assert.match(response.body, /console\.error\("Runtime control request failed"/);
+    assert.match(response.body, /window\.confirm/);
+    assert.match(response.body, /orderUpdates/);
+    assert.doesNotMatch(response.body, /x-api-key|control-key/);
+    assert.doesNotMatch(response.body, /setInterval/);
+  });
+
+  it("aggregates status requests through the app and reports unavailable services", async () => {
+    const requestedUrls: string[] = [];
+    const app = buildApp({
+      config,
+      runtimeStatusFetch: async (input) => {
+        requestedUrls.push(String(input));
+        if (String(input).includes("btc-trades")) {
+          return new Response(
+            JSON.stringify({
+              enabled: true,
+              feed: "connected",
+              orderUpdates: "reconnecting",
+              ltp: 46336.5,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        }
+        return new Response("Unavailable", { status: 503 });
+      },
+    });
+    apps.push(app);
+
+    const response = await app.inject("/api/runtime/statuses");
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers["cache-control"], "no-store");
+    assert.deepEqual(requestedUrls, [
+      "https://btc-trades.ssinvestmentisland.workers.dev/api/runtime/status",
+      "https://broker-orders.subhendubehera-tech.workers.dev/api/runtime/status",
+    ]);
+    assert.deepEqual(
+      response.json().statuses.map(
+        ({ name, available, error, status }: {
+          name: string;
+          available: boolean;
+          error?: string;
+          status?: unknown;
+        }) => ({
+          name,
+          available,
+          ...(error ? { error } : {}),
+          ...(status ? { status } : {}),
+        }),
+      ),
+      [
+        {
+          name: "BTC Trades",
+          available: true,
+          status: {
+            enabled: true,
+            feed: "connected",
+            orderUpdates: "reconnecting",
+            ltp: 46336.5,
+          },
+        },
+        {
+          name: "Broker Orders",
+          available: false,
+          error: "HTTP 503",
+        },
+      ],
+    );
   });
 
   it("serves Swagger UI and OpenAPI document", async () => {
