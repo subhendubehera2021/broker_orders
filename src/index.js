@@ -54,7 +54,13 @@ const ADMIN_TABLES = Object.freeze({
   paper_orders: Object.freeze({ primaryKey: "id", keyType: "string", label: "Orders" }),
   paper_positions: Object.freeze({ primaryKey: "id", keyType: "string", label: "Positions" }),
   paper_trades: Object.freeze({ primaryKey: "id", keyType: "string", label: "Trades" }),
-  paper_events: Object.freeze({ primaryKey: "id", keyType: "number", label: "Events" })
+  paper_events: Object.freeze({ primaryKey: "id", keyType: "number", label: "Events" }),
+  exchange_order_attempts: Object.freeze({
+    primaryKey: "id",
+    keyType: "string",
+    label: "Demo order attempts",
+    orderBy: "created_at"
+  })
 });
 const ADMIN_API_PATHS = new Set([
   "/api/admin/tables",
@@ -234,6 +240,26 @@ function validateDeltaDemoOrder(body) {
   };
 }
 
+async function storeExchangeOrderAttempt(stub, origin, method, attempt) {
+  const response = await stub.fetch(
+    new Request(origin + "/exchange-order-attempt", {
+      method,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(attempt)
+    })
+  );
+  if (!response.ok) {
+    throw new Error(`Order attempt log request failed with HTTP ${response.status}`);
+  }
+}
+
+function exchangeOrderResponse(value, status, attemptId, logStatus) {
+  return jsonResponse(value, status, {
+    "x-order-attempt-id": attemptId,
+    "x-order-log-status": logStatus
+  });
+}
+
 function adminSessionCookie(value, request, maxAge) {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
   return `${ADMIN_SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}${secure}`;
@@ -301,10 +327,6 @@ export default {
       if (!request.headers.get("content-type")?.includes("application/json")) {
         return jsonResponse({ error: "Expected application/json" }, 415);
       }
-      const apiKey = env.DELTA_DEMO_API_KEY?.trim();
-      if (!apiKey) {
-        return jsonResponse({ error: "Delta demo API key is not configured on this Worker" }, 503);
-      }
       let body;
       try {
         body = await request.json();
@@ -314,6 +336,51 @@ export default {
       const validation = validateDeltaDemoOrder(body);
       if (!validation.order) {
         return jsonResponse({ error: validation.error }, 400);
+      }
+
+      const attemptId = crypto.randomUUID();
+      const orderStore = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      try {
+        await storeExchangeOrderAttempt(orderStore, url.origin, "POST", {
+          id: attemptId,
+          order: validation.order
+        });
+      } catch (error) {
+        console.error("Could not create Delta demo order attempt record", error);
+        return jsonResponse(
+          { error: "Could not record the order attempt; no order was sent" },
+          503
+        );
+      }
+
+      let logStatus = "saved";
+      const finalizeAttempt = async result => {
+        try {
+          await storeExchangeOrderAttempt(orderStore, url.origin, "PATCH", {
+            id: attemptId,
+            ...result
+          });
+        } catch (error) {
+          logStatus = "incomplete";
+          console.error("Could not finalize Delta demo order attempt record", error);
+        }
+      };
+
+      const apiKey = env.DELTA_DEMO_API_KEY?.trim();
+      if (!apiKey) {
+        const error = "Delta demo API key is not configured on this Worker";
+        await finalizeAttempt({
+          status: "error",
+          http_status: null,
+          response_payload: null,
+          error_message: error
+        });
+        return exchangeOrderResponse(
+          { error, attemptId },
+          503,
+          attemptId,
+          logStatus
+        );
       }
 
       let upstream;
@@ -329,25 +396,77 @@ export default {
         });
       } catch (error) {
         console.error("Delta demo order placement request failed", error);
-        return jsonResponse({ error: "Unable to reach the Delta demo order gateway" }, 502);
+        await finalizeAttempt({
+          status: "unknown",
+          http_status: null,
+          response_payload: null,
+          error_message: error instanceof Error ? error.message : "Gateway request failed"
+        });
+        return exchangeOrderResponse(
+          { error: "Gateway request failed; order outcome may be unknown", attemptId },
+          502,
+          attemptId,
+          logStatus
+        );
+      }
+
+      let responseText;
+      try {
+        responseText = await upstream.text();
+      } catch (error) {
+        await finalizeAttempt({
+          status: "unknown",
+          http_status: upstream.status,
+          response_payload: null,
+          error_message: error instanceof Error
+            ? error.message
+            : "Could not read the gateway response"
+        });
+        return exchangeOrderResponse(
+          { error: "Could not read gateway response; order outcome may be unknown", attemptId },
+          502,
+          attemptId,
+          logStatus
+        );
       }
 
       let responseBody;
+      let invalidJson = false;
       try {
-        responseBody = await upstream.json();
+        responseBody = JSON.parse(responseText);
       } catch {
-        return jsonResponse(
-          { error: "Delta demo order gateway returned an invalid response" },
-          502
+        invalidJson = true;
+      }
+      const success = upstream.ok && !invalidJson && responseBody?.success === true;
+      const errorMessage = success
+        ? null
+        : invalidJson
+          ? "Gateway returned a non-JSON response"
+          : `Gateway returned success=${String(responseBody?.success)} with HTTP ${upstream.status}`;
+      await finalizeAttempt({
+        status: success ? "success" : "error",
+        http_status: upstream.status,
+        response_payload: responseText,
+        error_message: errorMessage
+      });
+
+      if (invalidJson) {
+        return exchangeOrderResponse(
+          { error: "Delta demo order gateway returned an invalid response", attemptId },
+          502,
+          attemptId,
+          logStatus
         );
       }
-      if (!upstream.ok || responseBody?.success !== true) {
-        return jsonResponse(
+      if (!upstream.ok || !success) {
+        return exchangeOrderResponse(
           responseBody,
-          upstream.ok ? 502 : upstream.status
+          upstream.ok ? 502 : upstream.status,
+          attemptId,
+          logStatus
         );
       }
-      return jsonResponse(responseBody, upstream.status);
+      return exchangeOrderResponse(responseBody, upstream.status, attemptId, logStatus);
     }
 
     if (url.pathname === "/login") {
@@ -606,6 +725,63 @@ export class BtcLtpDurableObject {
   async fetch(request) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/exchange-order-attempt") {
+      if (request.method !== "POST" && request.method !== "PATCH") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
+      }
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      if (typeof body?.id !== "string" || !body.id || body.id.length > 64) {
+        return jsonResponse({ error: "Invalid attempt id" }, 400);
+      }
+      if (request.method === "POST") {
+        if (!body.order || typeof body.order !== "object" || Array.isArray(body.order)) {
+          return jsonResponse({ error: "Invalid order payload" }, 400);
+        }
+        const now = Date.now();
+        this.sql.exec(
+          `INSERT INTO exchange_order_attempts (
+            id, request_payload, status, created_at, updated_at
+          ) VALUES (?, ?, 'submitting', ?, ?)`,
+          body.id,
+          JSON.stringify(body.order),
+          now,
+          now
+        );
+        return jsonResponse({ id: body.id, status: "submitting" }, 201);
+      }
+
+      const validStatuses = new Set(["success", "error", "unknown"]);
+      if (
+        !validStatuses.has(body.status) ||
+        (body.http_status !== null &&
+          (!Number.isSafeInteger(body.http_status) ||
+            body.http_status < 100 || body.http_status > 599)) ||
+        (body.response_payload !== null && typeof body.response_payload !== "string") ||
+        (body.error_message !== null && typeof body.error_message !== "string")
+      ) {
+        return jsonResponse({ error: "Invalid attempt result" }, 400);
+      }
+      const updated = this.sql.exec(
+        `UPDATE exchange_order_attempts
+         SET status = ?, http_status = ?, response_payload = ?,
+             error_message = ?, updated_at = ?
+         WHERE id = ? AND status = 'submitting'`,
+        body.status,
+        body.http_status,
+        body.response_payload,
+        body.error_message,
+        Date.now(),
+        body.id
+      ).rowsWritten;
+      if (!updated) return jsonResponse({ error: "Order attempt not found or already finalized" }, 404);
+      return jsonResponse({ id: body.id, status: body.status });
+    }
+
     if (url.pathname === "/runtime-status") {
       if (request.method !== "GET") {
         return jsonResponse({ error: "Method not allowed" }, 405);
@@ -686,7 +862,9 @@ export class BtcLtpDurableObject {
         .toArray()
         .map(column => column.name);
       const rows = this.sql.exec(
-        `SELECT * FROM ${tableName} ORDER BY ${config.primaryKey} DESC LIMIT ? OFFSET ?`,
+        `SELECT * FROM ${tableName}
+         ORDER BY ${config.orderBy ?? config.primaryKey} DESC, ${config.primaryKey} DESC
+         LIMIT ? OFFSET ?`,
         limit,
         offset
       ).toArray();
@@ -1009,6 +1187,16 @@ export class BtcLtpDurableObject {
         position_id TEXT,
         details TEXT NOT NULL,
         created_at INTEGER NOT NULL
+      )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS exchange_order_attempts (
+        id TEXT PRIMARY KEY,
+        request_payload TEXT NOT NULL,
+        status TEXT NOT NULL,
+        http_status INTEGER,
+        response_payload TEXT,
+        error_message TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
       )`);
     const tradeColumns = this.sql.exec("PRAGMA table_info(paper_trades)").toArray();
     if (!tradeColumns.some(column => column.name === "exit_reason")) {
