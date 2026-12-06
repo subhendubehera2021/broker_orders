@@ -73,6 +73,11 @@ function sendAuthentication(socket, apiKey, apiSecret) {
   }));
 }
 
+function safeWebhookUrl(value) {
+  const url = new URL(value);
+  return `${url.origin}${url.pathname}`;
+}
+
 async function main() {
   let apiKey = process.env.DELTA_DEMO_WS_API_KEY?.trim() ||
     (await promptHidden("Delta Demo API key (input hidden): ")).trim();
@@ -82,6 +87,8 @@ async function main() {
   if (!ORDER_WEBHOOK_URL) throw new Error("DELTA_ORDER_WEBHOOK_URL is required.");
   const webhookToken = process.env.DELTA_ORDER_WEBHOOK_TOKEN?.trim();
   if (!webhookToken) throw new Error("DELTA_ORDER_WEBHOOK_TOKEN is required.");
+
+  console.info(`DELTA_ORDER_WEBHOOK_URL: ${safeWebhookUrl(ORDER_WEBHOOK_URL)}`);
 
   const socket = new WebSocket(ENDPOINT);
   let authenticated = false;
