@@ -844,7 +844,7 @@ export class BtcLtpDurableObject {
     return new Response("Not found", { status: 404 });
   }
 
-  async submitPendingExchangeOrders() {
+  async submitPendingExchangeOrders(blockedGroups = new Set()) {
     const orders = this.sql.exec(
       `SELECT paper_orders.*
        FROM paper_orders
@@ -859,6 +859,14 @@ export class BtcLtpDurableObject {
 
     for (const order of orders) {
       if (!this.engineEnabled) return;
+      const group = `${order.resolution}:${order.pivot_lookback}:${order.trade_side}`;
+      if (blockedGroups.has(group)) {
+        console.error(
+          "Holding new Delta demo order because a stale order cancellation is unresolved",
+          order.id
+        );
+        continue;
+      }
       const response = await this.submitDemoOrder(
         paperOrderToDeltaDemoOrder(order),
         { sourceOrderId: order.id, levelKey: order.level_key }
@@ -916,17 +924,24 @@ export class BtcLtpDurableObject {
     }
 
     let logStatus = "saved";
-    const finalizeAttempt = (status, httpStatus, responsePayload, errorMessage) => {
+    const finalizeAttempt = (
+      status,
+      httpStatus,
+      responsePayload,
+      errorMessage,
+      exchangeOrderId = null
+    ) => {
       try {
         const updated = this.sql.exec(
           `UPDATE exchange_order_attempts
            SET status = ?, http_status = ?, response_payload = ?,
-               error_message = ?, updated_at = ?
+               error_message = ?, exchange_order_id = ?, updated_at = ?
            WHERE id = ? AND status = 'submitting'`,
           status,
           httpStatus,
           responsePayload,
           errorMessage,
+          exchangeOrderId,
           Date.now(),
           attemptId
         ).rowsWritten;
@@ -1009,11 +1024,16 @@ export class BtcLtpDurableObject {
           : typeof responseBody?.error === "string"
             ? responseBody.error
             : "Gateway did not accept the order";
+    const exchangeOrderId = Number.isSafeInteger(responseBody?.result?.id) &&
+      responseBody.result.id > 0
+      ? responseBody.result.id
+      : null;
     finalizeAttempt(
       success ? "success" : "error",
       upstream.status,
       responseText,
-      errorMessage
+      errorMessage,
+      exchangeOrderId
     );
 
     if (invalidJson) {
@@ -1033,6 +1053,202 @@ export class BtcLtpDurableObject {
       );
     }
     return exchangeOrderResponse(responseBody, upstream.status, attemptId, logStatus);
+  }
+
+  async cancelStaleExchangeOrders() {
+    const orders = this.sql.exec(
+      `SELECT paper_orders.trade_side, paper_orders.resolution,
+              paper_orders.pivot_lookback, exchange_order_attempts.id AS attempt_id,
+              exchange_order_attempts.response_payload,
+              exchange_order_attempts.exchange_order_id,
+              exchange_order_attempts.cancel_status
+       FROM paper_orders
+       JOIN exchange_order_attempts
+         ON exchange_order_attempts.source_order_id = paper_orders.id
+       WHERE paper_orders.order_type = 'entry'
+         AND paper_orders.status = 'cancelled'
+         AND (
+           exchange_order_attempts.status IN ('success', 'unknown', 'submitting')
+           OR (exchange_order_attempts.status = 'error'
+             AND exchange_order_attempts.http_status >= 500)
+           OR exchange_order_attempts.exchange_order_id IS NOT NULL
+         )
+       ORDER BY paper_orders.updated_at ASC`
+    ).toArray();
+    const blockedGroups = new Set();
+
+    for (const order of orders) {
+      const group = `${order.resolution}:${order.pivot_lookback}:${order.trade_side}`;
+      if (order.cancel_status === "success") continue;
+      if (order.cancel_status !== null) {
+        blockedGroups.add(group);
+        continue;
+      }
+
+      let exchangeOrderId = order.exchange_order_id;
+      if (!Number.isSafeInteger(exchangeOrderId) && order.response_payload) {
+        try {
+          const response = JSON.parse(order.response_payload);
+          const responseId = response?.result?.id;
+          if (Number.isSafeInteger(responseId) && responseId > 0) {
+            exchangeOrderId = responseId;
+          }
+        } catch {
+          exchangeOrderId = null;
+        }
+      }
+
+      if (!Number.isSafeInteger(exchangeOrderId) || exchangeOrderId <= 0) {
+        blockedGroups.add(group);
+        const detail = "Exchange order ID is unavailable; cancellation could not be confirmed";
+        this.sql.exec(
+          `UPDATE exchange_order_attempts
+           SET cancel_status = 'unknown', cancel_error_message = ?, updated_at = ?
+           WHERE id = ? AND cancel_status IS NULL`,
+          detail,
+          Date.now(),
+          order.attempt_id
+        );
+        console.error("Stale Delta demo order cannot be cancelled", order.attempt_id, detail);
+        continue;
+      }
+
+      if (!await this.cancelDemoOrder(order.attempt_id, exchangeOrderId)) {
+        blockedGroups.add(group);
+      }
+    }
+
+    return blockedGroups;
+  }
+
+  async cancelDemoOrder(attemptId, exchangeOrderId) {
+    const claimed = this.sql.exec(
+      `UPDATE exchange_order_attempts
+       SET exchange_order_id = ?, cancel_status = 'submitting',
+           cancel_error_message = NULL, updated_at = ?
+       WHERE id = ? AND cancel_status IS NULL`,
+      exchangeOrderId,
+      Date.now(),
+      attemptId
+    ).rowsWritten;
+    if (!claimed) return false;
+
+    const finalizeCancellation = (
+      status,
+      httpStatus,
+      responsePayload,
+      errorMessage
+    ) => {
+      try {
+        const updated = this.sql.exec(
+          `UPDATE exchange_order_attempts
+           SET cancel_status = ?, cancel_http_status = ?,
+               cancel_response_payload = ?, cancel_error_message = ?,
+               cancelled_at = ?, updated_at = ?
+           WHERE id = ? AND cancel_status = 'submitting'`,
+          status,
+          httpStatus,
+          responsePayload,
+          errorMessage,
+          status === "success" ? Date.now() : null,
+          Date.now(),
+          attemptId
+        ).rowsWritten;
+        if (!updated) {
+          console.error("Delta demo cancellation record could not be finalized", attemptId);
+          return false;
+        }
+        return status === "success";
+      } catch (error) {
+        console.error("Could not finalize Delta demo cancellation record", error);
+        return false;
+      }
+    };
+
+    const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+    if (!apiKey) {
+      const error = "Delta demo API key is not configured on this Worker";
+      finalizeCancellation("error", null, null, error);
+      return false;
+    }
+
+    let upstream;
+    try {
+      upstream = await fetch(DELTA_DEMO_ORDER_API, {
+        method: "DELETE",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          "x-api-key": apiKey
+        },
+        body: JSON.stringify({
+          id: exchangeOrderId,
+          product_id: DELTA_DEMO_PRODUCT_ID
+        })
+      });
+    } catch (error) {
+      console.error("Delta demo order cancellation request failed", error);
+      finalizeCancellation(
+        "unknown",
+        null,
+        null,
+        error instanceof Error ? error.message : "Gateway request failed"
+      );
+      return false;
+    }
+
+    let responseText;
+    try {
+      responseText = await upstream.text();
+    } catch (error) {
+      finalizeCancellation(
+        "unknown",
+        upstream.status,
+        null,
+        error instanceof Error ? error.message : "Could not read the gateway response"
+      );
+      return false;
+    }
+
+    let responseBody;
+    try {
+      responseBody = JSON.parse(responseText);
+    } catch {
+      finalizeCancellation(
+        "unknown",
+        upstream.status,
+        responseText,
+        "Gateway returned a non-JSON response; cancellation outcome is unknown"
+      );
+      return false;
+    }
+
+    const result = responseBody?.result;
+    const orderSize = Number(result?.size);
+    const unfilledSize = Number(result?.unfilled_size);
+    const fullyUnfilled = Number.isSafeInteger(orderSize) &&
+      Number.isSafeInteger(unfilledSize) &&
+      orderSize > 0 &&
+      unfilledSize === orderSize;
+    const cancelled = upstream.ok &&
+      responseBody?.success === true &&
+      result?.state === "cancelled" &&
+      fullyUnfilled;
+    const errorMessage = cancelled
+      ? null
+      : result?.state === "cancelled" && !fullyUnfilled
+        ? "Order cancellation reported a fill or omitted unfilled-size details; replacement is held"
+        : typeof responseBody?.error === "string"
+          ? responseBody.error
+          : result?.state
+            ? `Cancellation not confirmed; exchange order state is ${result.state}`
+            : `Gateway returned HTTP ${upstream.status} without confirming cancellation`;
+    return finalizeCancellation(
+      cancelled ? "success" : "error",
+      upstream.status,
+      responseText,
+      errorMessage
+    );
   }
 
   initializeDatabase() {
@@ -1227,11 +1443,17 @@ export class BtcLtpDurableObject {
         id TEXT PRIMARY KEY,
         source_order_id TEXT,
         level_key TEXT,
+        exchange_order_id INTEGER,
         request_payload TEXT NOT NULL,
         status TEXT NOT NULL,
         http_status INTEGER,
         response_payload TEXT,
         error_message TEXT,
+        cancel_status TEXT,
+        cancel_http_status INTEGER,
+        cancel_response_payload TEXT,
+        cancel_error_message TEXT,
+        cancelled_at INTEGER,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       )`);
@@ -1242,6 +1464,28 @@ export class BtcLtpDurableObject {
     }
     if (!exchangeAttemptColumns.some(column => column.name === "level_key")) {
       this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN level_key TEXT");
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "exchange_order_id")) {
+      this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN exchange_order_id INTEGER");
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "cancel_status")) {
+      this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN cancel_status TEXT");
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "cancel_http_status")) {
+      this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN cancel_http_status INTEGER");
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "cancel_response_payload")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_order_attempts ADD COLUMN cancel_response_payload TEXT"
+      );
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "cancel_error_message")) {
+      this.sql.exec(
+        "ALTER TABLE exchange_order_attempts ADD COLUMN cancel_error_message TEXT"
+      );
+    }
+    if (!exchangeAttemptColumns.some(column => column.name === "cancelled_at")) {
+      this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN cancelled_at INTEGER");
     }
     this.sql.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS exchange_order_attempts_source_order_idx
@@ -1372,7 +1616,9 @@ export class BtcLtpDurableObject {
         this.alarmScheduled = true;
       }
       if (!this.engineEnabled) return;
-      await this.submitPendingExchangeOrders();
+      const blockedGroups = await this.cancelStaleExchangeOrders();
+      if (!this.engineEnabled) return;
+      await this.submitPendingExchangeOrders(blockedGroups);
     })();
 
     try {
@@ -2271,7 +2517,11 @@ export class BtcLtpDurableObject {
            SET status = 'pending', price = ?, pivot_time = ?, zone_top = ?,
                zone_bottom = ?, updated_at = ?
            WHERE id = ? AND order_type = 'entry' AND status = 'cancelled'
-             AND executed_at IS NULL`,
+             AND executed_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM exchange_order_attempts
+               WHERE source_order_id = paper_orders.id
+             )`,
           swing.level,
           swing.pivotTime,
           swing.zoneTop,
