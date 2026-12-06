@@ -190,6 +190,7 @@ function validateDeltaDemoOrder(body) {
   const allowedFields = new Set([
     "product_id",
     "product_symbol",
+    "client_order_id",
     "size",
     "side",
     "order_type",
@@ -206,6 +207,14 @@ function validateDeltaDemoOrder(body) {
   }
   if (Object.keys(body).some(key => !allowedFields.has(key))) {
     return { error: "Order contains unsupported fields" };
+  }
+  if (
+    body.client_order_id !== undefined &&
+    (typeof body.client_order_id !== "string" ||
+      body.client_order_id.length === 0 ||
+      body.client_order_id.length > 64)
+  ) {
+    return { error: "client_order_id must be a non-empty string of at most 64 characters" };
   }
   if (body.product_id !== DELTA_DEMO_PRODUCT_ID || body.product_symbol !== "BTCUSD") {
     return { error: "Only the BTCUSD demo product (id 84) is supported" };
@@ -246,6 +255,9 @@ function validateDeltaDemoOrder(body) {
     order: {
       product_id: body.product_id,
       product_symbol: body.product_symbol,
+      ...(body.client_order_id === undefined
+        ? {}
+        : { client_order_id: body.client_order_id }),
       size: body.size,
       side: body.side,
       order_type: body.order_type,
@@ -261,9 +273,13 @@ function validateDeltaDemoOrder(body) {
 }
 
 function paperOrderToDeltaDemoOrder(order) {
+  const strategy = `${order.resolution}${order.pivot_lookback}`;
   return {
     product_id: DELTA_DEMO_PRODUCT_ID,
     product_symbol: "BTCUSD",
+    ...(strategy === "1m14" || strategy === "15m14"
+      ? { client_order_id: `${strategy}_${Date.now()}` }
+      : {}),
     size: order.contract_count,
     side: order.order_side,
     order_type: "limit_order",
