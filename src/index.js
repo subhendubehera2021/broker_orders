@@ -622,6 +622,7 @@ export class BtcLtpDurableObject {
     this.reconnectTimer = null;
     this.privateSocket = null;
     this.privateSocketStatus = "off";
+    this.privateWebSocketLastError = null;
     this.temporaryPrivateCredentials = null;
     this.privateReconnectTimer = null;
     this.privateReconnectAttempts = 0;
@@ -734,6 +735,9 @@ export class BtcLtpDurableObject {
     if (url.pathname === "/paper/ws-connection") {
       if (request.method === "GET") {
         await this.getEngineEnabled();
+        if (this.engineEnabled || this.temporaryPrivateCredentials) {
+          this.connectPrivateWebSocket();
+        }
         return jsonResponse(this.privateWebSocketConfiguration());
       }
       if (request.method === "POST") {
@@ -749,7 +753,7 @@ export class BtcLtpDurableObject {
         if (!apiKey || !apiSecret || apiKey.length > 512 || apiSecret.length > 512) {
           return jsonResponse({ error: "A valid API key and secret are required" }, 400);
         }
-        this.setTemporaryPrivateCredentials(apiKey, apiSecret);
+        this.setTemporaryPrivateCredentials({ apiKey, apiSecret });
         return jsonResponse(this.privateWebSocketConfiguration());
       }
       if (request.method === "DELETE") {
@@ -1700,7 +1704,8 @@ export class BtcLtpDurableObject {
     return {
       status: this.getPrivateWebSocketStatus(),
       credentialSource: this.privateWebSocketCredentials()?.source ?? "none",
-      paperEngineEnabled: this.engineEnabled
+      paperEngineEnabled: this.engineEnabled,
+      lastError: this.privateWebSocketLastError
     };
   }
 
@@ -1729,6 +1734,7 @@ export class BtcLtpDurableObject {
     }
 
     this.setPrivateWebSocketStatus("off");
+    this.privateWebSocketLastError = null;
     if (this.engineEnabled || this.temporaryPrivateCredentials) {
       this.connectPrivateWebSocket();
     }
@@ -1996,6 +2002,7 @@ export class BtcLtpDurableObject {
     ) return;
 
     this.setPrivateWebSocketStatus("connecting");
+    this.privateWebSocketLastError = null;
     this.broadcastPrivateWebSocketEvent("connection_attempt", {
       endpoint: "Delta Exchange Demo private WebSocket"
     });
@@ -2027,6 +2034,9 @@ export class BtcLtpDurableObject {
           this.broadcastPrivateWebSocketEvent("authentication_error", {
             error: error instanceof Error ? error.message : String(error)
           });
+          this.privateWebSocketLastError = error instanceof Error
+            ? error.message
+            : String(error);
           this.setPrivateWebSocketStatus("error");
           this.schedulePrivateWebSocketReconnect(60_000);
         });
@@ -2045,13 +2055,17 @@ export class BtcLtpDurableObject {
       });
       socket.addEventListener("error", event => {
         if (this.privateSocket !== socket) return;
+        this.privateWebSocketLastError = event.message || "WebSocket transport error";
         this.broadcastPrivateWebSocketEvent("connection_error", {
-          message: event.message || "WebSocket error"
+          message: this.privateWebSocketLastError
         });
         this.setPrivateWebSocketStatus("error");
         this.schedulePrivateWebSocketReconnect();
       });
     } catch (error) {
+      this.privateWebSocketLastError = error instanceof Error
+        ? error.message
+        : String(error);
       this.broadcastPrivateWebSocketEvent("connection_error", {
         error: error instanceof Error ? error.message : String(error)
       });
@@ -2116,12 +2130,18 @@ export class BtcLtpDurableObject {
         { message }
       );
       if (message.success !== true) {
+        this.privateWebSocketLastError = [
+          message.status,
+          message.message
+        ].filter(value => typeof value === "string" && value.length > 0).join(": ") ||
+          "Authentication failed";
         this.setPrivateWebSocketStatus("authentication_failed");
         this.schedulePrivateWebSocketReconnect(60_000);
         return;
       }
 
       this.privateReconnectAttempts = 0;
+      this.privateWebSocketLastError = null;
       this.setPrivateWebSocketStatus("authenticated");
       const channels = ["orders", "positions"].map(name => ({
         name,
@@ -2137,8 +2157,11 @@ export class BtcLtpDurableObject {
           symbols: ["BTCUSD"]
         });
       } catch (error) {
+        this.privateWebSocketLastError = error instanceof Error
+          ? error.message
+          : String(error);
         this.broadcastPrivateWebSocketEvent("subscription_error", {
-          error: error instanceof Error ? error.message : String(error),
+          error: this.privateWebSocketLastError,
           channels: ["orders", "positions"],
           symbols: ["BTCUSD"]
         });
@@ -2160,6 +2183,10 @@ export class BtcLtpDurableObject {
       const missingChannels = ["orders", "positions"]
         .filter(name => !subscribedChannelNames.has(name));
       const subscriptionFailed = failedChannels.length > 0 || missingChannels.length > 0;
+      this.privateWebSocketLastError = subscriptionFailed
+        ? failedChannels.map(channel => channel.error).join("; ") ||
+          `Missing subscriptions: ${missingChannels.join(", ")}`
+        : null;
       this.broadcastPrivateWebSocketEvent(
         subscriptionFailed ? "subscription_failed" : "subscription_succeeded",
         { message, missingChannels }
@@ -2187,6 +2214,7 @@ export class BtcLtpDurableObject {
         return;
       }
       this.broadcastPrivateWebSocketEvent("heartbeat_timeout", { elapsedMs: elapsed });
+      this.privateWebSocketLastError = "Heartbeat timed out";
       this.setPrivateWebSocketStatus("error");
       this.schedulePrivateWebSocketReconnect();
     }, 35_000);
@@ -2236,6 +2264,9 @@ export class BtcLtpDurableObject {
       eventType,
       timestamp: Date.now(),
       status: this.getPrivateWebSocketStatus(),
+      credentialSource: this.privateWebSocketCredentials()?.source ?? "none",
+      paperEngineEnabled: this.engineEnabled,
+      lastError: this.privateWebSocketLastError,
       ...details
     };
     if (message !== null && event.message === undefined) event.message = message;
@@ -3311,11 +3342,13 @@ export class BtcLtpDurableObject {
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
     let closed = false;
+    let keepAliveTimer = null;
 
     const close = async () => {
       if (closed) return;
       closed = true;
       this.orderUpdatesClients.delete(send);
+      if (keepAliveTimer) clearInterval(keepAliveTimer);
       try {
         await writer.close();
       } catch {
@@ -3336,10 +3369,16 @@ export class BtcLtpDurableObject {
       eventType: "connection_status",
       timestamp: Date.now(),
       status: this.getPrivateWebSocketStatus(),
-      enabled
+      credentialSource: this.privateWebSocketCredentials()?.source ?? "none",
+      paperEngineEnabled: enabled,
+      lastError: this.privateWebSocketLastError
     });
+    keepAliveTimer = setInterval(() => {
+      if (closed) return;
+      writer.write(encoder.encode(": keepalive\n\n")).catch(close);
+    }, 15_000);
     request.signal?.addEventListener("abort", () => close());
-    if (enabled) this.connectPrivateWebSocket();
+    if (enabled || this.temporaryPrivateCredentials) this.connectPrivateWebSocket();
 
     return new Response(readable, {
       headers: {
@@ -3959,6 +3998,7 @@ const PAPER_HTML = `<!doctype html>
     <section id="ws-credentials-section" class="section" hidden>
       <h2>Delta Demo private WebSocket</h2>
       <p class="credential-note">Connection: <strong id="ws-connection-status">Checking…</strong> · Credentials: <strong id="ws-credential-source">—</strong></p>
+      <p id="ws-last-error" class="credential-note" role="status" aria-live="polite"></p>
       <form id="ws-credentials-form" class="credential-form">
         <label>API key
           <input id="ws-api-key" type="password" maxlength="512" autocomplete="off" spellcheck="false" required disabled>
@@ -4033,7 +4073,7 @@ const PAPER_HTML = `<!doctype html>
     const wsConnectionMessage = document.querySelector("#ws-connection-message");
     let refreshInProgress = false;
     let refreshQueued = false;
-    let wsConfigPollTimer = null;
+    let wsEventsSource = null;
 
     function setWebSocketControlsEnabled(enabled) {
       wsApiKey.disabled = !enabled;
@@ -4050,8 +4090,6 @@ const PAPER_HTML = `<!doctype html>
         });
         const result = await response.json();
         if (response.status === 401) {
-          if (wsConfigPollTimer) clearInterval(wsConfigPollTimer);
-          wsConfigPollTimer = null;
           setWebSocketControlsEnabled(false);
           wsCredentialsSection.hidden = true;
           wsAdminRequired.hidden = false;
@@ -4061,19 +4099,45 @@ const PAPER_HTML = `<!doctype html>
         wsAdminRequired.hidden = true;
         wsCredentialsSection.hidden = false;
         setWebSocketControlsEnabled(true);
-        setText("#ws-connection-status", result.status.replaceAll("_", " "));
-        setText("#ws-credential-source", result.credentialSource === "temporary"
-          ? "temporary server memory"
-          : result.credentialSource === "worker_secrets"
-            ? "Worker secrets"
-            : "not configured");
+        updatePrivateWebSocketStatus(result);
         wsClearButton.hidden = result.credentialSource !== "temporary";
-        if (!wsConfigPollTimer) {
-          wsConfigPollTimer = setInterval(loadPrivateWebSocketConfiguration, 5_000);
-        }
+        openPrivateWebSocketEventStream();
       } catch (error) {
         document.querySelector("#error").textContent = error.message;
       }
+    }
+
+    function updatePrivateWebSocketStatus(state) {
+      if (typeof state.status === "string") {
+        setText("#ws-connection-status", state.status.replaceAll("_", " "));
+      }
+      if (typeof state.credentialSource === "string") {
+        setText("#ws-credential-source", state.credentialSource === "temporary"
+          ? "temporary server memory"
+          : state.credentialSource === "worker_secrets"
+            ? "Worker secrets"
+            : "not configured");
+        wsClearButton.hidden = state.credentialSource !== "temporary";
+      }
+      if ("lastError" in state) setText("#ws-last-error", state.lastError || "");
+    }
+
+    function openPrivateWebSocketEventStream() {
+      if (wsEventsSource) return;
+      wsEventsSource = new EventSource("/api/order-updates/events");
+      wsEventsSource.onmessage = event => {
+        try {
+          updatePrivateWebSocketStatus(JSON.parse(event.data));
+        } catch {
+          wsConnectionMessage.textContent = "Received an invalid WebSocket status event.";
+        }
+      };
+      wsEventsSource.onerror = () => {
+        wsConnectionMessage.textContent = "Status stream reconnecting…";
+      };
+      wsEventsSource.onopen = () => {
+        wsConnectionMessage.textContent = "";
+      };
     }
 
     wsCredentialsForm.addEventListener("submit", async event => {
@@ -4101,7 +4165,8 @@ const PAPER_HTML = `<!doctype html>
         }
         if (!response.ok) throw new Error(result.error || "Could not connect WebSocket");
         wsConnectionMessage.textContent = "Connection started. Check the status above or the Order updates page.";
-        await loadPrivateWebSocketConfiguration();
+        updatePrivateWebSocketStatus(result);
+        openPrivateWebSocketEventStream();
       } catch (error) {
         wsConnectionMessage.textContent = error.message;
       } finally {
@@ -4125,7 +4190,7 @@ const PAPER_HTML = `<!doctype html>
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Could not clear temporary credentials");
         wsConnectionMessage.textContent = "Temporary credentials cleared.";
-        await loadPrivateWebSocketConfiguration();
+        updatePrivateWebSocketStatus(result);
       } catch (error) {
         wsConnectionMessage.textContent = error.message;
       } finally {
