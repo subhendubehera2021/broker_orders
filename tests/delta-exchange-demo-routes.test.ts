@@ -238,6 +238,78 @@ describe("Delta Exchange Demo order route", () => {
     assert.equal(submittedOrders[1]?.size, 15);
   });
 
+  it("modifies the price and quantity of a reduce-only stop-loss by its order ID", async () => {
+    let modifiedOrder: unknown;
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async getOrder(orderId) {
+          return {
+            success: true,
+            result: {
+              id: orderId,
+              product_id: 84,
+              product_symbol: "BTCUSD",
+              stop_order_type: "stop_loss_order",
+              reduce_only: orderId === 123,
+              size: 2,
+              unfilled_size: 1,
+            },
+          };
+        },
+        async placeOrder() {
+          return { success: true };
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
+        async modifyBracketOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          modifiedOrder = order;
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const response = await app.inject({
+      method: "PUT",
+      url: "/api/delta-demo/orders/123/stop-loss",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { size: 2, stop_limit_price: "44000" },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(modifiedOrder, {
+      id: 123,
+      product_id: 84,
+      product_symbol: "BTCUSD",
+      stop_price: "44000",
+      limit_price: "44000",
+      size: 2,
+    });
+
+    const entryOrderResponse = await app.inject({
+      method: "PUT",
+      url: "/api/delta-demo/orders/124/stop-loss",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { stop_limit_price: "44000" },
+    });
+    assert.equal(entryOrderResponse.statusCode, 409);
+    assert.deepEqual(modifiedOrder, {
+      id: 123,
+      product_id: 84,
+      product_symbol: "BTCUSD",
+      stop_price: "44000",
+      limit_price: "44000",
+      size: 2,
+    });
+  });
+
   it("does not place an SL larger than the executed quantity", async () => {
     let placeCalled = false;
     const app = buildApp({

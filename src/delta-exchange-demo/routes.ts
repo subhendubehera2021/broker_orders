@@ -309,6 +309,157 @@ export function registerDeltaExchangeDemoRoutes(
     },
   );
 
+  api.put<{
+    Params: { orderId: string };
+    Body: { stop_limit_price: string; size?: number };
+  }>(
+    "/api/delta-demo/orders/:orderId/stop-loss",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Modify a standalone stop-loss order",
+        description:
+          "Looks up the specified reduce-only stop-loss order, then modifies its trigger and limit price. The order ID must be the SL order ID returned when it was placed.",
+        security: [{ AppApiKey: [] }],
+        params: {
+          type: "object",
+          required: ["orderId"],
+          additionalProperties: false,
+          properties: {
+            orderId: { type: "string", pattern: "^[1-9][0-9]{0,15}$" },
+          },
+        },
+        body: {
+          type: "object",
+          required: ["stop_limit_price"],
+          additionalProperties: false,
+          properties: {
+            stop_limit_price: decimalString,
+            size: { type: "integer", minimum: 1 },
+          },
+        },
+        response: {
+          200: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          409: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+      if (!options.client.getOrder) {
+        return reply.code(503).send({ error: "Delta Exchange Demo order lookup is not configured" });
+      }
+
+      const orderId = Number(request.params.orderId);
+      if (!Number.isSafeInteger(orderId) || orderId < 1) {
+        return reply.code(400).send({ error: "orderId must be a positive safe integer" });
+      }
+
+      let lookup: Record<string, unknown>;
+      try {
+        lookup = await options.client.getOrder(orderId);
+      } catch (error) {
+        const statusCode =
+          error instanceof DeltaExchangeDemoError && error.statusCode === 404
+            ? 404
+            : deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError", orderId },
+          "Delta Exchange Demo stop-loss lookup failed for modification",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Could not look up the Delta Exchange Demo stop-loss order",
+        });
+      }
+
+      const stopLossOrder = isRecord(lookup.result) ? lookup.result : undefined;
+      if (!stopLossOrder) {
+        request.log.error({ orderId }, "Delta SL lookup returned no order result");
+        return reply.code(502).send({
+          error: "Delta Exchange Demo order lookup returned an invalid response",
+        });
+      }
+
+      const productId = integerValue(stopLossOrder.product_id);
+      if (
+        productId === undefined ||
+        productId < 1 ||
+        stopLossOrder.stop_order_type !== "stop_loss_order" ||
+        stopLossOrder.reduce_only !== true
+      ) {
+        return reply.code(409).send({
+          error: "orderId must identify a reduce-only stop-loss order",
+        });
+      }
+
+      if (request.body.size !== undefined) {
+        const currentSize = integerValue(stopLossOrder.size);
+        const unfilledSize = integerValue(stopLossOrder.unfilled_size);
+        if (
+          currentSize === undefined ||
+          unfilledSize === undefined ||
+          unfilledSize > currentSize
+        ) {
+          request.log.error({ orderId }, "Delta SL response did not contain valid fill details");
+          return reply.code(502).send({
+            error: "Delta Exchange Demo order response did not include valid fill details",
+          });
+        }
+        if (request.body.size < currentSize - unfilledSize) {
+          return reply.code(409).send({
+            error: "Requested stop-loss quantity is less than the quantity already filled",
+          });
+        }
+      }
+
+      const modification: DeltaDemoModifyOrderInput = {
+        id: orderId,
+        product_id: productId,
+        ...(typeof stopLossOrder.product_symbol === "string"
+          ? { product_symbol: stopLossOrder.product_symbol }
+          : {}),
+        stop_price: request.body.stop_limit_price,
+        limit_price: request.body.stop_limit_price,
+        ...(request.body.size !== undefined ? { size: request.body.size } : {}),
+      };
+
+      try {
+        return await options.client.modifyOrder(modification);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError", orderId },
+          "Delta Exchange Demo stop-loss modification failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            statusCode >= 500
+              ? "Stop-loss modification outcome may be uncertain; check Delta before retrying"
+              : error instanceof DeltaExchangeDemoError
+                ? error.message
+                : "Delta Exchange Demo stop-loss could not be modified",
+        });
+      }
+    },
+  );
+
   api.post<{ Body: DeltaDemoBracketEntryOrderInput }>(
     "/api/delta-demo/orders/bracket",
     {

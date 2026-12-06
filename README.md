@@ -143,6 +143,8 @@ example, `/api/auth/login` is also available as
   credentials configured server-side.
 - `POST /api/delta-demo/orders/{orderId}/stop-loss` — place a reduce-only
   stop-limit order for an executed order.
+- `PUT /api/delta-demo/orders/{orderId}/stop-loss` — modify a standalone
+  reduce-only stop-loss by its Delta order ID.
 - `POST /api/delta-demo/orders/bracket` — place a BUY/SELL stop-limit entry
   with attached stop-loss and take-profit limit brackets.
 - `POST /api/delta-demo/positions/bracket` — attach paired stop-loss and
@@ -202,6 +204,18 @@ curl http://127.0.0.1:3000/api/delta-demo/orders/2181029800/stop-loss \
 
 For a filled SELL the service submits the stop order on the BUY side. A
 stop-limit can remain unfilled if the market moves past its limit.
+
+To modify that standalone SL, use the **SL order's ID** returned in the
+placement response's `result.id` (not the original entry order ID). The service
+verifies that it is a reduce-only stop-loss, then updates both its trigger and
+limit price. `size` is optional; omit it to keep the current quantity.
+
+```sh
+curl -X PUT http://127.0.0.1:3000/api/delta-demo/orders/123456789/stop-loss \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{"size":1,"stop_limit_price":"44000"}'
+```
 
 The bracket entry endpoint accepts a stop-limit entry plus both SL and TP
 bracket prices. The entry's `stop_price`/`limit_price` are distinct from the
