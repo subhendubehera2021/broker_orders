@@ -4,7 +4,8 @@ import {
   applyCandleProfitLock,
   calculateDeltaDemoEntryLimitPrice,
   calculateExchangeStopUpdatePrice,
-  calculateInitialExchangeStopPrice
+  calculateInitialExchangeStopPrice,
+  shouldAttemptNewExchangeStopTarget
 } from "../src/index.js";
 
 function assertPrice(actual, expected) {
@@ -64,6 +65,19 @@ test("crossed trailing stops rebase 0.02% from live price without loosening the 
   );
   assert.equal(calculateExchangeStopUpdatePrice(100.2, 99.98, 100, true), null);
   assert.equal(calculateExchangeStopUpdatePrice(99.8, 100.02, 100, false), null);
+});
+
+test("failed stop target is not retried until the desired stop price changes", () => {
+  const failedPosition = {
+    desired_stop_price: 99_500,
+    last_stop_error: "HTTP 400"
+  };
+  assert.equal(shouldAttemptNewExchangeStopTarget(failedPosition, 99_500), false);
+  assert.equal(shouldAttemptNewExchangeStopTarget(failedPosition, 99_499.9), true);
+  assert.equal(shouldAttemptNewExchangeStopTarget({
+    ...failedPosition,
+    last_stop_error: null
+  }, 99_500), true);
 });
 
 test("1m/14 profit lock protects 0.85% at +1% and never loosens the stop", () => {

@@ -327,6 +327,12 @@ export function calculateExchangeStopUpdatePrice(
   return { stopPrice: rebasedStopPrice, rebased: true };
 }
 
+export function shouldAttemptNewExchangeStopTarget(position, desiredStopPrice) {
+  if (!position.last_stop_error) return true;
+  return !Number.isFinite(position.desired_stop_price) ||
+    Math.abs(desiredStopPrice - position.desired_stop_price) > 1e-9;
+}
+
 export function applyCandleProfitLock(
   stopPrice,
   entryPrice,
@@ -2794,6 +2800,7 @@ export class BtcLtpDurableObject {
           : updated.desired_stop_price < updated.stop_price - 1e-9);
       if (
         stopNeedsUpdate &&
+        shouldAttemptNewExchangeStopTarget(position, updated.desired_stop_price) &&
         now >= updated.next_update_at &&
         !this.exchangeStopUpdatesInFlight.has(orderKey)
       ) {
