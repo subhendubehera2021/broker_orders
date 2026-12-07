@@ -1,45 +1,23 @@
-# BTCUSD Paper-Trading Strategy
+# BTCUSD Protective-Stop Rules
 
-This document describes the active BTCUSD paper-trading rules implemented by the Worker. Paper positions are simulated. When the paper engine is enabled and demo order credentials are configured, active entry levels can also be submitted to the demo exchange; exchange fills and exits are not reconciled with the simulated positions.
+The Worker does not simulate positions or generate strategy entries. It manages protective stops for eligible filled BTCUSD demo orders received through the private-order-event relay. Only orders with `client_order_id` prefixes `1m14_` or `15m14_` receive an initial stop.
 
-## Active setups
+## Initial stops
 
-| Setup | Candle interval | Pivot lookback | Level refresh | Initial stop | Break-even | Trailing stop |
-| --- | --- | --- | --- | --- | --- |
-| 15m/14 | 15 minutes | 14 | Every 15 minutes | Trigger candle low (long) / high (short) | Move stop to entry after +0.50% favorable movement | Starts at +0.90%; trails the best price by 0.50% |
-| 1m/14 (new positions) | 1 minute | 14 | Every minute | Entry candle low/high, capped at 0.20% adverse from entry | Not used | Activates at +0.40%; follows completed 1-minute candle lows/highs |
+The initial stop uses the filled order's average entry price and the candle containing its entry timestamp. Stops are kept at least 0.05% away from entry:
 
-## Swing levels and entries
+- **15m/14:** Use the entry candle's low for a long or high for a short.
+- **1m/14:** Use the entry candle's low/high, capped at 0.20% adverse distance from entry. If the candle extreme is not on the protective side of entry, use the 0.20% cap.
 
-The engine analyzes up to the latest 24 hours of completed candles for each setup. It selects the latest unbroken swing high above the current BTCUSD price as a pending long breakout entry, and the latest unbroken swing low below the current price as a pending short breakout entry.
+## Trailing stops
 
-There is at most one pending long and one pending short entry per setup. When a refreshed swing is no longer the active unbroken level, its pending order is canceled. A swing level can be used only once; a filled level is not re-armed after its position closes.
+The Durable Object tracks BTCUSD trade updates and completed 1-minute/15-minute candles. Each active exchange protective stop is managed independently, using the best favorable price since entry. A stop only tightens; it never loosens.
 
-Entries fill at the swing level when a live trade-price update crosses it:
+- **15m/14:** At +0.50% favorable movement, move the stop to entry. At +0.90%, trail 0.50% behind the best price.
+- **1m/14:** At +0.20%, move the stop to entry. At +0.40%, activate candle trailing and use each completed 1-minute candle's low for a long or high for a short. At +1.00%, lock +0.85% from entry and continue trailing candle lows/highs without loosening.
 
-- **Long:** price crosses upward through the swing high.
-- **Short:** price crosses downward through the swing low.
+Trailing updates are sent to the demo order gateway no more than once per second per position and only when the desired stop tightens the active stop. If the desired stop has already been crossed, the Worker may rebase it 0.02% beyond the current BTCUSD price only if the resulting stop still tightens the active stop. This fallback does not guarantee an immediate market exit.
 
-For 15m/14 entries, the initial protective stop is based on the trigger candle at the time of the fill: its low for a long or its high for a short. If that candle extreme is not on the protective side of the entry, the entry is rejected. For new 1m/14 entries, use the low of the 1-minute entry candle for a long or its high for a short, but cap the maximum adverse distance at 0.20% of entry. For a long, the stop is the higher of the candle low and entry × 0.998; for a short, it is the lower of the candle high and entry × 1.002. If the candle extreme is not on the protective side of entry, use the 0.20% cap.
+## Runtime and persistence
 
-## Position management and exits
-
-The engine manages each open position independently using live BTCUSD trade updates. It tracks the most favorable price reached since entry and never loosens a stop.
-
-- **15m/14:** At +0.50% favorable movement, the stop moves to the entry price. At +0.90%, trailing begins, maintaining a 0.50% distance from the best price.
-- **New 1m/14 positions:** The initial stop uses the entry candle's low/high, capped at 0.20% adverse movement from entry.
-- **New 1m/14 positions:** Once favorable movement reaches +0.40%, candle trailing activates. After each completed 1-minute candle at or after activation, a long stop may move up to that candle's low; a short stop may move down to that candle's high. The stop only tightens: a lower long-candle low or a higher short-candle high leaves the existing stop unchanged.
-- **1m/14 positions already open when this change is deployed:** They keep the previous rule—trailing starts at +0.20% and follows the best price at a 0.20% distance—until they close.
-- **Exit:** A long closes when price reaches or falls below its stop; a short closes when price reaches or rises above its stop. The full position closes at the stop price. There is no fixed profit target.
-
-Both setups may have positions open at the same time.
-
-## Simulated size and P&L
-
-Each signal uses **0.118 BTC**, equivalent to **118 contracts** at 0.001 BTC per contract, with **200× simulated leverage**. Estimated margin is calculated as entry price × position size ÷ leverage. Displayed gross P&L does not include fees, funding, or slippage.
-
-## Runtime and persistence notes
-
-The paper engine runs server-side in the Durable Object. Live LTP and the in-progress candle/position state are processed in memory; order fills, exits, and engine events are saved to SQLite. Candle snapshots are flushed periodically, and changed best-price/stop snapshots are persisted periodically rather than on every tick. If the Durable Object restarts, recent in-memory candle changes and up to 60 seconds of best-price/trailing-stop changes may be lost.
-
-After the strategy changed from 1m/7 to 1m/14, pending 1m/7 entries were canceled. Any already-open 1m/7 positions continue to be managed using their existing stop rules until they close.
+The live market feed and candle refreshes run independently of simulated trading. Active protective-stop state is persisted in the Durable Object's SQLite database. The Worker does not reconcile exchange fills into simulated positions, submit entries from swing levels, or close positions through a market order.

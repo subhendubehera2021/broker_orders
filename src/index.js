@@ -1,11 +1,7 @@
 import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
 
-const DELTA_API = "https://api.india.delta.exchange";
-const DELTA_WS = "wss://public-socket.india.delta.exchange";
-const DELTA_DEMO_ORDER_API = "https://trade.brinto.in/api/delta-demo/orders";
 const DELTA_DEMO_PRODUCT_ID = 84;
 const DELTA_DEMO_MAX_ORDER_SIZE = 118;
-const DELTA_DEMO_ENTRY_LIMIT_BUFFER_POINTS = 10;
 const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
 const CROSSED_STOP_REBASE_BUFFER_PERCENT = 0.02;
 const PAPER_CONFIG = Object.freeze({
@@ -54,16 +50,6 @@ const POSITION_SNAPSHOT_INTERVAL_MS = 60_000;
 const ADMIN_SESSION_COOKIE = "broker_admin_session";
 const ADMIN_SESSION_TTL_MS = 60 * 60 * 1000;
 const ADMIN_TABLES = Object.freeze({
-  paper_runtime: Object.freeze({ primaryKey: "id", keyType: "number", label: "Paper runtime" }),
-  paper_strategy_runtime: Object.freeze({
-    primaryKey: "strategy_key",
-    keyType: "string",
-    label: "Strategy runtime"
-  }),
-  paper_orders: Object.freeze({ primaryKey: "id", keyType: "string", label: "Orders" }),
-  paper_positions: Object.freeze({ primaryKey: "id", keyType: "string", label: "Positions" }),
-  paper_trades: Object.freeze({ primaryKey: "id", keyType: "string", label: "Trades" }),
-  paper_events: Object.freeze({ primaryKey: "id", keyType: "number", label: "Events" }),
   exchange_order_attempts: Object.freeze({
     primaryKey: "id",
     keyType: "string",
@@ -74,8 +60,7 @@ const ADMIN_TABLES = Object.freeze({
 const ADMIN_API_PATHS = new Set([
   "/api/admin/tables",
   "/api/admin/table",
-  "/api/admin/row",
-  "/api/runtime/control"
+  "/api/admin/row"
 ]);
 
 function paperStrategyKey(strategy) {
@@ -88,6 +73,18 @@ function findPaperStrategy(resolution, pivotLookback) {
   ) ?? LEGACY_PAPER_STRATEGIES.find(strategy =>
     strategy.resolution === resolution && strategy.pivotLookback === pivotLookback
   );
+}
+
+function configuredEndpoint(env, name, protocol) {
+  const value = env?.[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} is not configured`);
+  }
+  const url = new URL(value);
+  if (url.protocol !== protocol || url.username || url.password) {
+    throw new Error(`${name} must be a ${protocol} URL without embedded credentials`);
+  }
+  return url.toString().replace(/\/+$/, "");
 }
 
 function paperTradeRemark(side, strategy = DEFAULT_PAPER_STRATEGY) {
@@ -360,46 +357,6 @@ export function applyCandleProfitLock(
     : Math.min(stopPrice, lockStopPrice);
 }
 
-export function calculateDeltaDemoEntryLimitPrice(stopPrice, side) {
-  if (!Number.isFinite(stopPrice) || stopPrice <= 0) {
-    throw new RangeError("Entry stop price must be positive");
-  }
-  if (side !== "buy" && side !== "sell") {
-    throw new TypeError("Entry side must be buy or sell");
-  }
-  const limitPrice = stopPrice + (
-    side === "buy"
-      ? DELTA_DEMO_ENTRY_LIMIT_BUFFER_POINTS
-      : -DELTA_DEMO_ENTRY_LIMIT_BUFFER_POINTS
-  );
-  if (limitPrice <= 0) {
-    throw new RangeError("Entry limit price must be positive");
-  }
-  return limitPrice;
-}
-
-function paperOrderToDeltaDemoOrder(order) {
-  const strategy = `${order.resolution}${order.pivot_lookback}`;
-  const limitPrice = calculateDeltaDemoEntryLimitPrice(order.price, order.order_side);
-  return {
-    product_id: DELTA_DEMO_PRODUCT_ID,
-    product_symbol: "BTCUSD",
-    ...(strategy === "1m14" || strategy === "15m14"
-      ? { client_order_id: `${strategy}_${Date.now()}` }
-      : {}),
-    size: order.contract_count,
-    side: order.order_side,
-    order_type: "limit_order",
-    stop_order_type: "stop_loss_order",
-    stop_price: String(order.price),
-    limit_price: String(limitPrice),
-    stop_trigger_method: "last_traded_price",
-    time_in_force: "gtc",
-    post_only: true,
-    reduce_only: false
-  };
-}
-
 function exchangeOrderResponse(value, status, attemptId, logStatus) {
   return jsonResponse(value, status, {
     "x-order-attempt-id": attemptId,
@@ -549,8 +506,7 @@ export default {
     if (url.pathname === "/login") {
       const expectedToken = env.ADMIN_TOKEN?.trim();
       if (expectedToken && await adminSessionMatches(request, expectedToken)) {
-        const destination = url.searchParams.get("next") === "/paper" ? "/paper" : "/database";
-        return Response.redirect(new URL(destination, url), 302);
+        return Response.redirect(new URL("/database", url), 302);
       }
       return new Response(LOGIN_HTML, {
         headers: {
@@ -593,20 +549,12 @@ export default {
       return stub.fetch(new Request(url.origin + url.pathname.replace("/api", "") + url.search, request));
     }
 
-    if (url.pathname === "/api/runtime/status") {
-      if (request.method !== "GET") {
-        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "GET" });
-      }
-      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
-      return stub.fetch(new Request(url.origin + "/runtime-status", request));
-    }
-
     if (url.pathname === "/api/candles") {
-      return getCandles();
+      return getCandles(env);
     }
 
     if (url.pathname === "/api/liquidity-swings") {
-      return getLiquiditySwings(url);
+      return getLiquiditySwings(url, env);
     }
 
     if (url.pathname === "/api/ltp") {
@@ -614,26 +562,16 @@ export default {
       return stub.fetch(new Request(url.origin + "/ltp", request));
     }
 
-    if (url.pathname === "/api/paper/state") {
-      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
-      return stub.fetch(new Request(url.origin + "/paper-state", request));
-    }
-
-    if (url.pathname === "/api/paper/events") {
-      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
-      return stub.fetch(new Request(url.origin + "/paper-events", request));
-    }
-
     if (url.pathname === "/events") {
       const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
       return stub.fetch(new Request(url.origin + "/events", request));
     }
 
-    const page = url.pathname === "/candles"
-      ? CANDLES_HTML
-      : url.pathname === "/paper"
-        ? PAPER_HTML
-        : INDEX_HTML;
+    if (url.pathname === "/paper" || url.pathname.startsWith("/api/")) {
+      return jsonResponse({ error: "Not found" }, 404);
+    }
+
+    const page = url.pathname === "/candles" ? CANDLES_HTML : INDEX_HTML;
     return new Response(page, {
       headers: {
         "content-type": "text/html;charset=UTF-8",
@@ -643,10 +581,10 @@ export default {
   }
 };
 
-async function getCandles() {
+async function getCandles(env) {
   const end = Math.floor(Date.now() / 60_000) * 60;
   const start = end - 24 * 60 * 60;
-  const candles = await fetchDeltaCandles("1m", start, end);
+  const candles = await fetchDeltaCandles(env, "1m", start, end);
 
   if (!candles) {
     return jsonResponse(
@@ -664,7 +602,7 @@ async function getCandles() {
   });
 }
 
-async function getLiquiditySwings(url) {
+async function getLiquiditySwings(url, env) {
   const resolution = url.searchParams.get("resolution") ?? "15m";
   const pivotLookback = Number(url.searchParams.get("pivot") ?? 14);
   const allowedResolutions = new Set(["1m", "3m", "5m", "15m"]);
@@ -680,7 +618,7 @@ async function getLiquiditySwings(url) {
   const candleSeconds = Number.parseInt(resolution, 10) * 60;
   const end = Math.floor(Date.now() / (candleSeconds * 1000)) * candleSeconds;
   const start = end - 24 * 60 * 60;
-  const sourceCandles = await fetchDeltaCandles(resolution, start, end);
+  const sourceCandles = await fetchDeltaCandles(env, resolution, start, end);
 
   if (!sourceCandles) {
     return jsonResponse(
@@ -719,14 +657,15 @@ async function getLiquiditySwings(url) {
   });
 }
 
-async function fetchDeltaCandles(resolution, start, end) {
+async function fetchDeltaCandles(env, resolution, start, end) {
   const params = new URLSearchParams({
     resolution,
     symbol: "BTCUSD",
     start: String(start),
     end: String(end)
   });
-  const response = await fetch(`${DELTA_API}/v2/history/candles?${params}`, {
+  const deltaRestUrl = configuredEndpoint(env, "DELTA_REST_API_URL", "https:");
+  const response = await fetch(`${deltaRestUrl}/v2/history/candles?${params}`, {
     headers: {
       accept: "application/json",
       "user-agent": "btc-ltp-dashboard/1.0"
@@ -753,31 +692,24 @@ export class BtcLtpDurableObject {
     this.state = state;
     this.env = env;
     this.sql = state.storage.sql;
-    this.engineEnabled = false;
-    this.engineEnabledPromise = null;
     this.clients = new Set();
-    this.paperClients = new Set();
-    this.paperRevision = 0;
     this.socket = null;
     this.keepAliveTimer = null;
     this.reconnectTimer = null;
     this.startPromise = null;
     this.alarmScheduled = false;
     this.initializeDatabase();
-    this.runtime = this.readRuntime();
     this.latest = null;
     this.lastLtpUpdatedAt = 0;
-    this.lastPaperLtp = null;
-    this.lastRuntimeSnapshotAt = Date.now();
-    this.strategyRuntimeCache = new Map(PAPER_STRATEGIES.map(strategy => [
+    this.marketCandleCache = new Map(PAPER_STRATEGIES.map(strategy => [
       paperStrategyKey(strategy),
-      this.readStrategyRuntime(strategy)
+      {
+        candleStart: null,
+        candle: { open: null, high: null, low: null, close: null },
+        completedCandle: null
+      }
     ]));
-    this.pendingEntryCache = new Map(
-      this.sql.exec(
-        "SELECT * FROM paper_orders WHERE order_type = 'entry' AND status = 'pending'"
-      ).toArray().map(order => [order.id, order])
-    );
+    this.lastStopCandleRefreshAt = new Map();
     this.exchangeProtectiveStopCache = new Map(
       this.sql.exec(
         "SELECT * FROM exchange_protective_stops WHERE status = 'active'"
@@ -787,27 +719,6 @@ export class BtcLtpDurableObject {
       [...this.exchangeProtectiveStopCache.keys()].map(orderId => [orderId, Date.now()])
     );
     this.exchangeStopUpdatesInFlight = new Set();
-    this.openPositionCache = new Map(
-      this.sql.exec("SELECT * FROM paper_positions WHERE status = 'open'")
-        .toArray()
-        .map(position => [position.id, position])
-    );
-    this.persistedStrategyRuntimeCache = new Map(
-      [...this.strategyRuntimeCache].map(([key, runtime]) => [key, { ...runtime }])
-    );
-    this.persistedPositionCache = new Map(
-      [...this.openPositionCache].map(([id, position]) => [id, { ...position }])
-    );
-    this.lastPositionSnapshotAt = new Map(
-      [...this.openPositionCache.keys()].map(positionId => [positionId, Date.now()])
-    );
-    this.persistedRuntimeCandle = {
-      candle_start: this.runtime.candle_start,
-      candle_open: this.runtime.candle_open,
-      candle_high: this.runtime.candle_high,
-      candle_low: this.runtime.candle_low,
-      candle_close: this.runtime.candle_close
-    };
   }
 
   async fetch(request) {
@@ -844,47 +755,6 @@ export class BtcLtpDurableObject {
         return jsonResponse({ error: validation.error }, 400);
       }
       return this.submitDemoOrder(validation.order);
-    }
-
-    if (url.pathname === "/runtime-status") {
-      if (request.method !== "GET") {
-        return jsonResponse({ error: "Method not allowed" }, 405);
-      }
-      const enabled = await this.getEngineEnabled();
-      return jsonResponse({
-        enabled,
-        feed: enabled
-          ? this.socket?.readyState === WebSocket.OPEN ? "connected" : "connecting"
-          : "off",
-        ltp: this.latest?.ltp ?? null
-      });
-    }
-
-    if (url.pathname === "/runtime/control") {
-      if (request.method !== "POST") {
-        return jsonResponse({ error: "Method not allowed" }, 405);
-      }
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: "Expected a JSON body" }, 400);
-      }
-      if (typeof body?.enabled !== "boolean") {
-        return jsonResponse({ error: "enabled must be a boolean" }, 400);
-      }
-      await this.setEngineEnabled(body.enabled);
-      if (body.enabled) {
-        await this.ensureConnected();
-      } else {
-        await this.stopEngine();
-      }
-      return jsonResponse({
-        enabled: this.engineEnabled,
-        feed: this.engineEnabled
-          ? this.socket?.readyState === WebSocket.OPEN ? "connected" : "connecting"
-          : "off"
-      });
     }
 
     if (url.pathname === "/admin/tables") {
@@ -972,93 +842,27 @@ export class BtcLtpDurableObject {
           `DELETE FROM ${tableName} WHERE ${config.primaryKey} = ?`,
           rowKey
         ).rowsWritten;
-        if (deleted && tableName === "paper_runtime") {
-          this.sql.exec("INSERT OR IGNORE INTO paper_runtime (id) VALUES (1)");
-          this.sql.exec(
-            `UPDATE paper_runtime
-             SET last_ltp = NULL, last_ltp_at = NULL, mark_price = NULL, change_24h = NULL
-             WHERE last_ltp IS NOT NULL OR last_ltp_at IS NOT NULL
-                OR mark_price IS NOT NULL OR change_24h IS NOT NULL`
-          );
-        }
-        if (deleted && tableName === "paper_strategy_runtime") {
-          this.sql.exec(
-            "INSERT OR IGNORE INTO paper_strategy_runtime (strategy_key) VALUES (?)",
-            rowKey
-          );
-        }
       });
       if (!deleted) return jsonResponse({ error: "Row not found" }, 404);
-      if (tableName === "paper_runtime") {
-        this.runtime = this.readRuntime();
-        this.latest = null;
-        this.lastLtpUpdatedAt = 0;
-        this.lastPaperLtp = null;
-        this.persistedRuntimeCandle = {
-          candle_start: this.runtime.candle_start,
-          candle_open: this.runtime.candle_open,
-          candle_high: this.runtime.candle_high,
-          candle_low: this.runtime.candle_low,
-          candle_close: this.runtime.candle_close
-        };
-      }
-      if (tableName === "paper_strategy_runtime") {
-        const strategy = PAPER_STRATEGIES.find(
-          item => paperStrategyKey(item) === rowKey
-        );
-        if (strategy) {
-          const runtime = this.readStrategyRuntime(strategy);
-          this.strategyRuntimeCache.set(rowKey, runtime);
-          this.persistedStrategyRuntimeCache.set(rowKey, { ...runtime });
-        }
-      }
-      if (tableName === "paper_orders") {
-        this.pendingEntryCache.delete(rowKey);
-      }
-      if (tableName === "paper_positions") {
-        this.openPositionCache.delete(rowKey);
-        this.persistedPositionCache.delete(rowKey);
-        this.lastPositionSnapshotAt.delete(rowKey);
-      }
-      this.paperRevision += 1;
-      this.broadcastPaperState();
       return jsonResponse({
         deleted: true,
         table: tableName,
         id: rowKey,
-        reset: tableName === "paper_runtime" || tableName === "paper_strategy_runtime"
+        reset: false
       });
     }
 
     if (url.pathname === "/ltp") {
-      const enabled = await this.getEngineEnabled();
-      if (enabled) {
-        this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
-      }
+      this.ensureConnected().catch(error => console.error("BTCUSD feed startup failed", error));
+      const feed = this.socket?.readyState === WebSocket.OPEN ? "live" : "connecting";
       return jsonResponse({
         ...(this.latest ?? { symbol: "BTCUSD" }),
-        enabled,
-        status: !enabled
-          ? "off"
-          : this.socket?.readyState === WebSocket.OPEN ? "live" : "connecting"
+        status: feed
       });
-    }
-
-    if (url.pathname === "/paper-state") {
-      if (await this.getEngineEnabled()) await this.ensureConnected();
-      return jsonResponse(this.getPaperState());
     }
 
     if (url.pathname === "/events") {
       return this.createSseResponse(request);
-    }
-
-    if (url.pathname === "/paper-events") {
-      return this.createSseResponse(
-        request,
-        this.paperClients,
-        this.paperStateSnapshot()
-      );
     }
 
     return new Response("Not found", { status: 404 });
@@ -1108,7 +912,9 @@ export class BtcLtpDurableObject {
     if (!strategyMatch) {
       return jsonResponse({ accepted: true, ignored: "unrecognized_client_order_id" }, 202);
     }
-    const strategy = strategyMatch[1] === "1m14" ? PAPER_STRATEGIES[1] : PAPER_STRATEGIES[0];
+    const strategy = strategyMatch[1] === "1m14"
+      ? PAPER_STRATEGIES[1]
+      : PAPER_STRATEGIES[0];
     if (event.side !== "buy" && event.side !== "sell") {
       return jsonResponse({ error: "Filled order is missing a valid side" }, 400);
     }
@@ -1116,10 +922,6 @@ export class BtcLtpDurableObject {
     if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
       return jsonResponse({ error: "Filled order is missing a valid average_fill_price" }, 400);
     }
-    if (!await this.getEngineEnabled()) {
-      return jsonResponse({ accepted: true, skipped: "paper_engine_off" }, 202);
-    }
-
     const existing = this.sql.exec(
       "SELECT status FROM exchange_protective_stops WHERE entry_order_id = ?",
       eventOrderId
@@ -1157,7 +959,7 @@ export class BtcLtpDurableObject {
     let upstream;
     try {
       upstream = await fetch(
-        `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
+        `${configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:")}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
         {
           method: "POST",
           headers: {
@@ -1255,6 +1057,9 @@ export class BtcLtpDurableObject {
       updated_at: now
     });
     this.lastExchangeStopSnapshotAt.set(String(eventOrderId), now);
+    this.ensureConnected().catch(error => {
+      console.error("Could not start BTCUSD feed for protective-stop management", error);
+    });
 
     return jsonResponse({
       accepted: true,
@@ -1281,19 +1086,10 @@ export class BtcLtpDurableObject {
 
     const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
     const candleStart = Math.floor(timestampSeconds / candleSeconds) * candleSeconds;
-    const runtime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
-    if (
-      runtime?.candle_start === candleStart &&
-      Date.now() - this.lastLtpUpdatedAt <= 30_000 &&
-      Number.isFinite(runtime.candle_high) &&
-      Number.isFinite(runtime.candle_low)
-    ) {
-      return { high: runtime.candle_high, low: runtime.candle_low };
-    }
-
     let candles;
     try {
       candles = await fetchDeltaCandles(
+        this.env,
         strategy.resolution,
         candleStart,
         candleStart + candleSeconds
@@ -1309,73 +1105,16 @@ export class BtcLtpDurableObject {
     return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : null;
   }
 
-  async submitPendingExchangeOrders(blockedGroups = new Set()) {
-    const orders = this.sql.exec(
-      `SELECT paper_orders.*
-       FROM paper_orders
-       LEFT JOIN exchange_order_attempts
-         ON exchange_order_attempts.source_order_id = paper_orders.id
-       WHERE paper_orders.order_type = 'entry'
-         AND paper_orders.status = 'pending'
-         AND exchange_order_attempts.id IS NULL
-       ORDER BY paper_orders.created_at ASC
-       LIMIT 100`
-    ).toArray();
-
-    for (const order of orders) {
-      if (!this.engineEnabled) return;
-      const group = `${order.resolution}:${order.pivot_lookback}:${order.trade_side}`;
-      if (blockedGroups.has(group)) {
-        console.error(
-          "Holding new Delta demo order because a stale order cancellation is unresolved",
-          order.id
-        );
-        continue;
-      }
-      const response = await this.submitDemoOrder(
-        paperOrderToDeltaDemoOrder(order),
-        { sourceOrderId: order.id, levelKey: order.level_key }
-      );
-      if (!response.ok) {
-        console.error(
-          "Automatic Delta demo order placement failed",
-          order.id,
-          response.status
-        );
-      }
-    }
-  }
-
-  async submitDemoOrder(order, { sourceOrderId = null, levelKey = null } = {}) {
+  async submitDemoOrder(order) {
     const attemptId = crypto.randomUUID();
-    if (sourceOrderId !== null) {
-      const existing = this.sql.exec(
-        "SELECT id, status FROM exchange_order_attempts WHERE source_order_id = ?",
-        sourceOrderId
-      ).toArray()[0];
-      if (existing) {
-        return exchangeOrderResponse(
-          {
-            error: "An exchange order attempt already exists for this paper order",
-            id: existing.id,
-            status: existing.status
-          },
-          409,
-          existing.id,
-          "existing"
-        );
-      }
-    }
 
     const now = Date.now();
     try {
       this.sql.exec(
         `INSERT INTO exchange_order_attempts (
-          id, source_order_id, level_key, request_payload, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, 'submitting', ?, ?)`,
+          id, request_payload, status, created_at, updated_at
+        ) VALUES (?, ?, 'submitting', ?, ?)`,
         attemptId,
-        sourceOrderId,
-        levelKey,
         JSON.stringify(order),
         now,
         now
@@ -1429,15 +1168,18 @@ export class BtcLtpDurableObject {
 
     let upstream;
     try {
-      upstream = await fetch(DELTA_DEMO_ORDER_API, {
-        method: "POST",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-          "x-api-key": apiKey
-        },
-        body: JSON.stringify(order)
-      });
+      upstream = await fetch(
+        configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:"),
+        {
+          method: "POST",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            "x-api-key": apiKey
+          },
+          body: JSON.stringify(order)
+        }
+      );
     } catch (error) {
       console.error("Delta demo order placement request failed", error);
       finalizeAttempt(
@@ -1638,18 +1380,21 @@ export class BtcLtpDurableObject {
 
     let upstream;
     try {
-      upstream = await fetch(DELTA_DEMO_ORDER_API, {
-        method: "DELETE",
-        headers: {
-          accept: "application/json",
-          "content-type": "application/json",
-          "x-api-key": apiKey
-        },
-        body: JSON.stringify({
-          id: exchangeOrderId,
-          product_id: DELTA_DEMO_PRODUCT_ID
-        })
-      });
+      upstream = await fetch(
+        configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:"),
+        {
+          method: "DELETE",
+          headers: {
+            accept: "application/json",
+            "content-type": "application/json",
+            "x-api-key": apiKey
+          },
+          body: JSON.stringify({
+            id: exchangeOrderId,
+            product_id: DELTA_DEMO_PRODUCT_ID
+          })
+        }
+      );
     } catch (error) {
       console.error("Delta demo order cancellation request failed", error);
       finalizeCancellation(
@@ -2080,12 +1825,6 @@ export class BtcLtpDurableObject {
       `${remarkMinute}.0`,
       `${remarkPivot}.0`
     );
-    this.sql.exec(
-      `UPDATE paper_orders SET status = 'cancelled', updated_at = ?
-       WHERE order_type = 'entry' AND status = 'pending'
-         AND resolution = '1m' AND pivot_lookback = 7`,
-      Date.now()
-    );
   }
 
   readRuntime() {
@@ -2099,67 +1838,30 @@ export class BtcLtpDurableObject {
     ).toArray()[0];
   }
 
-  async getEngineEnabled() {
-    if (!this.engineEnabledPromise) {
-      this.engineEnabledPromise = this.state.storage.get("engineEnabled").then(value => {
-        this.engineEnabled = value === true;
-        return this.engineEnabled;
-      });
-    }
-    return this.engineEnabledPromise;
-  }
-
-  async setEngineEnabled(enabled) {
-    const current = await this.getEngineEnabled();
-    if (current === enabled) return;
-    await this.state.storage.put("engineEnabled", enabled);
-    this.engineEnabled = enabled;
-    this.engineEnabledPromise = Promise.resolve(enabled);
-  }
-
   async ensureConnected() {
-    if (!await this.getEngineEnabled()) return;
     if (this.startPromise) return this.startPromise;
 
     this.startPromise = (async () => {
-      if (!this.engineEnabled) return;
       if (!this.latest || Date.now() - this.lastLtpUpdatedAt > 30_000) {
         await this.loadInitialTicker();
       }
-      if (!this.engineEnabled) return;
       for (const strategy of PAPER_STRATEGIES) {
-        if (!this.engineEnabled) return;
-        const strategyRuntime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
-        if (
-          !strategyRuntime.last_swing_refresh_at ||
-          Date.now() - strategyRuntime.last_swing_refresh_at >= strategy.refreshIntervalMs
-        ) {
-          await this.refreshPaperLevels(strategy);
+        const key = paperStrategyKey(strategy);
+        const refreshedAt = this.lastStopCandleRefreshAt.get(key) ?? 0;
+        if (Date.now() - refreshedAt >= strategy.refreshIntervalMs) {
+          await this.refreshStopCandles(strategy);
         }
       }
-      if (!this.engineEnabled) return;
       if (this.socket?.readyState !== WebSocket.OPEN && !this.reconnectTimer) {
         await this.connectWebSocket();
       }
-      if (!this.engineEnabled) return;
       if (!this.alarmScheduled) {
         const existingAlarm = await this.state.storage.getAlarm();
-        if (!this.engineEnabled) return;
         if (existingAlarm === null) {
           await this.state.storage.setAlarm(Date.now() + PAPER_ALARM_MS);
         }
-        if (!this.engineEnabled) {
-          if (await this.state.storage.getAlarm() !== null) {
-            await this.state.storage.deleteAlarm();
-          }
-          return;
-        }
         this.alarmScheduled = true;
       }
-      if (!this.engineEnabled) return;
-      const blockedGroups = await this.cancelStaleExchangeOrders();
-      if (!this.engineEnabled) return;
-      await this.submitPendingExchangeOrders(blockedGroups);
     })();
 
     try {
@@ -2169,50 +1871,10 @@ export class BtcLtpDurableObject {
     }
   }
 
-  async stopEngine() {
-    if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    this.keepAliveTimer = null;
-    this.reconnectTimer = null;
-
-    const socket = this.socket;
-    this.socket = null;
-    if (
-      socket &&
-      (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
-    ) {
-      try {
-        socket.close(1000, "Engine disabled");
-      } catch (error) {
-        console.error("Could not close Delta WebSocket after disabling engine", error);
-      }
-    }
-
-    this.alarmScheduled = false;
-
-    const latest = {
-      ...(this.latest ?? {}),
-      symbol: "BTCUSD",
-      status: "off",
-      enabled: false
-    };
-    await this.closeSseClients(
-      this.clients,
-      `data: ${JSON.stringify(latest)}\n\n`
-    );
-    await this.closeSseClients(
-      this.paperClients,
-      `data: ${JSON.stringify(this.paperStateSnapshot())}\n\n`
-    );
-    if (await this.state.storage.getAlarm() !== null) {
-      await this.state.storage.deleteAlarm();
-    }
-    this.flushRuntimeSnapshot(Date.now());
-  }
-
   async loadInitialTicker() {
     try {
-      const response = await fetch(`${DELTA_API}/v2/tickers/BTCUSD`, {
+      const deltaRestUrl = configuredEndpoint(this.env, "DELTA_REST_API_URL", "https:");
+      const response = await fetch(`${deltaRestUrl}/v2/tickers/BTCUSD`, {
         headers: {
           accept: "application/json",
           "user-agent": "btc-ltp-dashboard/1.0"
@@ -2227,7 +1889,6 @@ export class BtcLtpDurableObject {
         console.error("Delta REST bootstrap returned no BTCUSD ticker");
         return;
       }
-      if (!this.engineEnabled) return;
       this.updateTicker(body.result);
     } catch (error) {
       console.error("Delta REST bootstrap failed", error);
@@ -2236,13 +1897,14 @@ export class BtcLtpDurableObject {
 
   async connectWebSocket() {
     if (
-      !this.engineEnabled ||
       this.socket?.readyState === WebSocket.OPEN ||
       this.socket?.readyState === WebSocket.CONNECTING
     ) return;
 
     try {
-      const socket = new WebSocket(DELTA_WS);
+      const socket = new WebSocket(
+        configuredEndpoint(this.env, "DELTA_PUBLIC_WS_URL", "wss:")
+      );
       this.socket = socket;
       socket.addEventListener("open", () => {
         if (this.socket !== socket) return;
@@ -2322,13 +1984,9 @@ export class BtcLtpDurableObject {
       timestamp: toIsoTimestamp(ticker.timestamp) ?? new Date().toISOString()
     };
 
-    if (isTrade) {
-      this.processPaperTick(ltp);
-    } else {
-      this.lastPaperLtp = ltp;
-      this.flushRuntimeSnapshot(Date.now());
-    }
-    this.lastLtpUpdatedAt = Date.now();
+    const now = Date.now();
+    this.lastLtpUpdatedAt = now;
+    if (isTrade) this.processMarketTick(ltp, now);
     this.broadcastLatest();
   }
 
@@ -2444,115 +2102,40 @@ export class BtcLtpDurableObject {
     }
   }
 
-  processPaperTick(ltp) {
-    const now = Date.now();
+  processMarketTick(ltp, now) {
     const nowSeconds = Math.floor(now / 1000);
     const candlesByStrategy = new Map();
     for (const strategy of PAPER_STRATEGIES) {
       const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
       const candleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
-      const strategyRuntime = this.strategyRuntimeCache.get(paperStrategyKey(strategy));
-      const hasCurrentCandle = strategyRuntime.candle_start === candleStart;
-      const completedCandle = !hasCurrentCandle && strategyRuntime.candle_start !== null
+      const key = paperStrategyKey(strategy);
+      const previous = this.marketCandleCache.get(key);
+      const hasCurrentCandle = previous.candleStart === candleStart;
+      const completedCandle = hasCurrentCandle
+        ? previous.completedCandle
+        : previous.candleStart !== null
         ? {
-            time: strategyRuntime.candle_start,
-            high: strategyRuntime.candle_high,
-            low: strategyRuntime.candle_low
+            time: previous.candleStart,
+            high: previous.candle.high,
+            low: previous.candle.low
           }
         : null;
       const candle = hasCurrentCandle
         ? {
-            open: strategyRuntime.candle_open,
-            high: Math.max(strategyRuntime.candle_high, ltp),
-            low: Math.min(strategyRuntime.candle_low, ltp),
+            open: previous.candle.open,
+            high: Math.max(previous.candle.high, ltp),
+            low: Math.min(previous.candle.low, ltp),
             close: ltp
           }
         : { open: ltp, high: ltp, low: ltp, close: ltp };
-      candlesByStrategy.set(paperStrategyKey(strategy), {
+      candlesByStrategy.set(key, {
         candleStart,
         candle,
         completedCandle
       });
     }
-    const previousLtp = this.lastPaperLtp;
-
-    if (previousLtp !== null) {
-      for (const order of [...this.pendingEntryCache.values()]) {
-        const strategy = findPaperStrategy(order.resolution, order.pivot_lookback);
-        if (!strategy) {
-          throw new Error(
-            `Unknown paper strategy on order ${order.id}: ${order.resolution}/${order.pivot_lookback}`
-          );
-        }
-        const crossed = order.trade_side === "long"
-          ? previousLtp < order.price && ltp >= order.price
-          : previousLtp > order.price && ltp <= order.price;
-        if (crossed) {
-          const strategyCandle = candlesByStrategy.get(paperStrategyKey(strategy)).candle;
-          this.openPaperPosition(order, strategyCandle, now, strategy);
-        }
-      }
-    }
-
-    for (const position of [...this.openPositionCache.values()]) {
-      const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
-      if (!strategy) {
-        throw new Error(
-          `Unknown paper strategy on position ${position.id}: ${position.resolution}/${position.pivot_lookback}`
-        );
-      }
-      const positionCandle = candlesByStrategy.get(paperStrategyKey(strategy));
-      const managedPosition = this.managePaperStop(
-        position,
-        ltp,
-        now,
-        strategy,
-        positionCandle.candleStart,
-        positionCandle.completedCandle
-      );
-      const stopped = managedPosition.trade_side === "long"
-        ? ltp <= managedPosition.stop_price
-        : ltp >= managedPosition.stop_price;
-      if (stopped) {
-        this.closePaperPosition(managedPosition, now);
-      } else {
-        this.openPositionCache.set(managedPosition.id, managedPosition);
-      }
-    }
-
-    for (const strategy of PAPER_STRATEGIES) {
-      const key = paperStrategyKey(strategy);
-      const strategyCandle = candlesByStrategy.get(key);
-      const previous = this.strategyRuntimeCache.get(key);
-      this.strategyRuntimeCache.set(key, {
-        ...previous,
-        candle_start: strategyCandle.candleStart,
-        candle_open: strategyCandle.candle.open,
-        candle_high: strategyCandle.candle.high,
-        candle_low: strategyCandle.candle.low,
-        candle_close: strategyCandle.candle.close
-      });
-    }
-
-    const defaultCandle = candlesByStrategy.get(paperStrategyKey(DEFAULT_PAPER_STRATEGY));
-    this.runtime = {
-      ...this.runtime,
-      last_ltp: null,
-      last_ltp_at: null,
-      mark_price: null,
-      change_24h: null,
-      candle_start: defaultCandle.candleStart,
-      candle_open: defaultCandle.candle.open,
-      candle_high: defaultCandle.candle.high,
-      candle_low: defaultCandle.candle.low,
-      candle_close: defaultCandle.candle.close
-    };
-    this.lastPaperLtp = ltp;
-    this.lastLtpUpdatedAt = now;
+    this.marketCandleCache = candlesByStrategy;
     this.scheduleExchangeProtectiveStopUpdates(ltp, now, candlesByStrategy);
-    this.flushRuntimeSnapshot(now);
-    this.broadcastLatest();
-    this.broadcastPaperState();
   }
 
   openPaperPosition(order, candle, now, strategy) {
@@ -2978,7 +2561,7 @@ export class BtcLtpDurableObject {
       let upstream;
       try {
         upstream = await fetch(
-          `${DELTA_DEMO_ORDER_API}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
+          `${configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:")}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
           {
             method: "PUT",
             headers: {
@@ -3308,6 +2891,88 @@ export class BtcLtpDurableObject {
     this.paperRevision += 1;
   }
 
+  async refreshStopCandles(strategy) {
+    const now = Date.now();
+    const key = paperStrategyKey(strategy);
+    this.lastStopCandleRefreshAt.set(key, now);
+    const nowSeconds = Math.floor(now / 1000);
+    const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
+    const currentCandleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
+    const start = currentCandleStart - 24 * 60 * 60;
+    let sourceCandles;
+    try {
+      sourceCandles = await fetchDeltaCandles(
+        this.env,
+        strategy.resolution,
+        start,
+        nowSeconds + 1
+      );
+    } catch (error) {
+      console.error(
+        `Delta ${strategy.resolution} candle refresh for protective stops failed`,
+        error
+      );
+      return;
+    }
+
+    if (!sourceCandles) {
+      console.error(`Unable to refresh Delta ${strategy.resolution} candles for protective stops`);
+      return;
+    }
+
+    const candles = sourceCandles.map(candle => ({
+      time: Number(candle.time),
+      open: Number(candle.open),
+      high: Number(candle.high),
+      low: Number(candle.low),
+      close: Number(candle.close)
+    }));
+    if (candles.some(candle =>
+      !Number.isSafeInteger(candle.time) ||
+      ![candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)
+    )) {
+      console.error(`Delta Exchange returned invalid ${strategy.resolution} candles`);
+      return;
+    }
+
+    const latestCompletedCandle = candles
+      .filter(candle => candle.time < currentCandleStart)
+      .reduce((latest, candle) => !latest || candle.time > latest.time ? candle : latest, null);
+    const currentCandle = candles.find(candle => candle.time === currentCandleStart);
+    const previous = this.marketCandleCache.get(key);
+    const ltp = this.latest?.ltp;
+    if (!currentCandle && previous.candleStart !== currentCandleStart) return;
+
+    const candle = currentCandle
+      ? {
+          open: currentCandle.open,
+          high: ltp === undefined ? currentCandle.high : Math.max(currentCandle.high, ltp),
+          low: ltp === undefined ? currentCandle.low : Math.min(currentCandle.low, ltp),
+          close: ltp ?? currentCandle.close
+        }
+      : previous.candle;
+    const completedCandle = latestCompletedCandle
+      ? {
+          time: latestCompletedCandle.time,
+          high: latestCompletedCandle.high,
+          low: latestCompletedCandle.low
+        }
+      : previous.completedCandle;
+
+    this.marketCandleCache.set(key, {
+      candleStart: currentCandleStart,
+      candle,
+      completedCandle
+    });
+    if (ltp !== undefined) {
+      this.scheduleExchangeProtectiveStopUpdates(
+        ltp,
+        now,
+        this.marketCandleCache
+      );
+    }
+  }
+
   async refreshPaperLevels(strategy) {
     const now = Date.now();
     const nowSeconds = Math.floor(now / 1000);
@@ -3316,7 +2981,12 @@ export class BtcLtpDurableObject {
     const start = currentCandleStart - 24 * 60 * 60;
     let sourceCandles;
     try {
-      sourceCandles = await fetchDeltaCandles(strategy.resolution, start, nowSeconds + 1);
+      sourceCandles = await fetchDeltaCandles(
+        this.env,
+        strategy.resolution,
+        start,
+        nowSeconds + 1
+      );
     } catch (error) {
       console.error(`Paper ${strategy.resolution}/${strategy.pivotLookback} swing refresh failed`, error);
       return;
@@ -3603,12 +3273,7 @@ export class BtcLtpDurableObject {
 
   async alarm() {
     this.alarmScheduled = false;
-    if (!await this.getEngineEnabled()) {
-      await this.stopEngine();
-      return;
-    }
     await this.ensureConnected();
-    this.flushRuntimeSnapshot(Date.now());
   }
 
   broadcastLatest() {
@@ -3665,7 +3330,6 @@ export class BtcLtpDurableObject {
     clients = this.clients,
     initialData = this.latest ?? { symbol: "BTCUSD", status: "connecting" }
   ) {
-    const enabled = await this.getEngineEnabled();
     const { readable, writable } = new TransformStream();
     const writer = writable.getWriter();
     const encoder = new TextEncoder();
@@ -3691,24 +3355,10 @@ export class BtcLtpDurableObject {
     };
     send.close = close;
 
-    const data = clients === this.paperClients
-      ? this.paperStateSnapshot()
-      : enabled
-        ? initialData
-        : {
-          ...(this.latest ?? {}),
-          symbol: "BTCUSD",
-          status: "off",
-          enabled: false
-        };
-    const initialMessage = `retry: 3000\n\ndata: ${JSON.stringify(data)}\n\n`;
-    if (enabled) {
-      clients.add(send);
-      send(initialMessage);
-      this.ensureConnected().catch(error => console.error("Paper engine startup failed", error));
-    } else {
-      send(initialMessage).then(close);
-    }
+    const initialMessage = `retry: 3000\n\ndata: ${JSON.stringify(initialData)}\n\n`;
+    clients.add(send);
+    send(initialMessage);
+    this.ensureConnected().catch(error => console.error("BTCUSD feed startup failed", error));
 
     request.signal?.addEventListener("abort", () => {
       close();
@@ -3739,7 +3389,7 @@ export class BtcLtpDurableObject {
   }
 
   scheduleReconnect() {
-    if (!this.engineEnabled || this.reconnectTimer) return;
+    if (this.reconnectTimer) return;
     if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
     this.keepAliveTimer = null;
     const socket = this.socket;
@@ -3805,28 +3455,13 @@ const INDEX_HTML = `<!doctype html>
     .badge { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: #f5b642; box-shadow: 0 0 14px currentColor; }
     .dot.live { background: #52d9a2; color: #52d9a2; }
-    .engine-control { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 24px; padding: 14px; border: 1px solid #ffffff20; border-radius: 12px; }
-    .engine-control small { display: block; margin-top: 5px; color: #a9bdd3; }
-    button { border: 1px solid #ffffff30; border-radius: 8px; padding: 9px 13px; background: #18324d; color: #eef6ff; font: inherit; cursor: pointer; }
-    button:disabled { opacity: .6; cursor: wait; }
-    #control-message { min-height: 1.4em; color: #ff9a9a; font-size: 13px; }
-    #login-link { color: #85c7ff; }
   </style>
 </head>
 <body>
   <main>
     <div class="eyebrow">Delta Exchange</div>
     <h1>BTCUSD Perpetual LTP</h1>
-    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
-    <div class="engine-control">
-      <div>
-        <strong id="engine-state">Checking engine…</strong>
-        <small>Off pauses the live feed and paper engine.</small>
-      </div>
-      <button id="engine-toggle" type="button" disabled>Checking…</button>
-    </div>
-    <p id="control-message" role="status"></p>
-    <a id="login-link" href="/login" hidden>Sign in to control the engine</a>
+    <nav><a href="/">Live price</a><a href="/candles">Last 24 hours · 1 minute</a><a href="/database">SQLite data</a></nav>
     <p class="ltp" id="ltp">Connecting...</p>
     <div class="meta">
       <span id="mark"></span>
@@ -3838,38 +3473,9 @@ const INDEX_HTML = `<!doctype html>
     const mark = document.querySelector("#mark");
     const status = document.querySelector("#status");
     const dot = document.querySelector("#dot");
-    const engineState = document.querySelector("#engine-state");
-    const engineToggle = document.querySelector("#engine-toggle");
-    const controlMessage = document.querySelector("#control-message");
-    const loginLink = document.querySelector("#login-link");
-    let engineEnabled = false;
-    let source = null;
-
-    function setEngineEnabled(enabled, feed = enabled ? "connecting" : "off") {
-      engineEnabled = enabled;
-      engineState.textContent = enabled ? "Engine is on" : "Engine is off";
-      engineToggle.textContent = enabled ? "Turn off" : "Turn on";
-      status.textContent = enabled ? feed : "Off";
-      if (enabled && !source) {
-        source = new EventSource("/events");
-        source.onmessage = handleFeedMessage;
-        source.onerror = () => {
-          status.textContent = engineEnabled ? "Reconnecting" : "Off";
-          dot.classList.remove("live");
-        };
-      } else if (!enabled && source) {
-        source.close();
-        source = null;
-        dot.classList.remove("live");
-      }
-    }
-
-    function handleFeedMessage(event) {
+    const source = new EventSource("/events");
+    source.onmessage = event => {
       const data = JSON.parse(event.data);
-      if (data.enabled === false || data.status === "off") {
-        setEngineEnabled(false);
-        return;
-      }
       if (typeof data.ltp === "number") {
         ltp.textContent = "$" + data.ltp.toLocaleString("en-US", {
           minimumFractionDigits: 2,
@@ -3881,46 +3487,11 @@ const INDEX_HTML = `<!doctype html>
       } else {
         status.textContent = "Connecting";
       }
-    }
-
-    async function loadEngineStatus() {
-      try {
-        const response = await fetch("/api/runtime/status", { cache: "no-store" });
-        const state = await response.json();
-        if (!response.ok) throw new Error(state.error || "Could not read engine status");
-        setEngineEnabled(state.enabled, state.feed);
-      } catch (error) {
-        engineState.textContent = "Engine status unavailable";
-        controlMessage.textContent = error.message;
-      } finally {
-        engineToggle.disabled = false;
-      }
-    }
-
-    engineToggle.addEventListener("click", async () => {
-      engineToggle.disabled = true;
-      controlMessage.textContent = "";
-      loginLink.hidden = true;
-      try {
-        const response = await fetch("/api/runtime/control", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ enabled: !engineEnabled })
-        });
-        const state = await response.json();
-        if (!response.ok) {
-          if (response.status === 401) loginLink.hidden = false;
-          throw new Error(state.error || "Could not change engine state");
-        }
-        setEngineEnabled(state.enabled, state.feed);
-      } catch (error) {
-        controlMessage.textContent = error.message;
-      } finally {
-        engineToggle.disabled = false;
-      }
-    });
-
-    loadEngineStatus();
+    };
+    source.onerror = () => {
+      status.textContent = "Reconnecting";
+      dot.classList.remove("live");
+    };
   </script>
 </body>
 </html>`;
@@ -3969,7 +3540,7 @@ const CANDLES_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">Delta Exchange · BTCUSD Perpetual</div>
         <h1>Last 24 hours · 1-minute candles</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a><a href="/database">SQLite data</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/database">SQLite data</a></nav>
       </div>
       <div class="actions">
         <span id="updated" aria-live="polite">Loading candles…</span>
@@ -4470,10 +4041,7 @@ const LOGIN_HTML = `<!doctype html>
         const result = await response.json();
         password.value = "";
         if (!response.ok) throw new Error(result.error || "Login failed");
-        const destination = new URLSearchParams(location.search).get("next") === "/paper"
-          ? "/paper"
-          : "/database";
-        location.replace(destination);
+        location.replace("/database");
       } catch (loginError) {
         error.textContent = loginError.message;
       } finally {
@@ -4533,13 +4101,11 @@ const DATABASE_HTML = `<!doctype html>
       <div>
         <div class="eyebrow">BTCUSD · Durable Object SQLite</div>
         <h1>Database records</h1>
-        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a><a href="/paper">Paper trades</a></nav>
+        <nav><a href="/">Live price</a><a href="/candles">24-hour candles</a></nav>
       </div>
     </header>
     <div class="notice">
-      Deleting a record is permanent. Removing an open position stops the engine managing it;
-      removing an order can allow the same swing level to be armed again. Runtime rows are reset
-      to empty defaults because the engine requires them.
+      Deleting a record permanently removes its audit history and cannot be undone.
     </div>
     <section id="browser">
       <div class="toolbar">

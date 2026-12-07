@@ -3,6 +3,11 @@
   "name": "broker-orders",
   "main": "src/index.js",
   "compatibility_date": "2026-12-05",
+  "vars": {
+    "DELTA_REST_API_URL": "https://api.india.delta.exchange",
+    "DELTA_PUBLIC_WS_URL": "wss://public-socket.india.delta.exchange",
+    "DELTA_DEMO_ORDER_API_URL": "https://trade.brinto.in/api/delta-demo/orders"
+  },
   "durable_objects": {
     "bindings": [
       {

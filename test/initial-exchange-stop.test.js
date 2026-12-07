@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applyCandleProfitLock,
-  calculateDeltaDemoEntryLimitPrice,
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice,
   shouldAttemptNewExchangeStopTarget
@@ -49,7 +48,6 @@ test("1m initial stops keep the 0.05% minimum and 0.20% maximum risk", () => {
     100.2
   );
 });
-
 test("crossed trailing stops rebase 0.02% from live price without loosening the active stop", () => {
   assertPrice(
     calculateExchangeStopUpdatePrice(100.2, 99, 100, true).stopPrice,
@@ -113,10 +111,4 @@ test("1m/14 profit lock protects 0.85% at +1% and never loosens the stop", () =>
     applyCandleProfitLock(99.1, 100, 1.2, false, 1, 0.85),
     99.1
   );
-});
-
-test("automatic entry limit prices are buffered 10 points beyond the stop trigger", () => {
-  assert.equal(calculateDeltaDemoEntryLimitPrice(50_000, "buy"), 50_010);
-  assert.equal(calculateDeltaDemoEntryLimitPrice(50_000, "sell"), 49_990);
-  assert.throws(() => calculateDeltaDemoEntryLimitPrice(5, "sell"), RangeError);
 });
