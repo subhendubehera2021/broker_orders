@@ -67,7 +67,7 @@ type BtcStopMarketOrderRequest = {
   client_order_id: string;
   side: "buy" | "sell";
   size: number;
-  reduce_only: true;
+  reduce_only: boolean;
   stop_price: string;
 };
 
@@ -164,13 +164,13 @@ export function registerDeltaExchangeDemoRoutes(
   );
 
   api.post<{ Body: BtcStopMarketOrderRequest }>(
-    "/api/delta-demo/orders/btc-stop-loss-market",
+    "/api/delta-demo/orders/btc-stop-market-entry",
     {
       schema: {
         tags: ["Delta Exchange Demo Orders"],
-        summary: "Place a BTC reduce-only stop-market order",
+        summary: "Place a BTC stop-market order",
         description:
-          "Places a BTCUSD Demo stop-market order. The side is the closing side: sell to close a long position, buy to close a short position.",
+          "Places a BTCUSD Demo stop-market order. Set reduce_only false to open or increase a position, or true to restrict it to reducing an existing position.",
         security: [{ AppApiKey: [] }],
         body: {
           type: "object",
@@ -180,7 +180,7 @@ export function registerDeltaExchangeDemoRoutes(
             client_order_id: orderProperties.client_order_id,
             side: orderProperties.side,
             size: orderProperties.size,
-            reduce_only: { const: true },
+            reduce_only: { type: "boolean" },
             stop_price: decimalString,
           },
         },
@@ -210,7 +210,7 @@ export function registerDeltaExchangeDemoRoutes(
         client_order_id: request.body.client_order_id,
         side: request.body.side,
         size: request.body.size,
-        reduce_only: true,
+        reduce_only: request.body.reduce_only,
         order_type: "market_order",
         stop_order_type: "stop_loss_order",
         stop_price: request.body.stop_price,

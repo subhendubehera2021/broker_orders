@@ -101,12 +101,14 @@ describe("Delta Exchange Demo order route", () => {
     });
   });
 
-  it("places a BTC stop-market exit with the fixed Demo product and reduce-only flag", async () => {
+  it("places BTC stop-market orders with either reduce-only setting", async () => {
     let submittedOrder: DeltaDemoCreateOrderInput | undefined;
+    let placeOrderCalls = 0;
     const app = buildApp({
       config,
       deltaExchangeDemoClient: {
         async placeOrder(order) {
+          placeOrderCalls += 1;
           submittedOrder = order;
           return { success: true, result: { id: 987 } };
         },
@@ -128,13 +130,13 @@ describe("Delta Exchange Demo order route", () => {
 
     const response = await app.inject({
       method: "POST",
-      url: "/api/delta-demo/orders/btc-stop-loss-market",
+      url: "/api/delta-demo/orders/btc-stop-market-entry",
       headers: { "x-api-key": "APP-KEY" },
       payload: {
-        client_order_id: "btc-sl-demo-1",
+        client_order_id: "btc-entry-demo-1",
         side: "sell",
         size: 1,
-        reduce_only: true,
+        reduce_only: false,
         stop_price: "44800",
       },
     });
@@ -142,7 +144,34 @@ describe("Delta Exchange Demo order route", () => {
     assert.equal(response.statusCode, 201, response.body);
     assert.deepEqual(submittedOrder, {
       product_id: 84,
-      client_order_id: "btc-sl-demo-1",
+      client_order_id: "btc-entry-demo-1",
+      side: "sell",
+      size: 1,
+      reduce_only: false,
+      order_type: "market_order",
+      stop_order_type: "stop_loss_order",
+      stop_price: "44800",
+      stop_trigger_method: "last_traded_price",
+      time_in_force: "gtc",
+    });
+
+    const reduceOnlyExit = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/orders/btc-stop-market-entry",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: {
+        client_order_id: "btc-entry-demo-2",
+        side: "sell",
+        size: 1,
+        reduce_only: true,
+        stop_price: "44800",
+      },
+    });
+    assert.equal(reduceOnlyExit.statusCode, 201, reduceOnlyExit.body);
+    assert.equal(placeOrderCalls, 2);
+    assert.deepEqual(submittedOrder, {
+      product_id: 84,
+      client_order_id: "btc-entry-demo-2",
       side: "sell",
       size: 1,
       reduce_only: true,
