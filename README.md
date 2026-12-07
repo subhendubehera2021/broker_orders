@@ -17,7 +17,14 @@ npx vercel dev
 Set `CRON_SECRET` in Vercel project settings. For local development, create `.env.local` with a long random secret. Requests must include it as a bearer token:
 
 ```sh
-curl "http://localhost:3000/api/liquidity-swings?resolution=1m&pivot=14" \
+curl "http://localhost:3000/api/liquidity-swings" \
+  -H "Authorization: Bearer <CRON_SECRET>"
+```
+
+Check the last successful calculation with:
+
+```sh
+curl "http://localhost:3000/api/last-execution" \
   -H "Authorization: Bearer <CRON_SECRET>"
 ```
 
@@ -26,14 +33,14 @@ curl "http://localhost:3000/api/liquidity-swings?resolution=1m&pivot=14" \
 Import this branch into Vercel and deploy it. Add `CRON_SECRET` as an environment variable for the deployment. In cron-job.org, create a GET job for:
 
 ```text
-https://<your-vercel-domain>/api/liquidity-swings?resolution=1m&pivot=14
+https://<your-vercel-domain>/api/liquidity-swings
 ```
 
-Set the job interval to one minute and add the request header `Authorization: Bearer <same CRON_SECRET>`. Use the 15-minute setup instead with `resolution=15m`; supported resolutions are `1m`, `3m`, `5m`, and `15m`, and supported pivot lookbacks are `5`, `7`, and `14`. The default is `15m` and `14`.
+Set the job interval to one minute and add the request header `Authorization: Bearer <same CRON_SECRET>`. Each request calculates both the `1m/14` and `15m/14` setups.
 
-The endpoint responds with `symbol`, `resolution`, `pivotLookback`, the 24-hour time range, `candleCount`, and calculated `highs`/`lows`; it does not include candle data. A swing needs the selected number of candles on both sides to confirm. Its status is `tracking`, `qualified`, or `broken`.
+The endpoint responds with the latest unbroken swing high and low for each setup under `setups.1m14` and `setups.15m14`; it does not include candle data. Each level includes its swing metadata, and may be `tracking` or `qualified`. If no unbroken swing exists for a side, that level is `null`. A swing needs 14 candles on each side to confirm. Successful responses include `lastSuccessfulExecution`; the protected `GET /api/last-execution` endpoint returns that timestamp separately.
 
-The API is stateless: each cron request recalculates and returns the latest result. cron-job.org triggers the request but does not store the response as application data.
+The timestamp is held only in server memory and is not durable. Vercel can restart or create separate function instances, so `/api/last-execution` may return `null` or a timestamp from a different warm instance. Use a shared persistent store if the timestamp must reliably survive restarts or be visible across instances. Order placement is not implemented. cron-job.org triggers the request but does not store the response as application data.
 
 ## Attribution and license
 
