@@ -1,6 +1,6 @@
 # BTCUSD liquidity-swings API
 
-A single Vercel API function fetches the latest 24 hours of BTCUSD candles from Delta Exchange and returns the candles with their liquidity swing levels. It does not place orders or persist data.
+A Vercel API fetches the latest 24 hours of BTCUSD candles from Delta Exchange and returns the latest unbroken liquidity swing levels for the `1m/14` and `15m/14` setups. It does not place orders.
 
 ## Run locally
 
@@ -13,6 +13,8 @@ Run the API locally with the Vercel CLI:
 ```sh
 npx vercel dev
 ```
+
+Open the interactive Swagger UI at `http://localhost:3000/docs/`. Use **Authorize** to enter the `CRON_SECRET` bearer token, then try the documented endpoints.
 
 Set `CRON_SECRET` in Vercel project settings. For local development, create `.env.local` with a long random secret. Requests must include it as a bearer token:
 
@@ -39,6 +41,8 @@ https://<your-vercel-domain>/api/liquidity-swings
 Set the job interval to one minute and add the request header `Authorization: Bearer <same CRON_SECRET>`. Each request calculates both the `1m/14` and `15m/14` setups.
 
 The endpoint responds with the latest unbroken swing high and low for each setup under `setups.1m14` and `setups.15m14`; it does not include candle data. Each level includes its swing metadata, and may be `tracking` or `qualified`. If no unbroken swing exists for a side, that level is `null`. A swing needs 14 candles on each side to confirm. Successful responses include `lastSuccessfulExecution`; the protected `GET /api/last-execution` endpoint returns that timestamp separately.
+
+The deployed Swagger UI is available at `https://<your-vercel-domain>/docs/`, and its OpenAPI document is at `/openapi.json`.
 
 The timestamp is held only in server memory and is not durable. Vercel can restart or create separate function instances, so `/api/last-execution` may return `null` or a timestamp from a different warm instance. Use a shared persistent store if the timestamp must reliably survive restarts or be visible across instances. Order placement is not implemented. cron-job.org triggers the request but does not store the response as application data.
 

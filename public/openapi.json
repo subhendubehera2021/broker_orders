@@ -1,0 +1,291 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "BTCUSD Liquidity Swings API",
+    "version": "1.0.0",
+    "description": "Calculates the latest unbroken BTCUSD liquidity swing levels for the 1m/14 and 15m/14 setups. It does not place orders. Use the Authorize button to provide the CRON_SECRET bearer token."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "CronBearer": []
+    }
+  ],
+  "paths": {
+    "/api/liquidity-swings": {
+      "get": {
+        "operationId": "getLiquiditySwings",
+        "summary": "Calculate both liquidity swing setups",
+        "description": "Fetches 24 hours of BTCUSD candles and calculates the latest unbroken swing high and low for 1m/14 and 15m/14. Candle data is not included in the response.",
+        "responses": {
+          "200": {
+            "description": "Swing levels calculated successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiquiditySwingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "502": {
+            "$ref": "#/components/responses/UpstreamError"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigurationError"
+          }
+        }
+      }
+    },
+    "/api/last-execution": {
+      "get": {
+        "operationId": "getLastExecution",
+        "summary": "Get the last successful calculation time",
+        "description": "Returns the last successful calculation timestamp held in this Vercel function instance's memory. It may be null or stale after an instance restart or when another instance handles the request.",
+        "responses": {
+          "200": {
+            "description": "Last successful execution time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LastExecutionResponse"
+                },
+                "example": {
+                  "lastSuccessfulExecution": "2026-12-07T15:00:00.000Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ConfigurationError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "CronBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "CRON_SECRET",
+        "description": "Enter the CRON_SECRET value. Swagger UI will send it as an Authorization: Bearer header."
+      }
+    },
+    "schemas": {
+      "LiquiditySwingsResponse": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "lastSuccessfulExecution",
+          "setups"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "example": "BTCUSD"
+          },
+          "lastSuccessfulExecution": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "setups": {
+            "type": "object",
+            "required": [
+              "1m14",
+              "15m14"
+            ],
+            "properties": {
+              "1m14": {
+                "$ref": "#/components/schemas/SetupLevels"
+              },
+              "15m14": {
+                "$ref": "#/components/schemas/SetupLevels"
+              }
+            }
+          }
+        }
+      },
+      "SetupLevels": {
+        "type": "object",
+        "required": [
+          "resolution",
+          "pivotLookback",
+          "start",
+          "end",
+          "candleCount",
+          "high",
+          "low"
+        ],
+        "properties": {
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "1m",
+              "15m"
+            ]
+          },
+          "pivotLookback": {
+            "type": "integer",
+            "enum": [
+              14
+            ]
+          },
+          "start": {
+            "type": "integer",
+            "description": "Start of the candle history window, Unix seconds."
+          },
+          "end": {
+            "type": "integer",
+            "description": "Exclusive end of the candle history window, Unix seconds."
+          },
+          "candleCount": {
+            "type": "integer",
+            "description": "Number of candles analyzed; candle contents are not returned."
+          },
+          "high": {
+            "type": "object",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SwingLevel"
+              }
+            ]
+          },
+          "low": {
+            "type": "object",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SwingLevel"
+              }
+            ]
+          }
+        }
+      },
+      "SwingLevel": {
+        "type": "object",
+        "required": [
+          "side",
+          "pivotTime",
+          "confirmedAt",
+          "level",
+          "zoneTop",
+          "zoneBottom",
+          "intersectionCount",
+          "intersectionVolume",
+          "pivotVolume",
+          "status"
+        ],
+        "properties": {
+          "side": {
+            "type": "string",
+            "enum": [
+              "high",
+              "low"
+            ]
+          },
+          "pivotTime": {
+            "type": "integer",
+            "description": "Pivot candle time, Unix seconds."
+          },
+          "confirmedAt": {
+            "type": "integer",
+            "description": "Time the pivot became confirmed, Unix seconds."
+          },
+          "level": {
+            "type": "number"
+          },
+          "zoneTop": {
+            "type": "number"
+          },
+          "zoneBottom": {
+            "type": "number"
+          },
+          "intersectionCount": {
+            "type": "integer"
+          },
+          "intersectionVolume": {
+            "type": "number"
+          },
+          "pivotVolume": {
+            "type": "number"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "tracking",
+              "qualified"
+            ]
+          }
+        }
+      },
+      "LastExecutionResponse": {
+        "type": "object",
+        "required": [
+          "lastSuccessfulExecution"
+        ],
+        "properties": {
+          "lastSuccessfulExecution": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing or invalid bearer token",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UpstreamError": {
+        "description": "Unable to fetch or process Delta Exchange candle data",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ConfigurationError": {
+        "description": "CRON_SECRET is not configured",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    }
+  }
+}
