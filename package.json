@@ -1,16 +1,12 @@
 {
-  "name": "btc-delta-ltp-do",
+  "name": "btc-liquidity-swings-api",
   "private": true,
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build": "wrangler deploy --dry-run",
-    "dev": "wrangler dev",
-    "local": "wrangler dev --local",
-    "test:delta-ws": "node test-delta-private-ws.js",
-    "deploy": "wrangler deploy"
+    "test": "node --test"
   },
-  "devDependencies": {
-    "wrangler": "^4.0.0"
+  "engines": {
+    "node": ">=20"
   }
 }

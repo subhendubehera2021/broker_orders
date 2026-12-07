@@ -1,7 +1,7 @@
 node_modules/
 dist/
+.vercel/
+.wrangler/
 .env
 .env.*
 !.env.example
-.dev.vars
-.wrangler/

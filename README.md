@@ -1,45 +1,40 @@
-# BTCUSD LTP on Cloudflare
+# BTCUSD liquidity-swings API
 
-A Cloudflare Worker and Durable Object that receives BTCUSD ticker updates from Delta Exchange, caches the latest LTP, broadcasts updates to browser clients over Server-Sent Events (SSE), and displays it in a plain HTML UI.
+A single Vercel API function fetches the latest 24 hours of BTCUSD candles from Delta Exchange and returns the candles with their liquidity swing levels. It does not place orders or persist data.
 
-## Local development
-
-```bash
-npm install
-npm run dev
-```
-
-Open the local URL shown by Wrangler. The live LTP UI is at `/`, the candle table is at `/candles`, the paper-trading dashboard is at `/paper`, the database login is at `/login`, and the protected SQLite browser is at `/database`. Candle JSON is at `/api/candles`, paper-trading state is at `/api/paper/state`, live price JSON is at `/api/ltp`, and the SSE stream is at `/events`.
-
-The database browser shows all application tables with pagination and supports deleting individual rows. Sign in at `/login` using the `ADMIN_TOKEN` secret; the HttpOnly session lasts one hour. For local development, create `.dev.vars` with `ADMIN_TOKEN=your-password`; for Cloudflare, run `npx wrangler secret put ADMIN_TOKEN` and enter your password when prompted. The secret is not stored in the repository or browser storage. Deleting positions, orders, or runtime rows can affect the paper engine.
-
-The protected `POST /api/exchange/orders` endpoint forwards a validated BTCUSD demo order to `trade.brinto.in/api/delta-demo/orders`, using the `DELTA_DEMO_API_KEY` Worker secret as the proxy's `x-api-key`. Configure it locally in the ignored `.dev.vars` file or run `npx wrangler secret put DELTA_DEMO_API_KEY` for Cloudflare. It accepts product 84 (`BTCUSD`), up to 118 contracts, limit orders with `stop_loss_order`, `last_traded_price`, and `gtc`; send the order fields as JSON. An optional `client_order_id` string (up to 64 characters) is forwarded. Automatically placed `1m/14` and `15m/14` entries use IDs like `1m14_<timestamp>` and `15m14_<timestamp>`; the timestamp is Unix milliseconds. For these automatic entries, `stop_price` stays at the strategy level and `limit_price` is buffered 10 BTCUSD price points beyond it: +10 for buys and -10 for sells. Manually submitted orders keep the prices supplied by the caller. Each placement attempt is recorded in the protected database browser's **Demo order attempts** table (`exchange_order_attempts`): submitted payload, status (`submitting`, `success`, `error`, or `unknown`), gateway HTTP status/response, exchange order ID, error detail, and (for automatic orders) the source paper order and level. Automatic cancellations also record their status, HTTP response, and errors in that row. The API key is never stored. The response includes an `x-order-attempt-id` header; if the request outcome cannot be confirmed, check that row before retrying.
-
-The Worker does not open Delta's private order WebSocket. The IP-whitelisted server owns that connection and forwards raw `orders` events to `POST /api/webhooks/delta/order-updates`. Set `DELTA_WS_RELAY_TOKEN` in local `.dev.vars` or configure it with `npx wrangler secret put DELTA_WS_RELAY_TOKEN`; set `DELTA_DEMO_API_KEY` for the Worker to call the stop-loss gateway. Send `Authorization: Bearer <token>` and `Content-Type: application/json`; payloads are limited to 64 KiB. Example:
+## Run locally
 
 ```sh
-curl -X POST "https://<worker-domain>/api/webhooks/delta/order-updates" \
-  -H "Authorization: Bearer <relay-token>" \
-  -H "Content-Type: application/json" \
-  --data-binary @order-event.json
+npm test
 ```
 
-For entry events, the Worker acts only when `state` is `closed`, `reduce_only` is `false`, `filled_size` is positive, and `client_order_id` starts with `1m14_` or `15m14_`. It places an initial stop using the filled size and average fill price, based on the entry candle, with at least 0.05% distance from entry. The `1m/14` stop uses the candle low/high capped at 0.20% risk; the `15m/14` stop uses the candle low/high. The stop request goes to `POST /api/delta-demo/orders/{entry-order-id}/stop-loss` with `size` and `stop_limit_price`. The paper engine must be on for entry events; otherwise the endpoint acknowledges and discards them. Stop/entry IDs and trailing state are saved in `exchange_protective_stops`, but the raw WebSocket event is not stored. A filled reduce-only event for the recorded stop marks it closed.
+Run the API locally with the Vercel CLI:
 
-Trailing updates use `PUT /api/delta-demo/orders/{stop-order-id}/stop-loss` with `stop_limit_price` and the filled `size`. The Worker calls it only when the stop tightens, at most once per second per position. If an update fails, it does not retry that same stop price; it can try again when the strategy calculates a different, tighter stop price. Before updating, if the desired stop has already been crossed, it rebases the stop 0.02% beyond the latest BTCUSD price (below for longs, above for shorts), provided that still tightens the currently active stop. This is a fallback, not an immediate market exit; if rebasing would loosen the active stop, the update is rejected and logged. A market-close endpoint is required to guarantee an exit when price has already crossed the active stop. Turning the paper engine off pauses trailing; the exchange stop remains at its last accepted price. The `15m/14` strategy moves to breakeven at +0.50%, then trails 0.50% behind best price after +0.90%. The `1m/14` strategy moves its stop to entry at +0.20% best favorable movement, activates candle trailing at +0.40%, and then trails using each completed 1-minute candle's low/high. At +1.00%, its stop locks +0.85% from entry and continues trailing candle lows/highs without loosening.
-
-The endpoint returns `202` for accepted or intentionally ignored events and an error status if it cannot place the initial stop. It does not open a WebSocket as part of this API.
-
-When the paper engine is enabled, each active pending paper entry without a previous exchange attempt is automatically submitted once. Long entries use `buy`, short entries use `sell`, and both stop and limit prices use the paper level. Existing active entries are also submitted when the engine starts. When a swing refresh cancels a paper entry, the app sends a `DELETE` for its linked exchange order before placing a replacement. Cancellation details are recorded alongside the placement attempt. A 400 response containing `open_order_not_found` is recorded as `not_open` and allows replacement placement; other rejected or uncertain cancellations, and responses indicating a partial fill, hold new entries for that strategy and side for manual review. Failed or uncertain placement/cancellation attempts are not automatically retried. This integration does not manage exchange positions/exits or reconcile exchange fills with paper trades; `open_order_not_found` can’t distinguish a manually canceled order from an order that filled, so review fills before relying on that exception. A successful placement response means the gateway accepted the request, not necessarily that it filled.
-
-The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute. Its liquidity-swings section analyzes the last 24 hours of candles with selectable 1-, 3-, 5-, or 15-minute intervals and 5, 7, or 14 pivot points. The defaults are 15 minutes and 14 pivot points. The swing logic is attributed to LuxAlgo and licensed for noncommercial use under CC BY-NC-SA 4.0.
-
-The paper engine runs in the SQLite-backed Durable Object and is disabled by default. Use the toggle on the main page (admin login required) to enable or stop it. While off, no Delta feed or periodic alarm runs, and state/SSE requests do not start the engine. Turning it off flushes current snapshots, closes the feed, and pauses strategy processing; persisted open simulated positions remain open and are managed again if the engine is re-enabled. When on, the `/paper` page loads its full state on open and when you click **Refresh data**; BTCUSD LTP, pending entries, and open positions update live over SSE, while trade/event history refreshes on state changes or manually. A Durable Object alarm checks every 30 seconds. The 15m/14 setup refreshes levels every 15 minutes; the 1m/14 setup refreshes every minute. Both simulate entries at crossed swing levels. The 15m/14 setup uses the trigger candle's low (long) or high (short) as its initial stop, moves to entry at +0.50% favorable movement, and starts a 0.50% trail at +0.90%. New 1m/14 positions use the entry candle's low (long) or high (short) as the initial stop, but cap the maximum risk at 0.20% of entry; if the candle extreme is not on the protective side of entry, the stop falls back to the 0.20% cap. At +0.20% best favorable movement, the 1m/14 stop moves to entry. At +0.40%, candle trailing activates and after each completed 1-minute candle the long stop may rise to its low and the short stop may fall to its high, never loosening. When best favorable movement reaches +1.00%, the stop locks +0.85% from entry and continues trailing candle lows/highs without loosening; this also applies to already-open 1m/14 positions. For each setup, only the latest unbroken high and low remain pending; older pending entries are canceled, while already-open positions continue to be managed. On upgrade, pending 1m/7 entries are canceled; any open 1m/7 positions continue with their existing stop behavior and historical remarks. There is no fixed target; the full position stays open until its stop is hit. Each level is used once. Each signal uses 0.118 BTC (118 contracts) at 200x leverage, and both setups can hold positions concurrently. Orders, positions, and trades include a remark such as `long_15_14`, `short_15_14`, `long_1_14`, or `short_1_14` (side, interval minutes, pivot lookback). Orders, positions, closed trades, and engine events persist in SQLite. Live LTP and mark price stay in memory instead of being written for every update; candle snapshots are flushed at most every 30 seconds and changed position stop/best-price snapshots at most every 60 seconds. Entries, exits, and their events are saved immediately. If the Durable Object restarts, recent in-memory candle changes and up to 60 seconds of trailing-stop/best-price changes may be lost. Paper trades remain simulated; enabling automatic exchange placement also submits the corresponding active demo entries as described above. Displayed gross P&L excludes fees, funding, and slippage.
-
-See [TRADING_STRATEGY.md](./TRADING_STRATEGY.md) for the complete entry, stop, and position-management rules.
-
-## Deploy
-
-```bash
-npm run deploy
+```sh
+npx vercel dev
 ```
+
+Set `CRON_SECRET` in Vercel project settings. For local development, create `.env.local` with a long random secret. Requests must include it as a bearer token:
+
+```sh
+curl "http://localhost:3000/api/liquidity-swings?resolution=1m&pivot=14" \
+  -H "Authorization: Bearer <CRON_SECRET>"
+```
+
+## Deploy and schedule
+
+Import this branch into Vercel and deploy it. Add `CRON_SECRET` as an environment variable for the deployment. In cron-job.org, create a GET job for:
+
+```text
+https://<your-vercel-domain>/api/liquidity-swings?resolution=1m&pivot=14
+```
+
+Set the job interval to one minute and add the request header `Authorization: Bearer <same CRON_SECRET>`. Use the 15-minute setup instead with `resolution=15m`; supported resolutions are `1m`, `3m`, `5m`, and `15m`, and supported pivot lookbacks are `5`, `7`, and `14`. The default is `15m` and `14`.
+
+The endpoint responds with `symbol`, `resolution`, `pivotLookback`, the 24-hour time range, `candleCount`, normalized OHLCV `candles`, and `highs`/`lows`. A swing needs the selected number of candles on both sides to confirm. Its status is `tracking`, `qualified`, or `broken`.
+
+The API is stateless: each cron request recalculates and returns the latest result. cron-job.org triggers the request but does not store the response as application data.
+
+## Attribution and license
+
+The liquidity-swing indicator is an adaptation of Liquidity Swings [LuxAlgo], licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). The adaptation is noncommercial and shared under the same license.
