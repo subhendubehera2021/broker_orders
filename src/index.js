@@ -1,7 +1,7 @@
 import { findLiquiditySwings } from "../liquidity-swings-indicator.js";
 
-const DELTA_DEMO_PRODUCT_ID = 84;
-const DELTA_DEMO_MAX_ORDER_SIZE = 118;
+const DELTA_PRODUCT_ID = 84;
+const DELTA_MAX_ORDER_SIZE = 118;
 const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
 const CROSSED_STOP_REBASE_BUFFER_PERCENT = 0.02;
 const PAPER_CONFIG = Object.freeze({
@@ -53,7 +53,7 @@ const ADMIN_TABLES = Object.freeze({
   exchange_order_attempts: Object.freeze({
     primaryKey: "id",
     keyType: "string",
-    label: "Demo order attempts",
+    label: "Order attempts",
     orderBy: "created_at"
   })
 });
@@ -172,7 +172,7 @@ async function adminSessionMatches(request, expectedToken) {
   return difference === 0;
 }
 
-function validateDeltaDemoOrder(body) {
+function validateDeltaOrder(body) {
   const allowedFields = new Set([
     "product_id",
     "product_symbol",
@@ -202,15 +202,15 @@ function validateDeltaDemoOrder(body) {
   ) {
     return { error: "client_order_id must be a non-empty string of at most 64 characters" };
   }
-  if (body.product_id !== DELTA_DEMO_PRODUCT_ID || body.product_symbol !== "BTCUSD") {
+  if (body.product_id !== DELTA_PRODUCT_ID || body.product_symbol !== "BTCUSD") {
     return { error: "Only the BTCUSD demo product (id 84) is supported" };
   }
   if (
     !Number.isSafeInteger(body.size) ||
     body.size < 1 ||
-    body.size > DELTA_DEMO_MAX_ORDER_SIZE
+    body.size > DELTA_MAX_ORDER_SIZE
   ) {
-    return { error: `Order size must be an integer from 1 to ${DELTA_DEMO_MAX_ORDER_SIZE}` };
+    return { error: `Order size must be an integer from 1 to ${DELTA_MAX_ORDER_SIZE}` };
   }
   if (body.side !== "buy" && body.side !== "sell") {
     return { error: "Side must be buy or sell" };
@@ -437,7 +437,7 @@ export default {
       } catch {
         return jsonResponse({ error: "Expected a JSON body" }, 400);
       }
-      const validation = validateDeltaDemoOrder(body);
+      const validation = validateDeltaOrder(body);
       if (!validation.order) {
         return jsonResponse({ error: validation.error }, 400);
       }
@@ -750,11 +750,11 @@ export class BtcLtpDurableObject {
       } catch {
         return jsonResponse({ error: "Expected a JSON body" }, 400);
       }
-      const validation = validateDeltaDemoOrder(body);
+      const validation = validateDeltaOrder(body);
       if (!validation.order) {
         return jsonResponse({ error: validation.error }, 400);
       }
-      return this.submitDemoOrder(validation.order);
+      return this.submitDeltaOrder(validation.order);
     }
 
     if (url.pathname === "/admin/tables") {
@@ -901,8 +901,8 @@ export class BtcLtpDurableObject {
       !Number.isSafeInteger(eventOrderId) ||
       !Number.isSafeInteger(filledSize) ||
       filledSize < 1 ||
-      filledSize > DELTA_DEMO_MAX_ORDER_SIZE ||
-      event.product_id !== DELTA_DEMO_PRODUCT_ID ||
+      filledSize > DELTA_MAX_ORDER_SIZE ||
+      event.product_id !== DELTA_PRODUCT_ID ||
       event.product_symbol !== "BTCUSD" ||
       typeof event.client_order_id !== "string"
     ) {
@@ -952,14 +952,14 @@ export class BtcLtpDurableObject {
     ) {
       return jsonResponse({ error: "Entry candle did not produce a protective stop price" }, 422);
     }
-    const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+    const apiKey = this.env?.DELTA_API_KEY?.trim();
     if (!apiKey) {
-      return jsonResponse({ error: "Delta demo API key is not configured on this Worker" }, 503);
+      return jsonResponse({ error: "Delta API key is not configured on this Worker" }, 503);
     }
     let upstream;
     try {
       upstream = await fetch(
-        `${configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:")}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
+        `${configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:")}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
         {
           method: "POST",
           headers: {
@@ -974,7 +974,7 @@ export class BtcLtpDurableObject {
         }
       );
     } catch (error) {
-      console.error("Delta demo stop-loss request failed", eventOrderId, error);
+      console.error("Delta stop-loss request failed", eventOrderId, error);
       return jsonResponse({ error: "Stop-loss gateway request failed" }, 502);
     }
 
@@ -982,7 +982,7 @@ export class BtcLtpDurableObject {
     try {
       responseText = await upstream.text();
     } catch (error) {
-      console.error("Could not read Delta demo stop-loss response", eventOrderId, error);
+      console.error("Could not read Delta stop-loss response", eventOrderId, error);
       return jsonResponse({ error: "Could not read the stop-loss gateway response" }, 502);
     }
     let responseBody;
@@ -1003,7 +1003,7 @@ export class BtcLtpDurableObject {
       const error = typeof responseBody?.error === "string"
         ? responseBody.error
         : `Stop-loss gateway returned HTTP ${upstream.status} or an unexpected response`;
-      console.error("Delta demo stop-loss was not confirmed", eventOrderId, upstream.status, error);
+      console.error("Delta stop-loss was not confirmed", eventOrderId, upstream.status, error);
       return jsonResponse({ error }, 502);
     }
 
@@ -1031,7 +1031,7 @@ export class BtcLtpDurableObject {
         now
       );
     } catch (error) {
-      console.error("Could not record the confirmed Delta demo stop-loss", eventOrderId, error);
+      console.error("Could not record the confirmed Delta stop-loss", eventOrderId, error);
       return jsonResponse({ error: "Stop-loss was placed but could not be recorded" }, 500);
     }
     this.exchangeProtectiveStopCache.set(String(eventOrderId), {
@@ -1105,7 +1105,7 @@ export class BtcLtpDurableObject {
     return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : null;
   }
 
-  async submitDemoOrder(order) {
+  async submitDeltaOrder(order) {
     const attemptId = crypto.randomUUID();
 
     const now = Date.now();
@@ -1120,7 +1120,7 @@ export class BtcLtpDurableObject {
         now
       );
     } catch (error) {
-      console.error("Could not record Delta demo order attempt; order was not sent", error);
+      console.error("Could not record Delta order attempt; order was not sent", error);
       return jsonResponse(
         { error: "Could not record the order attempt; no order was sent" },
         503
@@ -1151,7 +1151,7 @@ export class BtcLtpDurableObject {
         ).rowsWritten;
         if (!updated) {
           logStatus = "incomplete";
-          console.error("Delta demo order attempt record could not be finalized", attemptId);
+          console.error("Delta order attempt record could not be finalized", attemptId);
         }
       } catch (error) {
         logStatus = "incomplete";
@@ -1159,9 +1159,9 @@ export class BtcLtpDurableObject {
       }
     };
 
-    const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+    const apiKey = this.env?.DELTA_API_KEY?.trim();
     if (!apiKey) {
-      const error = "Delta demo API key is not configured on this Worker";
+      const error = "Delta API key is not configured on this Worker";
       finalizeAttempt("error", null, null, error);
       return exchangeOrderResponse({ error, attemptId }, 503, attemptId, logStatus);
     }
@@ -1169,7 +1169,7 @@ export class BtcLtpDurableObject {
     let upstream;
     try {
       upstream = await fetch(
-        configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:"),
+        configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
         {
           method: "POST",
           headers: {
@@ -1181,7 +1181,7 @@ export class BtcLtpDurableObject {
         }
       );
     } catch (error) {
-      console.error("Delta demo order placement request failed", error);
+      console.error("Delta order placement request failed", error);
       finalizeAttempt(
         "unknown",
         null,
@@ -1244,7 +1244,7 @@ export class BtcLtpDurableObject {
     );
     if (invalidJson) {
       return exchangeOrderResponse(
-        { error: "Delta demo order gateway returned an invalid response", attemptId },
+        { error: "Delta order gateway returned an invalid response", attemptId },
         502,
         attemptId,
         logStatus
@@ -1315,11 +1315,11 @@ export class BtcLtpDurableObject {
           Date.now(),
           order.attempt_id
         );
-        console.error("Stale Delta demo order cannot be cancelled", order.attempt_id, detail);
+        console.error("Stale Delta order cannot be cancelled", order.attempt_id, detail);
         continue;
       }
 
-      if (!await this.cancelDemoOrder(order.attempt_id, exchangeOrderId)) {
+      if (!await this.cancelDeltaOrder(order.attempt_id, exchangeOrderId)) {
         blockedGroups.add(group);
       }
     }
@@ -1327,7 +1327,7 @@ export class BtcLtpDurableObject {
     return blockedGroups;
   }
 
-  async cancelDemoOrder(attemptId, exchangeOrderId) {
+  async cancelDeltaOrder(attemptId, exchangeOrderId) {
     const claimed = this.sql.exec(
       `UPDATE exchange_order_attempts
        SET exchange_order_id = ?, cancel_status = 'submitting',
@@ -1361,19 +1361,19 @@ export class BtcLtpDurableObject {
           attemptId
         ).rowsWritten;
         if (!updated) {
-          console.error("Delta demo cancellation record could not be finalized", attemptId);
+          console.error("Delta cancellation record could not be finalized", attemptId);
           return false;
         }
         return status === "success" || status === "not_open";
       } catch (error) {
-        console.error("Could not finalize Delta demo cancellation record", error);
+        console.error("Could not finalize Delta cancellation record", error);
         return false;
       }
     };
 
-    const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+    const apiKey = this.env?.DELTA_API_KEY?.trim();
     if (!apiKey) {
-      const error = "Delta demo API key is not configured on this Worker";
+      const error = "Delta API key is not configured on this Worker";
       finalizeCancellation("error", null, null, error);
       return false;
     }
@@ -1381,7 +1381,7 @@ export class BtcLtpDurableObject {
     let upstream;
     try {
       upstream = await fetch(
-        configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:"),
+        configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
         {
           method: "DELETE",
           headers: {
@@ -1391,12 +1391,12 @@ export class BtcLtpDurableObject {
           },
           body: JSON.stringify({
             id: exchangeOrderId,
-            product_id: DELTA_DEMO_PRODUCT_ID
+            product_id: DELTA_PRODUCT_ID
           })
         }
       );
     } catch (error) {
-      console.error("Delta demo order cancellation request failed", error);
+      console.error("Delta order cancellation request failed", error);
       finalizeCancellation(
         "unknown",
         null,
@@ -2341,7 +2341,7 @@ export class BtcLtpDurableObject {
     if (this.exchangeProtectiveStopCache.size === 0) return;
     const task = this.manageExchangeProtectiveStops(ltp, now, candlesByStrategy);
     this.state.waitUntil(task.catch(error => {
-      console.error("Could not manage Delta demo protective stops", error);
+      console.error("Could not manage Delta protective stops", error);
     }));
   }
 
@@ -2350,7 +2350,7 @@ export class BtcLtpDurableObject {
       const strategy = findPaperStrategy(position.resolution, position.pivot_lookback);
       if (!strategy) {
         console.error(
-          "Unknown strategy on Delta demo protective stop",
+          "Unknown strategy on Delta protective stop",
           position.entry_order_id,
           position.resolution,
           position.pivot_lookback
@@ -2511,16 +2511,16 @@ export class BtcLtpDurableObject {
         this.exchangeProtectiveStopCache.set(orderKey, failedPosition);
         this.persistExchangeProtectiveStop(failedPosition, now);
         console.error(
-          "Delta demo trailing stop update failed",
+          "Delta trailing stop update failed",
           position.entry_order_id,
           position.stop_order_id,
           error
         );
       };
 
-      const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
+      const apiKey = this.env?.DELTA_API_KEY?.trim();
       if (!apiKey) {
-        recordFailure("Delta demo API key is not configured on this Worker");
+        recordFailure("Delta API key is not configured on this Worker");
         return;
       }
 
@@ -2549,7 +2549,7 @@ export class BtcLtpDurableObject {
       if (stopUpdate.rebased) {
         this.exchangeProtectiveStopCache.set(orderKey, updatePosition);
         console.warn(
-          "Rebased crossed Delta demo trailing stop",
+          "Rebased crossed Delta trailing stop",
           position.entry_order_id,
           position.stop_order_id,
           currentPrice,
@@ -2561,7 +2561,7 @@ export class BtcLtpDurableObject {
       let upstream;
       try {
         upstream = await fetch(
-          `${configuredEndpoint(this.env, "DELTA_DEMO_ORDER_API_URL", "https:")}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
+          `${configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:")}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
           {
             method: "PUT",
             headers: {

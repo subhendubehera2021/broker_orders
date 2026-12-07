@@ -11,13 +11,13 @@ npm run dev
 
 The live LTP UI is at `/`, the candle table at `/candles`, the database login at `/login`, and the protected SQLite browser at `/database`. Candle JSON is available at `/api/candles`, liquidity swings at `/api/liquidity-swings`, live price JSON at `/api/ltp`, and the SSE stream at `/events`. Paper-trading routes and automatic strategy entries are not part of this Worker.
 
-The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_DEMO_ORDER_API_URL` for demo order and protective-stop requests. These URLs are not secrets; API credentials remain in Worker secrets.
+The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. These URLs are not secrets; API credentials remain in Worker secrets. The order URL currently defaults to the existing Brinto Delta Demo gateway; changing the variable name does not change the destination.
 
 ## Order and protective-stop APIs
 
-The protected `POST /api/exchange/orders` endpoint forwards a validated BTCUSD demo order to the configured demo order gateway, using the `DELTA_DEMO_API_KEY` Worker secret as the proxy's `x-api-key`. It accepts product 84 (`BTCUSD`), up to 118 contracts, limit orders with `stop_loss_order`, `last_traded_price`, and `gtc`; send the order fields as JSON. An optional `client_order_id` string (up to 64 characters) is forwarded. Orders are submitted only when explicitly sent to this endpoint; the Worker does not generate exchange entries. Each placement attempt is recorded in the protected database browser's **Demo order attempts** table (`exchange_order_attempts`). The API key is never stored, and responses include an `x-order-attempt-id` header.
+The protected `POST /api/exchange/orders` endpoint forwards a validated BTCUSD order to the configured order gateway, using the `DELTA_API_KEY` Worker secret as the proxy's `x-api-key`. It accepts product 84 (`BTCUSD`), up to 118 contracts, limit orders with `stop_loss_order`, `last_traded_price`, and `gtc`; send the order fields as JSON. An optional `client_order_id` string (up to 64 characters) is forwarded. Orders are submitted only when explicitly sent to this endpoint; the Worker does not generate exchange entries. Each placement attempt is recorded in the protected database browser's **Order attempts** table (`exchange_order_attempts`). The API key is never stored, and responses include an `x-order-attempt-id` header.
 
-The Worker does not open Delta's private order WebSocket. A server with the private connection forwards raw `orders` events to `POST /api/webhooks/delta/order-updates`. Configure `DELTA_WS_RELAY_TOKEN` and `DELTA_DEMO_API_KEY` as Worker secrets. Send `Authorization: Bearer <token>` and `Content-Type: application/json`; payloads are limited to 64 KiB. Example:
+The Worker does not open Delta's private order WebSocket. A server with the private connection forwards raw `orders` events to `POST /api/webhooks/delta/order-updates`. Configure `DELTA_WS_RELAY_TOKEN` and `DELTA_API_KEY` as Worker secrets. If you previously configured `DELTA_DEMO_API_KEY`, set the secret under its new name with `npx wrangler secret put DELTA_API_KEY`. Send `Authorization: Bearer <token>` and `Content-Type: application/json`; payloads are limited to 64 KiB. Example:
 
 ```sh
 curl -X POST "https://<worker-domain>/api/webhooks/delta/order-updates" \
@@ -36,7 +36,7 @@ The live market feed and candle tracking run independently of simulated trading,
 
 The candle page shows the latest 1,440 completed one-minute BTCUSD candles and refreshes once per minute. Its liquidity-swings section analyzes the last 24 hours of candles with selectable 1-, 3-, 5-, or 15-minute intervals and 5, 7, or 14 pivot points. The defaults are 15 minutes and 14 pivot points. The swing logic is attributed to LuxAlgo and licensed for noncommercial use under CC BY-NC-SA 4.0.
 
-The protected database browser shows demo order attempts, supports pagination, and allows deleting individual rows. Protective-stop state is persisted in the Durable Object's SQLite database. Sign in at `/login` using the `ADMIN_TOKEN` secret; the HttpOnly session lasts one hour. For local development, create `.dev.vars` with `ADMIN_TOKEN=your-password`; for Cloudflare, run `npx wrangler secret put ADMIN_TOKEN`.
+The protected database browser shows order attempts, supports pagination, and allows deleting individual rows. Protective-stop state is persisted in the Durable Object's SQLite database. Sign in at `/login` using the `ADMIN_TOKEN` secret; the HttpOnly session lasts one hour. For local development, create `.dev.vars` with `ADMIN_TOKEN=your-password`; for Cloudflare, run `npx wrangler secret put ADMIN_TOKEN`.
 
 See [TRADING_STRATEGY.md](./TRADING_STRATEGY.md) for the initial-stop and trailing rules.
 
