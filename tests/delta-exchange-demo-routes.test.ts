@@ -101,6 +101,59 @@ describe("Delta Exchange Demo order route", () => {
     });
   });
 
+  it("places a BTC stop-market exit with the fixed Demo product and reduce-only flag", async () => {
+    let submittedOrder: DeltaDemoCreateOrderInput | undefined;
+    const app = buildApp({
+      config,
+      deltaExchangeDemoClient: {
+        async placeOrder(order) {
+          submittedOrder = order;
+          return { success: true, result: { id: 987 } };
+        },
+        async createPositionBracket(order) {
+          return { success: true, result: order };
+        },
+        async modifyBracketOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/delta-demo/orders/btc-stop-loss-market",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: {
+        client_order_id: "btc-sl-demo-1",
+        side: "sell",
+        size: 1,
+        reduce_only: true,
+        stop_price: "44800",
+      },
+    });
+
+    assert.equal(response.statusCode, 201, response.body);
+    assert.deepEqual(submittedOrder, {
+      product_id: 84,
+      client_order_id: "btc-sl-demo-1",
+      side: "sell",
+      size: 1,
+      reduce_only: true,
+      order_type: "market_order",
+      stop_order_type: "stop_loss_order",
+      stop_price: "44800",
+      stop_trigger_method: "last_traded_price",
+      time_in_force: "gtc",
+    });
+  });
+
   it("rejects limit orders without a limit price before contacting Delta", async () => {
     let called = false;
     const app = buildApp({

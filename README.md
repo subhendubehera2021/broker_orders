@@ -141,6 +141,8 @@ example, `/api/auth/login` is also available as
 - `POST /api/delta-demo/orders` — place a buy or sell order in Delta Exchange
   Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
   credentials configured server-side.
+- `POST /api/delta-demo/orders/btc-stop-loss-market` — place a BTCUSD Demo
+  stop-market exit using a client order ID, closing side, size, and trigger.
 - `POST /api/delta-demo/orders/{orderId}/stop-loss` — place a reduce-only
   stop-limit order for an executed order.
 - `PUT /api/delta-demo/orders/{orderId}/stop-loss` — modify a standalone
@@ -170,6 +172,26 @@ are sent as strings to preserve precision. Optional fields include stop and
 take-profit parameters, bracket prices, `time_in_force` (`gtc` or `ioc`),
 `post_only`, `reduce_only`, and `client_order_id`. Use Delta's product API to
 find current product IDs and trading rules before placing orders.
+
+For a BTCUSD reduce-only stop-market exit, call
+`POST /api/delta-demo/orders/btc-stop-loss-market`. The route uses Demo
+`product_id` 84 and submits `order_type: "market_order"` with
+`stop_order_type: "stop_loss_order"`. `side` is the closing side (`sell` for a
+long position, `buy` for a short position). Include the stop trigger as
+`stop_price`:
+
+```sh
+curl http://127.0.0.1:3000/api/delta-demo/orders/btc-stop-loss-market \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{
+    "client_order_id": "btc-sl-demo-1",
+    "side": "sell",
+    "size": 1,
+    "reduce_only": true,
+    "stop_price": "44800"
+  }'
+```
 
 Example Demo limit order:
 

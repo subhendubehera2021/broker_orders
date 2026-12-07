@@ -19,6 +19,7 @@ const decimalString = {
 };
 
 const STOP_LOSS_BUFFER_POINTS = 10n;
+const BTC_DEMO_PRODUCT_ID = 84;
 
 const orderProperties = {
   product_id: { type: "integer", minimum: 1 },
@@ -60,6 +61,14 @@ type StopLossPriceFields = {
   stop_price?: string;
   limit_price?: string;
   stop_limit_price?: string;
+};
+
+type BtcStopMarketOrderRequest = {
+  client_order_id: string;
+  side: "buy" | "sell";
+  size: number;
+  reduce_only: true;
+  stop_price: string;
 };
 
 export interface DeltaExchangeDemoRouteClient {
@@ -149,6 +158,80 @@ export function registerDeltaExchangeDemoRoutes(
             error instanceof DeltaExchangeDemoError
               ? error.message
               : "Delta Exchange Demo order could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.post<{ Body: BtcStopMarketOrderRequest }>(
+    "/api/delta-demo/orders/btc-stop-loss-market",
+    {
+      schema: {
+        tags: ["Delta Exchange Demo Orders"],
+        summary: "Place a BTC reduce-only stop-market order",
+        description:
+          "Places a BTCUSD Demo stop-market order. The side is the closing side: sell to close a long position, buy to close a short position.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["client_order_id", "side", "size", "reduce_only", "stop_price"],
+          additionalProperties: false,
+          properties: {
+            client_order_id: orderProperties.client_order_id,
+            side: orderProperties.side,
+            size: orderProperties.size,
+            reduce_only: { const: true },
+            stop_price: decimalString,
+          },
+        },
+        response: {
+          201: orderResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({ error: "Delta Exchange Demo API credentials are not configured" });
+      }
+
+      const order: DeltaDemoCreateOrderInput = {
+        product_id: BTC_DEMO_PRODUCT_ID,
+        client_order_id: request.body.client_order_id,
+        side: request.body.side,
+        size: request.body.size,
+        reduce_only: true,
+        order_type: "market_order",
+        stop_order_type: "stop_loss_order",
+        stop_price: request.body.stop_price,
+        stop_trigger_method: "last_traded_price",
+        time_in_force: "gtc",
+      };
+
+      try {
+        const response = await options.client.placeOrder(order);
+        return reply.code(201).send(response);
+      } catch (error) {
+        const statusCode = deltaDemoRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange Demo BTC stop-market order request failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeDemoError
+              ? error.message
+              : "Delta Exchange Demo BTC stop-market order could not be submitted",
         });
       }
     },

@@ -182,6 +182,7 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/paytm-money/orders/regular/modify"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular/cancel"]);
     assert.ok(openapi.paths["/api/delta-demo/orders"]);
+    assert.ok(openapi.paths["/api/delta-demo/orders/btc-stop-loss-market"].post);
     assert.ok(openapi.paths["/api/delta-demo/orders/{orderId}/stop-loss"].post);
     assert.ok(openapi.paths["/api/delta-demo/orders/{orderId}/stop-loss"].put);
     assert.ok(openapi.paths["/api/delta-demo/orders"].put);
@@ -191,6 +192,10 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/delta-demo/positions/bracket"].post);
     assert.deepEqual(
       openapi.paths["/api/delta-demo/orders"].post.security,
+      [{ AppApiKey: [] }],
+    );
+    assert.deepEqual(
+      openapi.paths["/api/delta-demo/orders/btc-stop-loss-market"].post.security,
       [{ AppApiKey: [] }],
     );
     assert.deepEqual(
