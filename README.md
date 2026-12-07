@@ -1,6 +1,6 @@
 # BTCUSD LTP on Cloudflare
 
-A Cloudflare Worker and Durable Object that receives BTCUSD ticker updates from Delta Exchange, broadcasts them over Server-Sent Events (SSE), serves candle/liquidity-swing data, accepts explicit demo orders, and manages protective stops for eligible filled orders.
+A Cloudflare Worker and Durable Object that receives BTCUSD ticker updates from Delta Exchange, broadcasts them over Server-Sent Events (SSE), serves candle/liquidity-swing data, accepts explicit production orders, and manages protective stops for eligible filled orders.
 
 ## Local development
 
@@ -9,13 +9,21 @@ npm install
 npm run dev
 ```
 
+## Source layout
+
+- `src/index.js` is the Worker entrypoint and HTTP router.
+- `src/durable-objects/btc-ltp.js` owns the BTCUSD feed, SQLite state, order events, and protective-stop lifecycle.
+- `src/services/market-data.js` loads candles and calculates liquidity-swings responses.
+- `src/lib/core.js` contains shared configuration, validation, authentication, and order/stop helpers.
+- `src/pages/` contains the home, candles, login, and database HTML pages.
+
 The live LTP UI is at `/`, the candle table at `/candles`, the database login at `/login`, and the protected SQLite browser at `/database`. Candle JSON is available at `/api/candles`, liquidity swings at `/api/liquidity-swings`, live price JSON at `/api/ltp`, and the SSE stream at `/events`. Paper-trading routes and automatic strategy entries are not part of this Worker.
 
-The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. These URLs are not secrets; API credentials remain in Worker secrets. The order URL currently defaults to the existing Brinto Delta Demo gateway; changing the variable name does not change the destination.
+The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. These URLs are not secrets; API credentials remain in Worker secrets. The order URL defaults to the Brinto Delta production gateway.
 
 ## Order and protective-stop APIs
 
-The protected `POST /api/exchange/orders` endpoint forwards a validated BTCUSD order to the configured order gateway, using the `DELTA_API_KEY` Worker secret as the proxy's `x-api-key`. It accepts product 84 (`BTCUSD`), up to 118 contracts, limit orders with `stop_loss_order`, `last_traded_price`, and `gtc`; send the order fields as JSON. An optional `client_order_id` string (up to 64 characters) is forwarded. Orders are submitted only when explicitly sent to this endpoint; the Worker does not generate exchange entries. Each placement attempt is recorded in the protected database browser's **Order attempts** table (`exchange_order_attempts`). The API key is never stored, and responses include an `x-order-attempt-id` header.
+The protected `POST /api/exchange/orders` endpoint forwards a validated BTCUSD order to `DELTA_ORDER_API_URL`, using the `DELTA_API_KEY` Worker secret as the gateway's `x-api-key`. It accepts production product 27, up to 1 contract, and the sample's limit `stop_loss_order` fields: `side`, string `stop_price`/`limit_price`, `last_traded_price`, `gtc`, and boolean `reduce_only`. `client_order_id` is optional and limited to 64 characters; for protective-stop handling, use an ID such as `1m14_<unix-milliseconds>` or `15m14_<unix-milliseconds>` with the placeholder replaced by digits. `product_symbol` and `post_only` are not required or forwarded. Orders are submitted only when explicitly sent to this endpoint; the Worker does not generate exchange entries. Each placement attempt is recorded in the protected database browser's **Order attempts** table (`exchange_order_attempts`). The API key is never stored, and responses include an `x-order-attempt-id` header.
 
 The Worker does not open Delta's private order WebSocket. A server with the private connection forwards raw `orders` events to `POST /api/webhooks/delta/order-updates`. Configure `DELTA_WS_RELAY_TOKEN` and `DELTA_API_KEY` as Worker secrets. If you previously configured `DELTA_DEMO_API_KEY`, set the secret under its new name with `npx wrangler secret put DELTA_API_KEY`. Send `Authorization: Bearer <token>` and `Content-Type: application/json`; payloads are limited to 64 KiB. Example:
 
@@ -28,7 +36,7 @@ curl -X POST "https://<worker-domain>/api/webhooks/delta/order-updates" \
 
 For entry events, the Worker acts only when `state` is `closed`, `reduce_only` is `false`, `filled_size` is positive, and `client_order_id` starts with `1m14_` or `15m14_`. It places an initial stop using the filled size and average fill price, based on the entry candle, with at least 0.05% distance from entry. The `1m/14` stop uses the candle low/high capped at 0.20% risk; the `15m/14` stop uses the candle low/high. A filled reduce-only event for a recorded stop marks it closed. Stop/entry IDs and trailing state are saved in `exchange_protective_stops`; the raw WebSocket event is not stored.
 
-Trailing updates use `PUT /api/delta-demo/orders/{stop-order-id}/stop-loss` with `stop_limit_price` and the filled `size`. The Worker calls it only when the stop tightens, at most once per second per position. If the desired stop has already been crossed, it attempts to rebase 0.02% beyond the latest BTCUSD price only if this tightens the active stop. This is a fallback, not an immediate market exit. The `15m/14` strategy moves to breakeven at +0.50%, then trails 0.50% behind best price after +0.90%. The `1m/14` strategy moves its stop to entry at +0.20% best favorable movement, activates candle trailing at +0.40%, and uses each completed 1-minute candle's low/high. At +1.00%, its stop locks +0.85% from entry and continues trailing without loosening.
+Trailing updates use `PUT /api/delta-prod/orders/{stop-order-id}/stop-loss` with `stop_limit_price` and the filled `size`. The Worker calls it only when the stop tightens, at most once per second per position. If the desired stop has already been crossed, it attempts to rebase 0.02% beyond the latest BTCUSD price only if this tightens the active stop. This is a fallback, not an immediate market exit. The `15m/14` strategy moves to breakeven at +0.50%, then trails 0.50% behind best price after +0.90%. The `1m/14` strategy moves its stop to entry at +0.20% best favorable movement, activates candle trailing at +0.40%, and uses each completed 1-minute candle's low/high. At +1.00%, its stop locks +0.85% from entry and continues trailing without loosening.
 
 The live market feed and candle tracking run independently of simulated trading, so protective-stop trailing continues without a paper engine. No paper positions are simulated and no strategy entries are generated or automatically placed. Existing paper SQLite tables are retained but unused.
 
