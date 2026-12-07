@@ -372,6 +372,21 @@ export function calculateDeltaDemoEntryLimitPrice(stopPrice, side) {
   return limitPrice;
 }
 
+export function calculateDeltaDemoStopLimitPrice(stopPrice, isLong) {
+  if (!Number.isFinite(stopPrice) || stopPrice <= 0) {
+    throw new RangeError("Protective stop price must be positive");
+  }
+  const limitPrice = stopPrice + (
+    isLong
+      ? -DELTA_DEMO_ENTRY_LIMIT_BUFFER_POINTS
+      : DELTA_DEMO_ENTRY_LIMIT_BUFFER_POINTS
+  );
+  if (limitPrice <= 0) {
+    throw new RangeError("Protective stop limit price must be positive");
+  }
+  return limitPrice;
+}
+
 function paperOrderToDeltaDemoOrder(order) {
   const strategy = `${order.resolution}${order.pivot_lookback}`;
   const limitPrice = calculateDeltaDemoEntryLimitPrice(order.price, order.order_side);
@@ -1144,6 +1159,13 @@ export class BtcLtpDurableObject {
     ) {
       return jsonResponse({ error: "Entry candle did not produce a protective stop price" }, 422);
     }
+    let stopLimitPrice;
+    try {
+      stopLimitPrice = calculateDeltaDemoStopLimitPrice(stopPrice, isLong);
+    } catch (error) {
+      console.error("Could not calculate Delta demo protective stop limit", eventOrderId, error);
+      return jsonResponse({ error: "Could not calculate a valid protective stop limit price" }, 422);
+    }
 
     const apiKey = this.env?.DELTA_DEMO_API_KEY?.trim();
     if (!apiKey) {
@@ -1162,7 +1184,8 @@ export class BtcLtpDurableObject {
           },
           body: JSON.stringify({
             size: filledSize,
-            stop_limit_price: String(stopPrice)
+            stop_price: String(stopPrice),
+            limit_price: String(stopLimitPrice)
           })
         }
       );
@@ -2957,6 +2980,16 @@ export class BtcLtpDurableObject {
         ...currentPosition,
         desired_stop_price: stopUpdate.stopPrice
       };
+      let stopLimitPrice;
+      try {
+        stopLimitPrice = calculateDeltaDemoStopLimitPrice(
+          updatePosition.desired_stop_price,
+          updatePosition.trade_side === "long"
+        );
+      } catch (error) {
+        recordFailure(error instanceof Error ? error.message : "Invalid protective stop limit price");
+        return;
+      }
       if (stopUpdate.rebased) {
         this.exchangeProtectiveStopCache.set(orderKey, updatePosition);
         console.warn(
@@ -2981,7 +3014,8 @@ export class BtcLtpDurableObject {
               "x-api-key": apiKey
             },
             body: JSON.stringify({
-              stop_limit_price: String(updatePosition.desired_stop_price),
+              stop_price: String(updatePosition.desired_stop_price),
+              limit_price: String(stopLimitPrice),
               size: updatePosition.size
             })
           }
