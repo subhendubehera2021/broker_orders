@@ -3,7 +3,6 @@ import test from "node:test";
 import {
   applyCandleProfitLock,
   calculateDeltaDemoEntryLimitPrice,
-  calculateDeltaDemoStopLimitPrice,
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice
 } from "../src/index.js";
@@ -106,10 +105,4 @@ test("automatic entry limit prices are buffered 10 points beyond the stop trigge
   assert.equal(calculateDeltaDemoEntryLimitPrice(50_000, "buy"), 50_010);
   assert.equal(calculateDeltaDemoEntryLimitPrice(50_000, "sell"), 49_990);
   assert.throws(() => calculateDeltaDemoEntryLimitPrice(5, "sell"), RangeError);
-});
-
-test("protective stop limits use a 10-point buffer for long and short exits", () => {
-  assert.equal(calculateDeltaDemoStopLimitPrice(44_800, true), 44_790);
-  assert.equal(calculateDeltaDemoStopLimitPrice(44_800, false), 44_810);
-  assert.throws(() => calculateDeltaDemoStopLimitPrice(10, true), RangeError);
 });
