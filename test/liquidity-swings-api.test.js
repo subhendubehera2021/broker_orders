@@ -51,7 +51,7 @@ test("rejects requests without the configured bearer token", async () => {
   assert.deepEqual(response.body, { error: "Unauthorized" });
 });
 
-test("returns candle data and swings for a valid request", async () => {
+test("returns swing levels without candle data for a valid request", async () => {
   process.env.CRON_SECRET = "test-secret";
   let deltaUrl;
   globalThis.fetch = async url => {
@@ -83,7 +83,7 @@ test("returns candle data and swings for a valid request", async () => {
   assert.equal(deltaUrl.searchParams.get("symbol"), "BTCUSD");
   assert.equal(deltaUrl.searchParams.get("resolution"), "1m");
   assert.equal(response.body.candleCount, 15);
-  assert.equal(response.body.candles.length, 15);
+  assert.equal("candles" in response.body, false);
   assert.equal(response.body.pivotLookback, 5);
   assert.equal(response.body.highs.length, 1);
   assert.equal(response.body.highs[0].level, 110);

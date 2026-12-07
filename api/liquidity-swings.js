@@ -140,7 +140,6 @@ export default async function handler(request, response) {
     start,
     end,
     candleCount: candles.length,
-    candles,
     ...swings
   });
 }

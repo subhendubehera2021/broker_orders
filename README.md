@@ -31,7 +31,7 @@ https://<your-vercel-domain>/api/liquidity-swings?resolution=1m&pivot=14
 
 Set the job interval to one minute and add the request header `Authorization: Bearer <same CRON_SECRET>`. Use the 15-minute setup instead with `resolution=15m`; supported resolutions are `1m`, `3m`, `5m`, and `15m`, and supported pivot lookbacks are `5`, `7`, and `14`. The default is `15m` and `14`.
 
-The endpoint responds with `symbol`, `resolution`, `pivotLookback`, the 24-hour time range, `candleCount`, normalized OHLCV `candles`, and `highs`/`lows`. A swing needs the selected number of candles on both sides to confirm. Its status is `tracking`, `qualified`, or `broken`.
+The endpoint responds with `symbol`, `resolution`, `pivotLookback`, the 24-hour time range, `candleCount`, and calculated `highs`/`lows`; it does not include candle data. A swing needs the selected number of candles on both sides to confirm. Its status is `tracking`, `qualified`, or `broken`.
 
 The API is stateless: each cron request recalculates and returns the latest result. cron-job.org triggers the request but does not store the response as application data.
 
