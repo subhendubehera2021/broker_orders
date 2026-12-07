@@ -178,6 +178,25 @@ describe("loadConfig", () => {
     );
   });
 
+  it("loads Delta production credentials only when both values are configured", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      DELTA_PROD_API_KEY: " prod-api-key ",
+      DELTA_PROD_API_SECRET: " prod-api-secret ",
+    });
+
+    assert.deepEqual(config.deltaProd, {
+      apiKey: "prod-api-key",
+      apiSecret: "prod-api-secret",
+      requestTimeoutMs: 10000,
+    });
+    assert.equal(loadConfig(validEnvironment).deltaProd, undefined);
+    assert.throws(
+      () => loadConfig({ ...validEnvironment, DELTA_PROD_API_KEY: "prod-api-key" }),
+      /DELTA_PROD_API_KEY and DELTA_PROD_API_SECRET must be configured together/,
+    );
+  });
+
   it("allows startup without optional order-book settings", () => {
     const {
       KOTAK_NEO_ORDER_BOOK_PATH: _orderBookPath,

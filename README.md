@@ -1,7 +1,7 @@
 # Broker Orders API
 
 A Node.js, TypeScript, and Fastify service with separate Kotak Neo, Paytm
-Money, and Delta Exchange Demo broker modules. Kotak Neo provides
+Money, Delta Exchange Demo, and Delta Exchange production broker modules. Kotak Neo provides
 authentication, NIFTY option market data, margin estimates, and validated live
 NIFTY option orders.
 
@@ -141,6 +141,8 @@ example, `/api/auth/login` is also available as
 - `POST /api/delta-demo/orders` — place a buy or sell order in Delta Exchange
   Demo/testnet. Requires this app's `x-api-key` header and Delta Demo API
   credentials configured server-side.
+- `POST /api/delta-prod/orders` — place a live Delta Exchange India order.
+  Requires separate production credentials and can create real financial exposure.
 - `POST /api/delta-demo/orders/btc-stop-market-entry` — place a BTCUSD Demo
   stop-market order using a client order ID, side, size, reduce-only flag, and
   trigger.
@@ -157,6 +159,37 @@ example, `/api/auth/login` is also available as
 - `PUT /api/delta-demo/orders` — modify a Demo order by `id` and `product_id`.
 - `DELETE /api/delta-demo/orders` — cancel a Demo order by `id` or
   `client_order_id`, together with `product_id`.
+
+## Delta Exchange production orders
+
+The separate `delta-exchange-prod` module is pinned to Delta Exchange India's
+production host (`https://api.india.delta.exchange`) and never uses Demo
+credentials. Configure `DELTA_PROD_API_KEY` and `DELTA_PROD_API_SECRET` to
+enable it. These credentials can place live orders and must be kept server-side.
+Requests also require this app's `x-api-key` header.
+
+`POST /api/delta-prod/orders` accepts Delta's order fields. `product_id`, `size`,
+`side` (`buy` or `sell`), and `order_type` (`limit_order` or `market_order`)
+are required. Limit orders require `limit_price`; stop orders require
+`stop_price`. Use the production product catalogue for valid IDs and trading
+rules. This endpoint submits real orders:
+
+```sh
+curl http://127.0.0.1:3000/api/delta-prod/orders \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{
+    "product_id": 27,
+    "size": 1,
+    "side": "buy",
+    "order_type": "limit_order",
+    "limit_price": "59000",
+    "time_in_force": "gtc"
+  }'
+```
+
+Order submission is not retried automatically and has no idempotency guarantee.
+If the result is uncertain, check the production order book before retrying.
 
 ## Delta Exchange Demo orders
 
@@ -460,6 +493,9 @@ application:
 - `DELTA_DEMO_API_KEY` and `DELTA_DEMO_API_SECRET` — optional Delta Exchange
   Demo/testnet credentials. Configure both to enable Demo order placement; the
   API secret remains server-side.
+- `DELTA_PROD_API_KEY` and `DELTA_PROD_API_SECRET` — optional Delta Exchange
+  India production credentials. Configure both to enable live order placement;
+  the API secret remains server-side.
 - `OPEN_ORDER_PRICE_STEP` — rupee increment used by the Open orders Up/Down
   shortcuts; must be a positive multiple of ₹0.05 and defaults to `1`.
 - `AUTO_SELL_STOP_LOSS_RUPEES` — rupee amount subtracted from the average fill

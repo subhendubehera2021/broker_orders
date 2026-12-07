@@ -36,6 +36,11 @@ export interface AppConfig {
     apiSecret: string;
     requestTimeoutMs: number;
   };
+  deltaProd?: {
+    apiKey: string;
+    apiSecret: string;
+    requestTimeoutMs: number;
+  };
   paytmMoney?: {
     apiKey: string;
     apiSecretKey: string;
@@ -134,6 +139,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (Boolean(deltaDemoApiKey) !== Boolean(deltaDemoApiSecret)) {
     throw new Error("DELTA_DEMO_API_KEY and DELTA_DEMO_API_SECRET must be configured together");
   }
+  const deltaProdApiKey = env.DELTA_PROD_API_KEY?.trim() || undefined;
+  const deltaProdApiSecret = env.DELTA_PROD_API_SECRET?.trim() || undefined;
+  if (Boolean(deltaProdApiKey) !== Boolean(deltaProdApiSecret)) {
+    throw new Error("DELTA_PROD_API_KEY and DELTA_PROD_API_SECRET must be configured together");
+  }
 
   return {
     host: requiredValue(env.HOST, "HOST"),
@@ -175,6 +185,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           deltaDemo: {
             apiKey: deltaDemoApiKey,
             apiSecret: deltaDemoApiSecret,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
+    ...(deltaProdApiKey && deltaProdApiSecret
+      ? {
+          deltaProd: {
+            apiKey: deltaProdApiKey,
+            apiSecret: deltaProdApiSecret,
             requestTimeoutMs,
           },
         }

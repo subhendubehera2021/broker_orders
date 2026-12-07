@@ -18,6 +18,11 @@ import {
   registerDeltaExchangeDemoRoutes,
   type DeltaExchangeDemoRouteClient,
 } from "./delta-exchange-demo/routes.js";
+import { DeltaExchangeProdClient } from "./delta-exchange-prod/client.js";
+import {
+  registerDeltaExchangeProdRoutes,
+  type DeltaExchangeProdRouteClient,
+} from "./delta-exchange-prod/routes.js";
 import { renderLoginPage } from "./login-page.js";
 import {
   RUNTIME_STATUS_APIS,
@@ -29,6 +34,7 @@ interface AppOptions {
   authClient?: KotakNeoRouteClient;
   paytmMoneyClient?: PaytmMoneyRouteClient;
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
+  deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
 }
@@ -38,6 +44,7 @@ export function buildApp({
   authClient,
   paytmMoneyClient,
   deltaExchangeDemoClient,
+  deltaExchangeProdClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
 }: AppOptions): FastifyInstance {
@@ -75,6 +82,10 @@ export function buildApp({
   const deltaDemoClient =
     deltaExchangeDemoClient ??
     (config.deltaDemo ? new DeltaExchangeDemoClient(config.deltaDemo) : undefined);
+
+  const deltaProdClient =
+    deltaExchangeProdClient ??
+    (config.deltaProd ? new DeltaExchangeProdClient(config.deltaProd) : undefined);
 
   app.get("/", async (_request, reply) => {
     return reply
@@ -156,6 +167,7 @@ export function buildApp({
     });
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });
     registerDeltaExchangeDemoRoutes(api, { config, client: deltaDemoClient });
+    registerDeltaExchangeProdRoutes(api, { config, client: deltaProdClient });
   });
 
   return app;

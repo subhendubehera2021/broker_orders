@@ -46,7 +46,7 @@ export const openapiOptions: SwaggerOptions = {
     info: {
       title: "Broker Orders API",
       description:
-        "Authentication, account, and order APIs for Kotak Neo, Paytm Money, and Delta Exchange Demo.",
+        "Authentication, account, and order APIs for Kotak Neo, Paytm Money, Delta Exchange Demo, and Delta Exchange production.",
       version: "1.0.0",
     },
     tags: [
@@ -57,6 +57,10 @@ export const openapiOptions: SwaggerOptions = {
       {
         name: "Delta Exchange Demo Orders",
         description: "Delta Exchange Demo/testnet order placement and management",
+      },
+      {
+        name: "Delta Exchange Production Orders",
+        description: "Live order placement through Delta Exchange India's production API",
       },
       { name: "Orders", description: "Kotak Neo order placement" },
       { name: "Market Data", description: "Kotak Neo market data APIs" },
