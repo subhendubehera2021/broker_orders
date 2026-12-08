@@ -80,18 +80,26 @@ test("failed stop target is not retried until the desired stop price changes", (
   }, 99_500), true);
 });
 
-test("1m/14 profit lock protects 0.85% at +1% and never loosens the stop", () => {
+test("1m/14 fee-adjusted breakeven triggers at +0.15% and profit lock protects +0.85%", () => {
   assertPrice(
-    applyCandleProfitLock(99.8, 100, 0.19, true, 0.2, 0),
+    applyCandleProfitLock(99.8, 100, 0.149, true, 0.15, 0.05),
     99.8
   );
   assertPrice(
-    applyCandleProfitLock(99.8, 100, 0.2, true, 0.2, 0),
-    100
+    applyCandleProfitLock(99.8, 100, 0.15, true, 0.15, 0.05),
+    100.05
   );
   assertPrice(
-    applyCandleProfitLock(100.2, 100, 0.2, false, 0.2, 0),
-    100
+    applyCandleProfitLock(100.2, 100, 0.15, false, 0.15, 0.05),
+    99.95
+  );
+  assertPrice(
+    applyCandleProfitLock(100.1, 100, 0.2, true, 0.15, 0.05),
+    100.1
+  );
+  assertPrice(
+    applyCandleProfitLock(99.9, 100, 0.2, false, 0.15, 0.05),
+    99.9
   );
   assertPrice(
     applyCandleProfitLock(99.8, 100, 0.99, true, 1, 0.85),

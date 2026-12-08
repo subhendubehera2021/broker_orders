@@ -29,7 +29,8 @@ const PAPER_STRATEGIES = Object.freeze([
     breakEvenAtPercent: null,
     trailingStartAtPercent: 0.2,
     trailingDistancePercent: 0.2,
-    candleBreakevenAtPercent: 0.2,
+    candleBreakevenAtPercent: 0.15,
+    candleBreakevenOffsetPercent: 0.05,
     candleTrailingStartAtPercent: 0.4,
     candleProfitLockAtPercent: 1,
     candleProfitLockToPercent: 0.85,
@@ -41,6 +42,7 @@ const LEGACY_PAPER_STRATEGIES = Object.freeze([
     ...PAPER_STRATEGIES[1],
     pivotLookback: 7,
     candleBreakevenAtPercent: undefined,
+    candleBreakevenOffsetPercent: undefined,
     candleTrailingStartAtPercent: undefined,
     candleProfitLockAtPercent: undefined,
     candleProfitLockToPercent: undefined,
@@ -2891,7 +2893,7 @@ export class BtcLtpDurableObject {
       favorableMovePercent,
       isLong,
       strategy.candleBreakevenAtPercent,
-      0
+      strategy.candleBreakevenOffsetPercent
     );
     desiredStopPrice = applyCandleProfitLock(
       desiredStopPrice,
@@ -3142,7 +3144,7 @@ export class BtcLtpDurableObject {
       favorableMovePercent,
       isLong,
       strategy.candleBreakevenAtPercent,
-      0
+      strategy.candleBreakevenOffsetPercent
     );
     stopPrice = applyCandleProfitLock(
       stopPrice,
@@ -3178,7 +3180,7 @@ export class BtcLtpDurableObject {
           candleBreakevenReached
         ) {
           this.recordPaperEvent("breakeven_activated", position.level_key, position.id, {
-            stopPrice: position.entry_price,
+            stopPrice: managedPosition.stop_price,
             bestPrice
           }, now);
         }
@@ -3579,6 +3581,8 @@ export class BtcLtpDurableObject {
             ? strategy.trailingDistancePercent
             : null,
           candleTrailingStartAtPercent: strategy.candleTrailingStartAtPercent ?? null,
+          candleBreakevenAtPercent: strategy.candleBreakevenAtPercent ?? null,
+          candleBreakevenOffsetPercent: strategy.candleBreakevenOffsetPercent ?? null,
           maxInitialStopLossPercent: strategy.maxInitialStopLossPercent ?? null
         })),
         target: "No fixed target; close the full position when the stop is hit",
@@ -4213,9 +4217,10 @@ const PAPER_HTML = `<!doctype html>
       trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
       best LTP after +0.90%; new 1-minute/14-pivot positions use the entry candle's low (long) or
       high (short) as the initial stop, capped at 0.20% risk from entry. If that candle extreme is
-      not protective, the 0.20% cap is used. After +0.40%, candle trailing uses each completed
-      1-minute candle's low (long) or high (short), only tightening the stop. Already-open
-      1-minute positions keep their existing stop rules. Only the
+      not protective, the 0.20% cap is used. At +0.15% favorable movement, the 1m/14 stop moves
+      to entry +0.05% for longs or entry -0.05% for shorts. After +0.40%, candle trailing uses each
+      completed 1-minute candle's low (long) or high (short), only tightening the stop. Existing
+      1m/14 positions follow these rules; legacy 1m/7 positions retain their prior trailing rule. Only the
       latest unbroken high and low per setup remain pending;
       older pending entries are canceled. Existing positions continue independently. There is no
       fixed target; each full position exits by its stop. Each signal uses 0.118 BTC (118 contracts)
