@@ -68,4 +68,35 @@ describe("DeltaExchangeProdClient", () => {
         /Not enough margin/.test(error.message),
     );
   });
+
+  it("signs production modify and cancel requests using their exact method and body", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const client = new DeltaExchangeProdClient(clientOptions, async (input, init) => {
+      calls.push({ url: input.toString(), init: init ?? {} });
+      return Response.json({ success: true, result: { id: 123 } });
+    });
+    const modification = { id: 123, product_id: 27, limit_price: "60100" };
+    const cancellation = { id: 123, product_id: 27 };
+
+    await client.modifyOrder(modification);
+    await client.cancelOrder(cancellation);
+
+    assert.equal(calls.length, 2);
+    for (const [index, method, body] of [
+      [0, "PUT", modification],
+      [1, "DELETE", cancellation],
+    ] as const) {
+      const { url, init } = calls[index];
+      assert.equal(url, "https://api.india.delta.exchange/v2/orders");
+      assert.equal(init.method, method);
+      assert.equal(init.body, JSON.stringify(body));
+      const headers = new Headers(init.headers);
+      assert.equal(
+        headers.get("signature"),
+        createHmac("sha256", clientOptions.apiSecret)
+          .update(`${method}${headers.get("timestamp")}/v2/orders${JSON.stringify(body)}`)
+          .digest("hex"),
+      );
+    }
+  });
 });

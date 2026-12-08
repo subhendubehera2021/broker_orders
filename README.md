@@ -143,6 +143,10 @@ example, `/api/auth/login` is also available as
   credentials configured server-side.
 - `POST /api/delta-prod/orders` — place a live Delta Exchange India order.
   Requires separate production credentials and can create real financial exposure.
+- `PUT /api/delta-prod/orders` — modify a live production order by `id` and
+  `product_id`.
+- `DELETE /api/delta-prod/orders` — cancel a live production order by `id` or
+  `client_order_id`, together with `product_id`.
 - `POST /api/delta-demo/orders/btc-stop-market-entry` — place a BTCUSD Demo
   stop-market order using a client order ID, side, size, reduce-only flag, and
   trigger.
@@ -190,6 +194,30 @@ curl http://127.0.0.1:3000/api/delta-prod/orders \
 
 Order submission is not retried automatically and has no idempotency guarantee.
 If the result is uncertain, check the production order book before retrying.
+Modify an order by sending its Delta `id`, `product_id`, and at least one
+supported field to change (`limit_price`, `size`, `mmp`, `post_only`,
+`stop_price`, or `trail_amount`):
+
+```json
+{
+  "id": 123456789,
+  "product_id": 27,
+  "limit_price": "59100",
+  "size": 1
+}
+```
+
+Cancel by sending the `product_id` and either the Delta order `id` or your
+`client_order_id`:
+
+```json
+{
+  "id": 123456789,
+  "product_id": 27
+}
+```
+
+Both operations use the production API and can affect live orders.
 
 ## Delta Exchange Demo orders
 

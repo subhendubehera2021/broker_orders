@@ -40,6 +40,12 @@ describe("Delta Exchange production order route", () => {
           submittedOrder = order;
           return { success: true, result: { id: 456 } };
         },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
       },
     });
     apps.push(app);
@@ -80,6 +86,12 @@ describe("Delta Exchange production order route", () => {
           called = true;
           return {};
         },
+        async modifyOrder(order) {
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          return { success: true, result: order };
+        },
       },
     });
     apps.push(app);
@@ -98,6 +110,92 @@ describe("Delta Exchange production order route", () => {
 
     assert.equal(response.statusCode, 400);
     assert.equal(called, false);
+  });
+
+  it("modifies and cancels production orders through the corresponding methods", async () => {
+    let modifiedOrder: unknown;
+    let cancelledOrder: unknown;
+    const app = buildApp({
+      config,
+      deltaExchangeProdClient: {
+        async placeOrder(order) {
+          return { success: true, result: order };
+        },
+        async modifyOrder(order) {
+          modifiedOrder = order;
+          return { success: true, result: order };
+        },
+        async cancelOrder(order) {
+          cancelledOrder = order;
+          return { success: true, result: order };
+        },
+      },
+    });
+    apps.push(app);
+
+    const modification = {
+      id: 123,
+      product_id: 27,
+      limit_price: "60100",
+      size: 2,
+    };
+    const modifyResponse = await app.inject({
+      method: "PUT",
+      url: "/api/delta-prod/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: modification,
+    });
+    assert.equal(modifyResponse.statusCode, 200, modifyResponse.body);
+    assert.deepEqual(modifiedOrder, modification);
+
+    const cancellation = { id: 123, product_id: 27 };
+    const cancelResponse = await app.inject({
+      method: "DELETE",
+      url: "/api/delta-prod/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: cancellation,
+    });
+    assert.equal(cancelResponse.statusCode, 200, cancelResponse.body);
+    assert.deepEqual(cancelledOrder, cancellation);
+  });
+
+  it("rejects invalid modify and cancel requests before contacting production", async () => {
+    let calls = 0;
+    const app = buildApp({
+      config,
+      deltaExchangeProdClient: {
+        async placeOrder() {
+          calls += 1;
+          return {};
+        },
+        async modifyOrder() {
+          calls += 1;
+          return {};
+        },
+        async cancelOrder() {
+          calls += 1;
+          return {};
+        },
+      },
+    });
+    apps.push(app);
+
+    const invalidModify = await app.inject({
+      method: "PUT",
+      url: "/api/delta-prod/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { id: 123, product_id: 27 },
+    });
+    const invalidCancel = await app.inject({
+      method: "DELETE",
+      url: "/api/delta-prod/orders",
+      headers: { "x-api-key": "APP-KEY" },
+      payload: { product_id: 27 },
+    });
+
+    assert.equal(invalidModify.statusCode, 400);
+    assert.equal(invalidCancel.statusCode, 400);
+    assert.equal(calls, 0);
   });
 
   it("does not place live orders when production credentials are missing", async () => {

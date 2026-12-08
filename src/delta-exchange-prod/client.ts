@@ -30,6 +30,24 @@ export interface DeltaProdCreateOrderInput {
   cancel_orders_accepted?: boolean;
 }
 
+export interface DeltaProdModifyOrderInput {
+  id: number;
+  product_id: number;
+  product_symbol?: string;
+  limit_price?: string;
+  size?: number;
+  mmp?: "disabled" | "mmp1" | "mmp2" | "mmp3" | "mmp4" | "mmp5";
+  post_only?: boolean;
+  stop_price?: string;
+  trail_amount?: string;
+}
+
+export interface DeltaProdCancelOrderInput {
+  product_id: number;
+  id?: number;
+  client_order_id?: string;
+}
+
 export class DeltaExchangeProdError extends Error {
   constructor(
     message: string,
@@ -59,16 +77,32 @@ export class DeltaExchangeProdClient {
   }
 
   async placeOrder(order: DeltaProdCreateOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("POST", order, "placement");
+  }
+
+  async modifyOrder(order: DeltaProdModifyOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("PUT", order, "modification");
+  }
+
+  async cancelOrder(order: DeltaProdCancelOrderInput): Promise<Record<string, unknown>> {
+    return this.submitOrderRequest("DELETE", order, "cancellation");
+  }
+
+  private async submitOrderRequest(
+    method: "POST" | "PUT" | "DELETE",
+    order: object,
+    operation: string,
+  ): Promise<Record<string, unknown>> {
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const payload = JSON.stringify(order);
     const signature = createHmac("sha256", this.options.apiSecret)
-      .update(`POST${timestamp}${ORDERS_PATH}${payload}`)
+      .update(`${method}${timestamp}${ORDERS_PATH}${payload}`)
       .digest("hex");
 
     let response: Response;
     try {
       response = await this.fetchImpl(`${API_BASE_URL}${ORDERS_PATH}`, {
-        method: "POST",
+        method,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
@@ -117,7 +151,7 @@ export class DeltaExchangeProdClient {
       const upstreamMessage =
         typeof error?.message === "string" ? sanitizeMessage(error.message) : undefined;
       throw new DeltaExchangeProdError(
-        `Delta Exchange production rejected order placement${code ? ` (${code})` : ""}${upstreamMessage ? `: ${upstreamMessage}` : ""}`,
+        `Delta Exchange production rejected order ${operation}${code ? ` (${code})` : ""}${upstreamMessage ? `: ${upstreamMessage}` : ""}`,
         response.ok ? 400 : response.status,
         code,
       );

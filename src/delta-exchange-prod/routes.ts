@@ -3,7 +3,9 @@ import type { AppConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
 import {
   DeltaExchangeProdError,
+  type DeltaProdCancelOrderInput,
   type DeltaProdCreateOrderInput,
+  type DeltaProdModifyOrderInput,
 } from "./client.js";
 
 const decimalString = {
@@ -45,6 +47,8 @@ const orderProperties = {
 
 export interface DeltaExchangeProdRouteClient {
   placeOrder(order: DeltaProdCreateOrderInput): Promise<Record<string, unknown>>;
+  modifyOrder(order: DeltaProdModifyOrderInput): Promise<Record<string, unknown>>;
+  cancelOrder(order: DeltaProdCancelOrderInput): Promise<Record<string, unknown>>;
 }
 
 export function registerDeltaExchangeProdRoutes(
@@ -118,6 +122,141 @@ export function registerDeltaExchangeProdRoutes(
             error instanceof DeltaExchangeProdError
               ? error.message
               : "Delta Exchange production order could not be submitted",
+        });
+      }
+    },
+  );
+
+  api.put<{ Body: DeltaProdModifyOrderInput }>(
+    "/api/delta-prod/orders",
+    {
+      schema: {
+        tags: ["Delta Exchange Production Orders"],
+        summary: "Modify a live Delta Exchange order",
+        description:
+          "Modifies a live production order by Delta order ID and product ID. Use with care.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["id", "product_id"],
+          additionalProperties: false,
+          properties: {
+            id: { type: "integer", minimum: 1 },
+            product_id: { type: "integer", minimum: 1 },
+            product_symbol: orderProperties.product_symbol,
+            limit_price: orderProperties.limit_price,
+            size: orderProperties.size,
+            mmp: orderProperties.mmp,
+            post_only: orderProperties.post_only,
+            stop_price: orderProperties.stop_price,
+            trail_amount: orderProperties.trail_amount,
+          },
+          anyOf: [
+            { required: ["limit_price"] },
+            { required: ["size"] },
+            { required: ["mmp"] },
+            { required: ["post_only"] },
+            { required: ["stop_price"] },
+            { required: ["trail_amount"] },
+          ],
+        },
+        response: {
+          200: { type: "object", additionalProperties: true },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({
+          error: "Delta Exchange production API credentials are not configured",
+        });
+      }
+
+      try {
+        return await options.client.modifyOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaProdRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange production order modification failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeProdError
+              ? error.message
+              : "Delta Exchange production order could not be modified",
+        });
+      }
+    },
+  );
+
+  api.delete<{ Body: DeltaProdCancelOrderInput }>(
+    "/api/delta-prod/orders",
+    {
+      schema: {
+        tags: ["Delta Exchange Production Orders"],
+        summary: "Cancel a live Delta Exchange order",
+        description:
+          "Cancels a live production order by Delta order ID or client order ID, together with the product ID. Use with care.",
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["product_id"],
+          additionalProperties: false,
+          properties: {
+            id: { type: "integer", minimum: 1 },
+            client_order_id: orderProperties.client_order_id,
+            product_id: { type: "integer", minimum: 1 },
+          },
+          anyOf: [{ required: ["id"] }, { required: ["client_order_id"] }],
+        },
+        response: {
+          200: { type: "object", additionalProperties: true },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, options.config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!options.client) {
+        return reply.code(503).send({
+          error: "Delta Exchange production API credentials are not configured",
+        });
+      }
+
+      try {
+        return await options.client.cancelOrder(request.body);
+      } catch (error) {
+        const statusCode = deltaProdRequestStatus(error);
+        request.log.error(
+          { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
+          "Delta Exchange production order cancellation failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof DeltaExchangeProdError
+              ? error.message
+              : "Delta Exchange production order could not be cancelled",
         });
       }
     },
