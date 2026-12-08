@@ -32,6 +32,8 @@ import {
 import { findLiquiditySwings } from "../../liquidity-swings-indicator.js";
 import { fetchDeltaCandles } from "../services/market-data.js";
 
+const MAX_API_ERRORS = 500;
+
 export class BtcLtpDurableObject {
   constructor(state, env) {
     this.state = state;
@@ -43,6 +45,7 @@ export class BtcLtpDurableObject {
     this.reconnectTimer = null;
     this.startPromise = null;
     this.alarmScheduled = false;
+    this.apiErrors = [];
     this.initializeDatabase();
     this.latest = null;
     this.lastLtpUpdatedAt = 0;
@@ -68,6 +71,76 @@ export class BtcLtpDurableObject {
 
   async fetch(request) {
     const url = new URL(request.url);
+    let response;
+    try {
+      response = await this.handleRequest(request);
+    } catch (error) {
+      this.recordApiError({
+        endpoint: url.pathname,
+        method: request.method,
+        status: 500,
+        message: error instanceof Error ? error.message : "Durable Object API request failed"
+      });
+      throw error;
+    }
+    if (response.status >= 400) {
+      let message = `Request returned HTTP ${response.status}`;
+      try {
+        const body = await response.clone().json();
+        if (typeof body?.error === "string") message = body.error;
+      } catch {
+        message = `Request returned HTTP ${response.status} with a non-JSON error`;
+      }
+      this.recordApiError({
+        endpoint: url.pathname,
+        method: request.method,
+        status: response.status,
+        message
+      });
+    }
+    return response;
+  }
+
+  async handleRequest(request) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/monitoring/errors") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "GET" });
+      }
+      return jsonResponse({ errors: this.apiErrors });
+    }
+
+    if (url.pathname === "/monitoring/errors/clear") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      const cleared = this.apiErrors.length;
+      this.apiErrors = [];
+      return jsonResponse({ cleared });
+    }
+
+    if (url.pathname === "/monitoring/errors/record") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      let error;
+      try {
+        error = await request.json();
+      } catch {
+        return jsonResponse({ error: "Expected a JSON body" }, 400);
+      }
+      if (
+        !error ||
+        typeof error.endpoint !== "string" ||
+        typeof error.method !== "string" ||
+        typeof error.message !== "string"
+      ) {
+        return jsonResponse({ error: "Invalid API error record" }, 400);
+      }
+      this.recordApiError(error);
+      return jsonResponse({ recorded: true }, 202);
+    }
 
     if (url.pathname === "/start") {
       if (request.method !== "POST") {
@@ -219,6 +292,20 @@ export class BtcLtpDurableObject {
     }
 
     return new Response("Not found", { status: 404 });
+  }
+
+  recordApiError({ endpoint, method, status = null, message }) {
+    this.apiErrors.unshift({
+      id: crypto.randomUUID(),
+      occurredAt: new Date().toISOString(),
+      endpoint: String(endpoint).slice(0, 200),
+      method: String(method).slice(0, 12),
+      status: Number.isSafeInteger(status) ? status : null,
+      message: String(message).slice(0, 500)
+    });
+    if (this.apiErrors.length > MAX_API_ERRORS) {
+      this.apiErrors.length = MAX_API_ERRORS;
+    }
   }
 
   async handleDeltaOrderWebhook(event) {
@@ -718,6 +805,14 @@ export class BtcLtpDurableObject {
       responsePayload,
       errorMessage
     ) => {
+      if (status !== "success" && status !== "not_open") {
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "DELETE",
+          status: httpStatus,
+          message: errorMessage ?? "Order cancellation was not confirmed"
+        });
+      }
       try {
         const updated = this.sql.exec(
           `UPDATE exchange_order_attempts
@@ -1255,16 +1350,33 @@ export class BtcLtpDurableObject {
       });
       if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) {
         console.error("Delta REST bootstrap returned a non-JSON response", response.status);
+        this.recordApiError({
+          endpoint: "/v2/tickers/BTCUSD",
+          method: "GET",
+          status: response.status,
+          message: "Delta REST bootstrap returned a non-JSON response"
+        });
         return;
       }
       const body = await response.json();
       if (!body.success || !body.result) {
         console.error("Delta REST bootstrap returned no BTCUSD ticker");
+        this.recordApiError({
+          endpoint: "/v2/tickers/BTCUSD",
+          method: "GET",
+          status: response.status,
+          message: "Delta REST bootstrap returned no BTCUSD ticker"
+        });
         return;
       }
       this.updateTicker(body.result);
     } catch (error) {
       console.error("Delta REST bootstrap failed", error);
+      this.recordApiError({
+        endpoint: "/v2/tickers/BTCUSD",
+        method: "GET",
+        message: error instanceof Error ? error.message : "Delta REST bootstrap failed"
+      });
     }
   }
 
@@ -1295,14 +1407,35 @@ export class BtcLtpDurableObject {
       socket.addEventListener("message", event => {
         if (this.socket === socket) this.handleMessage(event.data);
       });
-      socket.addEventListener("close", () => {
-        if (this.socket === socket) this.scheduleReconnect();
+      socket.addEventListener("close", event => {
+        if (this.socket !== socket) return;
+        if (event.code !== 1000) {
+          this.recordApiError({
+            endpoint: "DELTA_PUBLIC_WS_URL",
+            method: "WEBSOCKET",
+            status: event.code,
+            message: "Delta market-data WebSocket closed unexpectedly"
+          });
+        }
+        this.scheduleReconnect();
       });
       socket.addEventListener("error", () => {
-        if (this.socket === socket) this.scheduleReconnect();
+        if (this.socket === socket) {
+          this.recordApiError({
+            endpoint: "DELTA_PUBLIC_WS_URL",
+            method: "WEBSOCKET",
+            message: "Delta market-data WebSocket reported an error"
+          });
+          this.scheduleReconnect();
+        }
       });
     } catch (error) {
       console.error("Delta WebSocket connection failed", error);
+      this.recordApiError({
+        endpoint: "DELTA_PUBLIC_WS_URL",
+        method: "WEBSOCKET",
+        message: error instanceof Error ? error.message : "Delta WebSocket connection failed"
+      });
       this.scheduleReconnect();
     }
   }
@@ -1338,6 +1471,11 @@ export class BtcLtpDurableObject {
       }
     } catch (error) {
       console.error("Invalid Delta WebSocket message", error);
+      this.recordApiError({
+        endpoint: "DELTA_PUBLIC_WS_URL",
+        method: "WEBSOCKET",
+        message: error instanceof Error ? error.message : "Invalid Delta WebSocket message"
+      });
     }
   }
 
@@ -1883,6 +2021,11 @@ export class BtcLtpDurableObject {
         };
         this.exchangeProtectiveStopCache.set(orderKey, failedPosition);
         this.persistExchangeProtectiveStop(failedPosition, now);
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "PUT",
+          message: error
+        });
         console.error(
           "Delta trailing stop update failed",
           position.entry_order_id,
@@ -2279,11 +2422,21 @@ export class BtcLtpDurableObject {
         `Delta ${strategy.resolution} candle refresh for protective stops failed`,
         error
       );
+      this.recordApiError({
+        endpoint: "DELTA_REST_API_URL/v2/history/candles",
+        method: "GET",
+        message: error instanceof Error ? error.message : "Protective-stop candle refresh failed"
+      });
       return;
     }
 
     if (!sourceCandles) {
       console.error(`Unable to refresh Delta ${strategy.resolution} candles for protective stops`);
+      this.recordApiError({
+        endpoint: "DELTA_REST_API_URL/v2/history/candles",
+        method: "GET",
+        message: `Unable to refresh ${strategy.resolution} candles for protective stops`
+      });
       return;
     }
 
@@ -2299,6 +2452,11 @@ export class BtcLtpDurableObject {
       ![candle.open, candle.high, candle.low, candle.close].every(Number.isFinite)
     )) {
       console.error(`Delta Exchange returned invalid ${strategy.resolution} candles`);
+      this.recordApiError({
+        endpoint: "DELTA_REST_API_URL/v2/history/candles",
+        method: "GET",
+        message: `Delta Exchange returned invalid ${strategy.resolution} candles`
+      });
       return;
     }
 
@@ -2749,6 +2907,11 @@ export class BtcLtpDurableObject {
           this.socket.send(JSON.stringify({ type: "ping" }));
         } catch (error) {
           console.error("Delta WebSocket keep-alive failed", error);
+          this.recordApiError({
+            endpoint: "DELTA_PUBLIC_WS_URL",
+            method: "WEBSOCKET",
+            message: error instanceof Error ? error.message : "WebSocket keep-alive failed"
+          });
           this.scheduleReconnect();
         }
       }

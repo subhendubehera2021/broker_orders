@@ -13,6 +13,53 @@ import {
 import { getCandles, getLiquiditySwings } from "./services/market-data.js";
 import { CANDLES_HTML, DATABASE_HTML, INDEX_HTML, LOGIN_HTML } from "./pages/index.js";
 
+async function reportApiError(env, { endpoint, method, status, message }) {
+  try {
+    const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+    const response = await stub.fetch(new Request("https://btc-ltp.internal/monitoring/errors/record", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ endpoint, method, status, message })
+    }));
+    if (!response.ok) {
+      console.error("Could not record API error in memory", response.status);
+    }
+  } catch (error) {
+    console.error("Could not record API error in memory", error);
+  }
+}
+
+async function trackApiCall(env, request, call) {
+  let response;
+  try {
+    response = await call();
+  } catch (error) {
+    await reportApiError(env, {
+      endpoint: new URL(request.url).pathname,
+      method: request.method,
+      status: null,
+      message: error instanceof Error ? error.message : "API request failed"
+    });
+    throw error;
+  }
+  if (response.status < 400) return response;
+
+  let message = `Request returned HTTP ${response.status}`;
+  try {
+    const body = await response.clone().json();
+    if (typeof body?.error === "string") message = body.error;
+  } catch {
+    message = `Request returned HTTP ${response.status} with a non-JSON error`;
+  }
+  await reportApiError(env, {
+    endpoint: new URL(request.url).pathname,
+    method: request.method,
+    status: response.status,
+    message
+  });
+  return response;
+}
+
 export { BtcLtpDurableObject };
 export {
   applyCandleProfitLock,
@@ -203,12 +250,35 @@ export default {
       return stub.fetch(new Request(url.origin + url.pathname.replace("/api", "") + url.search, request));
     }
 
+    if (url.pathname === "/api/monitoring/errors") {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "GET" });
+      }
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + "/monitoring/errors", request));
+    }
+
+    if (url.pathname === "/api/monitoring/errors/clear") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      const expectedToken = env.ADMIN_TOKEN?.trim();
+      if (!expectedToken) {
+        return jsonResponse({ error: "Admin password is not configured on this Worker" }, 503);
+      }
+      if (!await adminSessionMatches(request, expectedToken)) {
+        return jsonResponse({ error: "Sign in as an admin to clear in-memory errors" }, 401);
+      }
+      const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+      return stub.fetch(new Request(url.origin + "/monitoring/errors/clear", request));
+    }
+
     if (url.pathname === "/api/candles") {
-      return getCandles(env);
+      return trackApiCall(env, request, () => getCandles(env));
     }
 
     if (url.pathname === "/api/liquidity-swings") {
-      return getLiquiditySwings(url, env);
+      return trackApiCall(env, request, () => getLiquiditySwings(url, env));
     }
 
     if (url.pathname === "/api/ltp") {

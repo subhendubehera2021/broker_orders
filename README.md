@@ -20,7 +20,9 @@ npm run dev
 
 The live LTP UI is at `/`, the candle table at `/candles`, the database login at `/login`, and the protected SQLite browser at `/database`. Candle JSON is available at `/api/candles`, liquidity swings at `/api/liquidity-swings`, live price JSON at `/api/ltp`, and the SSE stream at `/events`. Paper-trading routes and automatic strategy entries are not part of this Worker.
 
-The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. `DELTA_ORDER_SIZE` sets the fixed contract count for new orders (currently 118); if a request includes `size`, it must match this setting. Protective stops use the actual filled size. These values are not secrets; API credentials remain in Worker secrets. The order URL defaults to the Brinto Delta production gateway.
+The home page shows the latest unbroken high and low liquidity swings for 1m/14 and 15m/14, along with API errors collected in Durable Object memory (up to 500 recent entries). Error history is volatile and may be lost when the Durable Object restarts. Clearing it requires an active admin session; sign in through `/database` first.
+
+The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. `DELTA_ORDER_SIZE` sets the fixed contract count for new orders; if a request includes `size`, it must match this setting. Protective stops use the actual filled size. These values are not secrets; API credentials remain in Worker secrets. The order URL defaults to the Brinto Delta production gateway.
 
 A Cloudflare Cron Trigger runs every minute and starts/maintains the Durable Object's live market feed, even when no browser is connected. The feed also starts on demand when `/events` or `/api/ltp` is requested.
 
