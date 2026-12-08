@@ -31,22 +31,38 @@ test("15m initial stops keep at least 0.05% distance for long and short entries"
   );
 });
 
-test("1m initial stops keep the 0.05% minimum and 0.20% maximum risk", () => {
+test("1m initial stops keep the 0.05% minimum and 10% maximum risk", () => {
   assertPrice(
-    calculateInitialExchangeStopPrice(100, { low: 99.99, high: 101 }, true, 0.2),
+    calculateInitialExchangeStopPrice(100, { low: 99.99, high: 101 }, true, 10),
     99.95
   );
   assertPrice(
-    calculateInitialExchangeStopPrice(100, { low: 99, high: 100.01 }, false, 0.2),
+    calculateInitialExchangeStopPrice(100, { low: 99, high: 100.01 }, false, 10),
     100.05
   );
   assertPrice(
-    calculateInitialExchangeStopPrice(100, { low: 99.5, high: 101 }, true, 0.2),
-    99.8
+    calculateInitialExchangeStopPrice(100, { low: 85, high: 101 }, true, 10),
+    90
   );
   assertPrice(
-    calculateInitialExchangeStopPrice(100, { low: 99, high: 100.5 }, false, 0.2),
-    100.2
+    calculateInitialExchangeStopPrice(100, { low: 99, high: 115 }, false, 10),
+    110
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(100, { low: 95, high: 101 }, true, 10),
+    95
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(100, { low: 99, high: 105 }, false, 10),
+    105
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(100, { low: 100.1, high: 101 }, true, 10),
+    90
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(100, { low: 99, high: 99.9 }, false, 10),
+    110
   );
 });
 

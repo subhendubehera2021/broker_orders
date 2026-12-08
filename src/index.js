@@ -34,7 +34,7 @@ const PAPER_STRATEGIES = Object.freeze([
     candleTrailingStartAtPercent: 0.4,
     candleProfitLockAtPercent: 1,
     candleProfitLockToPercent: 0.85,
-    maxInitialStopLossPercent: 0.2
+    maxInitialStopLossPercent: 10
   })
 ]);
 const LEGACY_PAPER_STRATEGIES = Object.freeze([
@@ -4216,8 +4216,8 @@ const PAPER_HTML = `<!doctype html>
       submitted. Two independent setups run: 15-minute/14-pivot uses the
       trigger candle's low/high as its initial stop, moves to entry at +0.50%, then trails 0.50% from
       best LTP after +0.90%; new 1-minute/14-pivot positions use the entry candle's low (long) or
-      high (short) as the initial stop, capped at 0.20% risk from entry. If that candle extreme is
-      not protective, the 0.20% cap is used. At +0.15% favorable movement, the 1m/14 stop moves
+      high (short) as the initial stop, capped at 10% risk from entry. If that candle extreme is
+      not protective, the 10% cap is used. At +0.15% favorable movement, the 1m/14 stop moves
       to entry +0.05% for longs or entry -0.05% for shorts. After +0.40%, candle trailing uses each
       completed 1-minute candle's low (long) or high (short), only tightening the stop. Existing
       1m/14 positions follow these rules; legacy 1m/7 positions retain their prior trailing rule. Only the
