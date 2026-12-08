@@ -15,6 +15,8 @@ import {
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice,
   configuredEndpoint,
+  createInitialProtectiveStopPayload,
+  createProtectiveStopUpdatePayload,
   exchangeOrderResponse,
   findPaperStrategy,
   firstNumber,
@@ -217,7 +219,6 @@ export class BtcLtpDurableObject {
     const filledSize = Number(event.filled_size);
     if (
       event.state === "closed" &&
-      event.reduce_only === true &&
       Number.isSafeInteger(eventOrderId) &&
       Number.isSafeInteger(filledSize) &&
       filledSize > 0
@@ -235,7 +236,9 @@ export class BtcLtpDurableObject {
         this.exchangeProtectiveStopCache.delete(String(stop.entry_order_id));
         return jsonResponse({ accepted: true, stopClosed: true }, 202);
       }
-      return jsonResponse({ accepted: true, ignored: "unmatched_reduce_only_fill" }, 202);
+      if (event.reduce_only === true) {
+        return jsonResponse({ accepted: true, ignored: "unmatched_reduce_only_fill" }, 202);
+      }
     }
 
     if (
@@ -299,10 +302,25 @@ export class BtcLtpDurableObject {
     if (!apiKey) {
       return jsonResponse({ error: "Delta API key is not configured on this Worker" }, 503);
     }
+    const stopSide = isLong ? "sell" : "buy";
+    const stopOrderClientId = `sl_${eventOrderId}`;
+    let stopOrder;
+    try {
+      stopOrder = createInitialProtectiveStopPayload({
+        size: filledSize,
+        side: stopSide,
+        stopPrice,
+        clientOrderId: stopOrderClientId
+      });
+    } catch (error) {
+      console.error("Could not build production protective-stop order", eventOrderId, error);
+      return jsonResponse({ error: "Could not build a valid protective-stop order" }, 422);
+    }
+
     let upstream;
     try {
       upstream = await fetch(
-        `${configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:")}/${encodeURIComponent(String(eventOrderId))}/stop-loss`,
+        configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
         {
           method: "POST",
           headers: {
@@ -310,10 +328,7 @@ export class BtcLtpDurableObject {
             "content-type": "application/json",
             "x-api-key": apiKey
           },
-          body: JSON.stringify({
-            size: filledSize,
-            stop_limit_price: String(stopPrice)
-          })
+          body: JSON.stringify(stopOrder)
         }
       );
     } catch (error) {
@@ -335,13 +350,11 @@ export class BtcLtpDurableObject {
       return jsonResponse({ error: "Stop-loss gateway returned invalid JSON" }, 502);
     }
     const stopOrderId = Number(responseBody?.result?.id);
-    const sourceOrderId = Number(responseBody?.source_order_id);
     if (
       !upstream.ok ||
       responseBody?.success !== true ||
       !Number.isSafeInteger(stopOrderId) ||
-      stopOrderId < 1 ||
-      sourceOrderId !== eventOrderId
+      stopOrderId < 1
     ) {
       const error = typeof responseBody?.error === "string"
         ? responseBody.error
@@ -1904,7 +1917,7 @@ export class BtcLtpDurableObject {
       let upstream;
       try {
         upstream = await fetch(
-          `${configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:")}/${encodeURIComponent(String(updatePosition.stop_order_id))}/stop-loss`,
+          configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
           {
             method: "PUT",
             headers: {
@@ -1912,10 +1925,7 @@ export class BtcLtpDurableObject {
               "content-type": "application/json",
               "x-api-key": apiKey
             },
-            body: JSON.stringify({
-              stop_limit_price: String(updatePosition.desired_stop_price),
-              size: updatePosition.size
-            })
+            body: JSON.stringify(createProtectiveStopUpdatePayload(updatePosition))
           }
         );
       } catch (requestError) {
@@ -1944,6 +1954,7 @@ export class BtcLtpDurableObject {
       if (
         !upstream.ok ||
         responseBody?.success !== true ||
+        Number(responseBody?.result?.id) !== Number(updatePosition.stop_order_id) ||
         (responseBody?.source_order_id !== undefined &&
           Number(responseBody.source_order_id) !== Number(position.entry_order_id))
       ) {
@@ -1955,13 +1966,9 @@ export class BtcLtpDurableObject {
 
       const latestPosition = this.exchangeProtectiveStopCache.get(orderKey);
       if (!latestPosition) return;
-      const resultStopOrderId = Number(responseBody?.result?.id);
       const now = Date.now();
       const updatedPosition = {
         ...latestPosition,
-        stop_order_id: Number.isSafeInteger(resultStopOrderId) && resultStopOrderId > 0
-          ? resultStopOrderId
-          : latestPosition.stop_order_id,
         stop_price: updatePosition.desired_stop_price,
         next_update_at: now + 1_000,
         last_stop_error: null,

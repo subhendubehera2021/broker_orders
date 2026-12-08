@@ -4,6 +4,8 @@ import {
   applyCandleProfitLock,
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice,
+  createInitialProtectiveStopPayload,
+  createProtectiveStopUpdatePayload,
   shouldAttemptNewExchangeStopTarget
 } from "../src/index.js";
 
@@ -76,6 +78,60 @@ test("failed stop target is not retried until the desired stop price changes", (
     ...failedPosition,
     last_stop_error: null
   }, 99_500), true);
+});
+
+test("production stop updates use the existing order and side-aware 10-point limit buffer", () => {
+  assert.deepEqual(createProtectiveStopUpdatePayload({
+    stop_order_id: 1757369177,
+    trade_side: "short",
+    desired_stop_price: 48_063,
+    size: 1
+  }), {
+    id: 1757369177,
+    product_id: 27,
+    limit_price: "48073",
+    stop_price: "48063",
+    size: 1
+  });
+  assert.deepEqual(createProtectiveStopUpdatePayload({
+    stop_order_id: 1757369178,
+    trade_side: "long",
+    desired_stop_price: 48_063,
+    size: 1
+  }), {
+    id: 1757369178,
+    product_id: 27,
+    limit_price: "48053",
+    stop_price: "48063",
+    size: 1
+  });
+});
+
+test("initial production stops use opposite side, one-contract size, and reduce_only true", () => {
+  assert.deepEqual(createInitialProtectiveStopPayload({
+    size: 1,
+    side: "sell",
+    stopPrice: 48_063,
+    clientOrderId: "sl_1757369177"
+  }), {
+    product_id: 27,
+    size: 1,
+    side: "sell",
+    order_type: "limit_order",
+    stop_order_type: "stop_loss_order",
+    stop_price: "48063",
+    limit_price: "48053",
+    stop_trigger_method: "last_traded_price",
+    time_in_force: "gtc",
+    reduce_only: true,
+    client_order_id: "sl_1757369177"
+  });
+  assert.equal(createInitialProtectiveStopPayload({
+    size: 1,
+    side: "buy",
+    stopPrice: 48_063,
+    clientOrderId: "sl_1757369178"
+  }).limit_price, "48073");
 });
 
 test("1m/14 profit lock protects 0.85% at +1% and never loosens the stop", () => {

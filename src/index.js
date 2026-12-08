@@ -18,6 +18,8 @@ export {
   applyCandleProfitLock,
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice,
+  createInitialProtectiveStopPayload,
+  createProtectiveStopUpdatePayload,
   shouldAttemptNewExchangeStopTarget
 } from "./lib/core.js";
 

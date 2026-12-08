@@ -2,6 +2,7 @@ import { findLiquiditySwings } from "../../liquidity-swings-indicator.js";
 
 const DELTA_PRODUCT_ID = 27;
 const DELTA_MAX_ORDER_SIZE = 1;
+const DELTA_STOP_LIMIT_BUFFER_POINTS = 10;
 const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
 const CROSSED_STOP_REBASE_BUFFER_PERCENT = 0.02;
 const PAPER_CONFIG = Object.freeze({
@@ -318,6 +319,84 @@ export function calculateExchangeStopUpdatePrice(
   if (!stillTighter) return null;
 
   return { stopPrice: rebasedStopPrice, rebased: true };
+}
+
+export function createProtectiveStopUpdatePayload(position) {
+  const isLong = position.trade_side === "long";
+  if (
+    !Number.isSafeInteger(position.stop_order_id) ||
+    position.stop_order_id < 1 ||
+    !Number.isSafeInteger(position.size) ||
+    position.size < 1 ||
+    (!isLong && position.trade_side !== "short")
+  ) {
+    throw new RangeError("Protective-stop update details are invalid");
+  }
+  const { stop_price, limit_price } = protectiveStopPrices(
+    position.desired_stop_price,
+    isLong ? "sell" : "buy"
+  );
+  return {
+    id: position.stop_order_id,
+    product_id: DELTA_PRODUCT_ID,
+    limit_price,
+    stop_price,
+    size: position.size
+  };
+}
+
+export function createInitialProtectiveStopPayload({
+  size,
+  side,
+  stopPrice,
+  clientOrderId
+}) {
+  if (
+    !Number.isSafeInteger(size) ||
+    size < 1 ||
+    size > DELTA_MAX_ORDER_SIZE ||
+    typeof clientOrderId !== "string" ||
+    clientOrderId.length === 0 ||
+    clientOrderId.length > 64
+  ) {
+    throw new RangeError("Initial protective-stop details are invalid");
+  }
+  const prices = protectiveStopPrices(stopPrice, side);
+  return {
+    product_id: DELTA_PRODUCT_ID,
+    size,
+    side,
+    order_type: "limit_order",
+    stop_order_type: "stop_loss_order",
+    ...prices,
+    stop_trigger_method: "last_traded_price",
+    time_in_force: "gtc",
+    reduce_only: true,
+    client_order_id: clientOrderId
+  };
+}
+
+function protectiveStopPrices(stopPriceValue, side) {
+  const stopPrice = Number(stopPriceValue);
+  if (
+    !Number.isFinite(stopPrice) ||
+    stopPrice <= 0 ||
+    (side !== "buy" && side !== "sell")
+  ) {
+    throw new RangeError("Protective-stop prices are invalid");
+  }
+  const limitPrice = stopPrice + (
+    side === "buy"
+      ? DELTA_STOP_LIMIT_BUFFER_POINTS
+      : -DELTA_STOP_LIMIT_BUFFER_POINTS
+  );
+  if (limitPrice <= 0) {
+    throw new RangeError("Protective-stop limit price must be positive");
+  }
+  return {
+    stop_price: String(stopPrice),
+    limit_price: String(limitPrice)
+  };
 }
 
 export function shouldAttemptNewExchangeStopTarget(position, desiredStopPrice) {
