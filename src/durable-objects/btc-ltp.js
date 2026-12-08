@@ -2415,7 +2415,7 @@ export class BtcLtpDurableObject {
       favorableMovePercent,
       isLong,
       strategy.candleBreakevenAtPercent,
-      0
+      strategy.candleBreakevenToPercent
     );
     desiredStopPrice = applyCandleProfitLock(
       desiredStopPrice,
@@ -2665,7 +2665,7 @@ export class BtcLtpDurableObject {
       favorableMovePercent,
       isLong,
       strategy.candleBreakevenAtPercent,
-      0
+      strategy.candleBreakevenToPercent
     );
     stopPrice = applyCandleProfitLock(
       stopPrice,

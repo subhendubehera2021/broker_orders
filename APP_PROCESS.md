@@ -112,7 +112,7 @@ Once an active protective stop is recorded:
 
 1. Each live trade updates the in-memory candles and recalculates the desired protective stop.
 2. For `15m/14`, the stop moves to breakeven at +0.50% favorable movement, then trails 0.50% behind the best price after +0.90%.
-3. For `1m/14`, it moves to breakeven at +0.20%, enables completed-candle trailing at +0.40%, and locks +0.85% from entry once favorable movement reaches +1.00%.
+3. For `1m/14`, it locks +0.05% from entry at +0.15% favorable movement to account for the specified 0.05% charge, enables completed-candle trailing at +0.40%, and locks +0.85% from entry once favorable movement reaches +1.00%.
 4. A completed 1-minute or 15-minute candle may tighten a candle-trailing stop. A stop is never intentionally loosened.
 5. When a tighter target is due, the Worker sends `PUT /api/delta-prod/orders` with the stop order ID, product ID, size, trigger price, and limit price. The limit offset is 10 points in the stop order's direction: above trigger for a buy stop, below for a sell stop.
 6. The update is sent at most once per second per position. A crossed target may be rebased 0.02% beyond current LTP only if that still tightens the active stop. This is not a guaranteed market exit.
