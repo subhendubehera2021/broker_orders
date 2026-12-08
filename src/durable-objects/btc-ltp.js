@@ -2,7 +2,6 @@ import {
   ADMIN_TABLES,
   CROSSED_STOP_REBASE_BUFFER_PERCENT,
   DEFAULT_PAPER_STRATEGY,
-  DELTA_MAX_ORDER_SIZE,
   DELTA_PRODUCT_ID,
   LEGACY_PAPER_STRATEGIES,
   MIN_INITIAL_STOP_LOSS_PERCENT,
@@ -15,6 +14,7 @@ import {
   calculateExchangeStopUpdatePrice,
   calculateInitialExchangeStopPrice,
   configuredEndpoint,
+  configuredOrderSize,
   createInitialProtectiveStopPayload,
   createProtectiveStopUpdatePayload,
   exchangeOrderResponse,
@@ -103,7 +103,7 @@ export class BtcLtpDurableObject {
       } catch {
         return jsonResponse({ error: "Expected a JSON body" }, 400);
       }
-      const validation = validateDeltaOrder(body);
+      const validation = validateDeltaOrder(body, this.env);
       if (!validation.order) {
         return jsonResponse({ error: validation.error }, 400);
       }
@@ -249,18 +249,27 @@ export class BtcLtpDurableObject {
       }
     }
 
+    const configuredSize = configuredOrderSize(this.env);
     if (
       event.state !== "closed" ||
       event.reduce_only !== false ||
       !Number.isSafeInteger(eventOrderId) ||
       !Number.isSafeInteger(filledSize) ||
       filledSize < 1 ||
-      filledSize > DELTA_MAX_ORDER_SIZE ||
       event.product_id !== DELTA_PRODUCT_ID ||
       (event.product_symbol !== undefined && event.product_symbol !== "BTCUSD") ||
       typeof event.client_order_id !== "string"
     ) {
       return jsonResponse({ accepted: true, ignored: "not_a_filled_entry" }, 202);
+    }
+    if (configuredSize === null) {
+      return jsonResponse({ error: "DELTA_ORDER_SIZE is not configured correctly" }, 503);
+    }
+    if (filledSize > configuredSize) {
+      return jsonResponse({
+        accepted: true,
+        ignored: "filled_size_exceeds_configured_order_size"
+      }, 202);
     }
     const strategyMatch = /^(1m14|15m14)_\d+$/.exec(event.client_order_id);
     if (!strategyMatch) {

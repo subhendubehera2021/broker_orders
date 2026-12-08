@@ -1,7 +1,6 @@
 import { findLiquiditySwings } from "../../liquidity-swings-indicator.js";
 
 const DELTA_PRODUCT_ID = 27;
-const DELTA_MAX_ORDER_SIZE = 1;
 const DELTA_STOP_LIMIT_BUFFER_POINTS = 10;
 const MIN_INITIAL_STOP_LOSS_PERCENT = 0.05;
 const CROSSED_STOP_REBASE_BUFFER_PERCENT = 0.02;
@@ -173,7 +172,19 @@ async function adminSessionMatches(request, expectedToken) {
   return difference === 0;
 }
 
-export function validateDeltaOrder(body) {
+export function configuredOrderSize(env) {
+  const value = env?.DELTA_ORDER_SIZE;
+  if (
+    typeof value !== "string" ||
+    !/^[1-9]\d*$/.test(value) ||
+    !Number.isSafeInteger(Number(value))
+  ) {
+    return null;
+  }
+  return Number(value);
+}
+
+export function validateDeltaOrder(body, env) {
   const allowedFields = new Set([
     "product_id",
     "client_order_id",
@@ -204,12 +215,12 @@ export function validateDeltaOrder(body) {
   if (body.product_id !== DELTA_PRODUCT_ID) {
     return { error: "Only the BTCUSD production product (id 27) is supported" };
   }
-  if (
-    !Number.isSafeInteger(body.size) ||
-    body.size < 1 ||
-    body.size > DELTA_MAX_ORDER_SIZE
-  ) {
-    return { error: `Order size must be an integer from 1 to ${DELTA_MAX_ORDER_SIZE}` };
+  const orderSize = configuredOrderSize(env);
+  if (orderSize === null) {
+    return { error: "DELTA_ORDER_SIZE must be configured as a positive integer" };
+  }
+  if (body.size !== undefined && body.size !== orderSize) {
+    return { error: `Order size is configured by DELTA_ORDER_SIZE (${orderSize})` };
   }
   if (body.side !== "buy" && body.side !== "sell") {
     return { error: "Side must be buy or sell" };
@@ -242,7 +253,7 @@ export function validateDeltaOrder(body) {
       ...(body.client_order_id === undefined
         ? {}
         : { client_order_id: body.client_order_id }),
-      size: body.size,
+      size: orderSize,
       side: body.side,
       order_type: body.order_type,
       stop_order_type: body.stop_order_type,
@@ -354,7 +365,6 @@ export function createInitialProtectiveStopPayload({
   if (
     !Number.isSafeInteger(size) ||
     size < 1 ||
-    size > DELTA_MAX_ORDER_SIZE ||
     typeof clientOrderId !== "string" ||
     clientOrderId.length === 0 ||
     clientOrderId.length > 64
@@ -477,7 +487,6 @@ export function jsonResponse(value, status = 200, extraHeaders = {}) {
 
 export {
   DELTA_PRODUCT_ID,
-  DELTA_MAX_ORDER_SIZE,
   MIN_INITIAL_STOP_LOSS_PERCENT,
   CROSSED_STOP_REBASE_BUFFER_PERCENT,
   PAPER_CONFIG,

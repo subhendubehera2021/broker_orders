@@ -107,15 +107,15 @@ test("production stop updates use the existing order and side-aware 10-point lim
   });
 });
 
-test("initial production stops use opposite side, one-contract size, and reduce_only true", () => {
+test("initial production stops retain the filled size and use reduce_only true", () => {
   assert.deepEqual(createInitialProtectiveStopPayload({
-    size: 1,
+    size: 118,
     side: "sell",
     stopPrice: 48_063,
     clientOrderId: "sl_1757369177"
   }), {
     product_id: 27,
-    size: 1,
+    size: 118,
     side: "sell",
     order_type: "limit_order",
     stop_order_type: "stop_loss_order",
@@ -127,7 +127,7 @@ test("initial production stops use opposite side, one-contract size, and reduce_
     client_order_id: "sl_1757369177"
   });
   assert.equal(createInitialProtectiveStopPayload({
-    size: 1,
+    size: 118,
     side: "buy",
     stopPrice: 48_063,
     clientOrderId: "sl_1757369178"

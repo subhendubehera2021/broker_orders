@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { validateDeltaOrder } from "../src/lib/core.js";
 
+const env = { DELTA_ORDER_SIZE: "118" };
 const productionOrder = {
   product_id: 27,
-  size: 1,
+  size: 118,
   side: "buy",
   order_type: "limit_order",
   stop_order_type: "stop_loss_order",
@@ -17,25 +18,35 @@ const productionOrder = {
 };
 
 test("production order validation accepts and forwards the production payload shape", () => {
-  assert.deepEqual(validateDeltaOrder(productionOrder), {
+  assert.deepEqual(validateDeltaOrder(productionOrder, env), {
     order: productionOrder
   });
 });
 
-test("production order validation rejects a product or size outside the configured limit", () => {
+test("production order size comes from configuration and cannot be overridden", () => {
+  assert.deepEqual(validateDeltaOrder({
+    ...productionOrder,
+    size: undefined
+  }, env), {
+    order: productionOrder
+  });
+  assert.match(validateDeltaOrder({
+    ...productionOrder,
+    size: 1
+  }, env).error, /configured by DELTA_ORDER_SIZE \(118\)/);
+  assert.match(validateDeltaOrder(productionOrder, {}).error, /DELTA_ORDER_SIZE/);
+});
+
+test("production order validation rejects an unsupported product", () => {
   assert.match(validateDeltaOrder({
     ...productionOrder,
     product_id: 84
-  }).error, /product \(id 27\)/);
-  assert.match(validateDeltaOrder({
-    ...productionOrder,
-    size: 2
-  }).error, /from 1 to 1/);
+  }, env).error, /product \(id 27\)/);
 });
 
 test("production order validation rejects fields absent from the gateway schema", () => {
   assert.match(validateDeltaOrder({
     ...productionOrder,
     post_only: true
-  }).error, /unsupported fields/);
+  }, env).error, /unsupported fields/);
 });

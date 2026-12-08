@@ -91,7 +91,7 @@ export default {
       } catch {
         return jsonResponse({ error: "Expected a JSON body" }, 400);
       }
-      const validation = validateDeltaOrder(body);
+      const validation = validateDeltaOrder(body, env);
       if (!validation.order) {
         return jsonResponse({ error: validation.error }, 400);
       }
