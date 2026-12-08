@@ -783,7 +783,6 @@ export class BtcLtpDurableObject {
        WHERE level_key LIKE 'auto-swing:%'
        ORDER BY created_at ASC`
     ).toArray();
-    const blockedGroups = new Set();
 
     for (const attempt of attempts) {
       if (activeKeys.has(attempt.level_key)) continue;
@@ -810,7 +809,6 @@ export class BtcLtpDurableObject {
         order = null;
       }
       if (!order || !["buy", "sell"].includes(order.side)) {
-        blockedGroups.add(`${match[1]}:${match[2] === "high" ? "buy" : "sell"}`);
         this.recordApiError({
           endpoint: "DELTA_ORDER_API_URL",
           method: "DELETE",
@@ -818,12 +816,8 @@ export class BtcLtpDurableObject {
         });
         continue;
       }
-      const group = `${match[1]}:${order.side}`;
       if (attempt.cancel_status === "success") continue;
-      if (attempt.cancel_status !== null) {
-        blockedGroups.add(group);
-        continue;
-      }
+      if (attempt.cancel_status !== null) continue;
 
       let exchangeOrderId = attempt.exchange_order_id;
       if (!Number.isSafeInteger(exchangeOrderId) && attempt.response_payload) {
@@ -838,8 +832,7 @@ export class BtcLtpDurableObject {
         }
       }
       if (!Number.isSafeInteger(exchangeOrderId) || exchangeOrderId <= 0) {
-        const detail = "Stale automatic order has no confirmed exchange ID; replacement is blocked";
-        blockedGroups.add(group);
+        const detail = "Stale automatic order has no confirmed exchange ID; cancellation outcome is unknown";
         this.sql.exec(
           `UPDATE exchange_order_attempts
            SET cancel_status = 'unknown', cancel_error_message = ?, updated_at = ?
@@ -857,13 +850,7 @@ export class BtcLtpDurableObject {
       }
 
       await this.cancelDeltaOrder(attempt.id, exchangeOrderId);
-      const updated = this.sql.exec(
-        "SELECT cancel_status FROM exchange_order_attempts WHERE id = ?",
-        attempt.id
-      ).toArray()[0];
-      if (updated?.cancel_status !== "success") blockedGroups.add(group);
     }
-    return blockedGroups;
   }
 
   async scanAutomaticSwingEntries() {
@@ -891,7 +878,7 @@ export class BtcLtpDurableObject {
     }
 
     const activeKeys = new Set(candidates.map(candidate => candidate.levelKey));
-    const blockedGroups = await this.cancelStaleAutomaticSwingOrders(activeKeys);
+    await this.cancelStaleAutomaticSwingOrders(activeKeys);
     if (orderSize === null) {
       this.recordApiError({
         endpoint: "/start",
@@ -903,7 +890,6 @@ export class BtcLtpDurableObject {
     let placed = 0;
     for (const candidate of candidates) {
       const orderSide = candidate.swingSide === "high" ? "buy" : "sell";
-      if (blockedGroups.has(`${candidate.strategy.resolution}:${orderSide}`)) continue;
       const order = createSwingEntryOrderPayload({
         resolution: candidate.strategy.resolution,
         pivotLookback: candidate.strategy.pivotLookback,
