@@ -2,7 +2,7 @@ module.exports = {
   apps: [
     {
       name: "delta-private-ws-demo",
-      script: "./test-delta-private-ws.js",
+      script: "./delta-private-ws.js",
       cwd: __dirname,
       node_args: "--env-file=.env",
       env: {
@@ -11,7 +11,7 @@ module.exports = {
     },
     {
       name: "delta-private-ws-production",
-      script: "./test-delta-private-ws.js",
+      script: "./delta-private-ws.js",
       cwd: __dirname,
       node_args: "--env-file=.env.production",
       env: {

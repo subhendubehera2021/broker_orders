@@ -1,12 +1,12 @@
 {
-  "name": "delta-private-ws-test",
+  "name": "delta-private-ws",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test:delta-ws": "node test-delta-private-ws.js",
+    "test:delta-ws": "node delta-private-ws.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
     "pm2:start:demo": "pm2 start ecosystem.config.cjs --only delta-private-ws-demo",
     "pm2:start:production": "pm2 start ecosystem.config.cjs --only delta-private-ws-production",
