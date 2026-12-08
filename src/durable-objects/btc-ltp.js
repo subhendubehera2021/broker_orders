@@ -69,6 +69,14 @@ export class BtcLtpDurableObject {
   async fetch(request) {
     const url = new URL(request.url);
 
+    if (url.pathname === "/start") {
+      if (request.method !== "POST") {
+        return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
+      }
+      await this.ensureConnected();
+      return jsonResponse({ started: true }, 202);
+    }
+
     if (url.pathname === "/delta-order-update-webhook") {
       if (request.method !== "POST") {
         return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });

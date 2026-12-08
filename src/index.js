@@ -232,5 +232,21 @@ export default {
         "cache-control": "no-store"
       }
     });
+  },
+
+  scheduled(_controller, env, ctx) {
+    const stub = env.BTC_LTP.get(env.BTC_LTP.idFromName("btc-usd"));
+    ctx.waitUntil((async () => {
+      const response = await stub.fetch(new Request("https://btc-ltp.internal/start", {
+        method: "POST"
+      }));
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`BTCUSD feed startup returned HTTP ${response.status}: ${detail}`);
+      }
+      await response.body?.cancel();
+    })().catch(error => {
+      console.error("Scheduled BTCUSD feed startup failed", error);
+    }));
   }
 };

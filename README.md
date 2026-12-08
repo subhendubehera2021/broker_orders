@@ -11,6 +11,7 @@ npm run dev
 
 ## Source layout
 
+- [`APP_PROCESS.md`](./APP_PROCESS.md) walks through the full request, order, relay, and protective-stop lifecycle.
 - `src/index.js` is the Worker entrypoint and HTTP router.
 - `src/durable-objects/btc-ltp.js` owns the BTCUSD feed, SQLite state, order events, and protective-stop lifecycle.
 - `src/services/market-data.js` loads candles and calculates liquidity-swings responses.
@@ -20,6 +21,8 @@ npm run dev
 The live LTP UI is at `/`, the candle table at `/candles`, the database login at `/login`, and the protected SQLite browser at `/database`. Candle JSON is available at `/api/candles`, liquidity swings at `/api/liquidity-swings`, live price JSON at `/api/ltp`, and the SSE stream at `/events`. Paper-trading routes and automatic strategy entries are not part of this Worker.
 
 The service endpoints are Worker vars in `wrangler.jsonc`: `DELTA_REST_API_URL` for candle history and ticker REST calls, `DELTA_PUBLIC_WS_URL` for the public market-data socket, and `DELTA_ORDER_API_URL` for order and protective-stop requests. These URLs are not secrets; API credentials remain in Worker secrets. The order URL defaults to the Brinto Delta production gateway.
+
+A Cloudflare Cron Trigger runs every minute and starts/maintains the Durable Object's live market feed, even when no browser is connected. The feed also starts on demand when `/events` or `/api/ltp` is requested.
 
 ## Order and protective-stop APIs
 
