@@ -29,7 +29,7 @@ const PAPER_STRATEGIES = Object.freeze([
     candleTrailingStartAtPercent: 0.4,
     candleProfitLockAtPercent: 1,
     candleProfitLockToPercent: 0.85,
-    maxInitialStopLossPercent: 0.2
+    maxInitialStopLossPercent: 0.1
   })
 ]);
 const LEGACY_PAPER_STRATEGIES = Object.freeze([
