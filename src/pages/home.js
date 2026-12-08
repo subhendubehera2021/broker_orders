@@ -16,6 +16,7 @@ export const INDEX_HTML = `<!doctype html>
     .badge { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
     .dot { width: 8px; height: 8px; border-radius: 50%; background: #f5b642; box-shadow: 0 0 14px currentColor; }
     .dot.live { background: #52d9a2; color: #52d9a2; }
+    .sse-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px; }
     nav { display: flex; flex-wrap: wrap; gap: 16px; margin: 18px 0 28px; }
     a { color: #85c7ff; text-decoration: none; }
     a:hover { text-decoration: underline; }
@@ -50,6 +51,10 @@ export const INDEX_HTML = `<!doctype html>
       <span id="mark"></span>
       <span class="badge"><span class="dot" id="dot"></span><span id="status">Connecting</span></span>
     </div>
+    <div class="sse-controls">
+      <button id="sse-toggle" type="button" aria-pressed="true">Disable SSE</button>
+      <span class="muted">Stops live updates in this browser only; feed and trading continue.</span>
+    </div>
     <section class="panel" aria-labelledby="swings-heading">
       <div class="panel-heading">
         <h2 id="swings-heading">Latest active liquidity swings</h2>
@@ -78,31 +83,56 @@ export const INDEX_HTML = `<!doctype html>
     const mark = document.querySelector("#mark");
     const status = document.querySelector("#status");
     const dot = document.querySelector("#dot");
+    const sseToggle = document.querySelector("#sse-toggle");
     const swingsBody = document.querySelector("#running-swings");
     const swingsStatus = document.querySelector("#swings-status");
     const errorsList = document.querySelector("#errors-list");
     const errorCount = document.querySelector("#error-count");
     const errorsNotice = document.querySelector("#errors-notice");
     const clearErrors = document.querySelector("#clear-errors");
-    const source = new EventSource("/events");
-    source.onmessage = event => {
-      const data = JSON.parse(event.data);
-      if (typeof data.ltp === "number") {
-        ltp.textContent = "$" + data.ltp.toLocaleString("en-US", {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2
-        });
-        mark.textContent = data.mark_price ? "Mark $" + data.mark_price.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "";
-        status.textContent = "Live";
-        dot.classList.add("live");
-      } else {
-        status.textContent = "Connecting";
+    let source = null;
+
+    function setSseEnabled(enabled) {
+      sseToggle.textContent = enabled ? "Disable SSE" : "Enable SSE";
+      sseToggle.setAttribute("aria-pressed", String(enabled));
+      if (!enabled) {
+        source?.close();
+        source = null;
+        status.textContent = "SSE disabled";
+        dot.classList.remove("live");
+        return;
       }
-    };
-    source.onerror = () => {
-      status.textContent = "Reconnecting";
+
+      status.textContent = "Connecting";
       dot.classList.remove("live");
-    };
+      const connection = new EventSource("/events");
+      source = connection;
+      connection.onmessage = event => {
+        if (source !== connection) return;
+        const data = JSON.parse(event.data);
+        if (typeof data.ltp === "number") {
+          ltp.textContent = "$" + data.ltp.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+          });
+          mark.textContent = data.mark_price ? "Mark $" + data.mark_price.toLocaleString("en-US", { maximumFractionDigits: 2 }) : "";
+          status.textContent = "Live";
+          dot.classList.add("live");
+        } else {
+          status.textContent = "Connecting";
+        }
+      };
+      connection.onerror = () => {
+        if (source !== connection) return;
+        status.textContent = "Reconnecting";
+        dot.classList.remove("live");
+      };
+    }
+
+    sseToggle.addEventListener("click", () => {
+      setSseEnabled(source === null);
+    });
+    setSseEnabled(true);
 
     async function readJson(path, options) {
       const response = await fetch(path, { cache: "no-store", ...options });
