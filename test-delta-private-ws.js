@@ -1,7 +1,10 @@
 import { createHmac } from "node:crypto";
 import { emitKeypressEvents } from "node:readline";
 
-const ENDPOINT = "wss://socket-ind.testnet.deltaex.org";
+const DEMO_ENDPOINT = "wss://socket-ind.testnet.deltaex.org";
+const ENVIRONMENT = process.env.DELTA_WS_ENVIRONMENT?.trim() || "demo";
+const ENDPOINT = process.env.DELTA_WS_ENDPOINT?.trim() ||
+  (ENVIRONMENT === "demo" ? DEMO_ENDPOINT : "");
 const ORDER_WEBHOOK_URL = process.env.DELTA_ORDER_WEBHOOK_URL?.trim();
 
 async function forwardOrderUpdate(message, token) {
@@ -79,15 +82,40 @@ function safeWebhookUrl(value) {
 }
 
 async function main() {
-  let apiKey = process.env.DELTA_DEMO_WS_API_KEY?.trim() ||
-    (await promptHidden("Delta Demo API key (input hidden): ")).trim();
-  let apiSecret = process.env.DELTA_DEMO_WS_API_SECRET?.trim() ||
-    (await promptHidden("Delta Demo API secret (input hidden): ")).trim();
+  if (ENVIRONMENT !== "demo" && ENVIRONMENT !== "production") {
+    throw new Error("DELTA_WS_ENVIRONMENT must be 'demo' or 'production'.");
+  }
+  if (!ENDPOINT) throw new Error("DELTA_WS_ENDPOINT is required for production.");
+  if (ENVIRONMENT === "production" && ENDPOINT === DEMO_ENDPOINT) {
+    throw new Error("Production must not use the demo WebSocket endpoint.");
+  }
+  if (new URL(ENDPOINT).protocol !== "wss:") {
+    throw new Error("DELTA_WS_ENDPOINT must use wss://.");
+  }
+
+  const legacyDemoKey = ENVIRONMENT === "demo"
+    ? process.env.DELTA_DEMO_WS_API_KEY?.trim()
+    : undefined;
+  const legacyDemoSecret = ENVIRONMENT === "demo"
+    ? process.env.DELTA_DEMO_WS_API_SECRET?.trim()
+    : undefined;
+  let apiKey = process.env.DELTA_WS_API_KEY?.trim() || legacyDemoKey || "";
+  let apiSecret = process.env.DELTA_WS_API_SECRET?.trim() || legacyDemoSecret || "";
+  if (ENVIRONMENT === "production" && (!apiKey || !apiSecret)) {
+    throw new Error("DELTA_WS_API_KEY and DELTA_WS_API_SECRET are required for production.");
+  }
+  if (!apiKey) {
+    apiKey = (await promptHidden(`Delta ${ENVIRONMENT} API key (input hidden): `)).trim();
+  }
+  if (!apiSecret) {
+    apiSecret = (await promptHidden(`Delta ${ENVIRONMENT} API secret (input hidden): `)).trim();
+  }
   if (!apiKey || !apiSecret) throw new Error("Both API key and secret are required.");
   if (!ORDER_WEBHOOK_URL) throw new Error("DELTA_ORDER_WEBHOOK_URL is required.");
   const webhookToken = process.env.DELTA_ORDER_WEBHOOK_TOKEN?.trim();
   if (!webhookToken) throw new Error("DELTA_ORDER_WEBHOOK_TOKEN is required.");
 
+  console.info(`Starting Delta ${ENVIRONMENT} WebSocket.`);
   console.info(`DELTA_ORDER_WEBHOOK_URL: ${safeWebhookUrl(ORDER_WEBHOOK_URL)}`);
 
   const socket = new WebSocket(ENDPOINT);
