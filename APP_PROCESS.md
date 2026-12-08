@@ -1,6 +1,6 @@
 # BTCUSD Worker: End-to-End Process
 
-This document describes what the app currently does, from configuration and first request through order placement and protective-stop management. The Worker does not create strategy entries automatically.
+This document describes what the app currently does, from configuration and first request through scheduled swing-entry placement and protective-stop management.
 
 ## 1. Configure and run the app
 
@@ -27,7 +27,7 @@ For Cloudflare, configure the secrets with `npx wrangler secret put SECRET_NAME`
 
 ## 2. A scheduled trigger starts the feed
 
-The Worker has a Cloudflare Cron Trigger configured to run once per minute (`* * * * *`). After deployment, the next cron run calls an internal `/start` route on the BTCUSD Durable Object. That route runs `ensureConnected()`, which bootstraps the ticker, refreshes the current stop-management candles, opens the public WebSocket, and schedules the Durable Object alarm. This happens even when no browser is open; expect startup on the next scheduled minute, not exactly at deploy time.
+The Worker has a Cloudflare Cron Trigger configured to run once per minute (`* * * * *`). After deployment, the next cron run calls an internal `/start` route on the BTCUSD Durable Object. That route runs `ensureConnected()`, which bootstraps the ticker, refreshes the current stop-management candles, opens the public WebSocket, and schedules the Durable Object alarm. It then scans completed 24-hour candle history for both automatic-entry strategies. This happens even when no browser is open; expect startup and the first scan on the next scheduled minute, not exactly at deploy time.
 
 The alarm and recurring cron trigger keep reconnect and candle-refresh work active. The feed can then broadcast to connected SSE clients.
 
@@ -50,18 +50,17 @@ Other market-data routes work separately:
 - `/api/liquidity-swings` fetches candles and calculates liquidity swings.
 - `/candles` displays the candle and swing data.
 
-## 4. An operator explicitly places an entry order
+## 4. The scheduled scan places duplicate-safe swing entries
 
-The app does not calculate swing entries, submit automatic entries, or turn candle levels into orders. An operator must explicitly call the protected `POST /api/exchange/orders` endpoint.
+For each strategy (1m/14 and 15m/14), the scheduled scan selects the newest unbroken swing high above current BTCUSD LTP and the newest unbroken swing low below it. The scan uses completed candles, and skips placement if candle history, configured order size, or a fresh LTP is unavailable.
 
-1. Sign in at `/login` with `ADMIN_TOKEN`. The Worker sets an HttpOnly session cookie.
-2. Submit an order with that authenticated session.
-3. The Worker validates the order. The current supported production product is BTCUSD product `27`, with a maximum size of `1` contract. The accepted order fields include `side`, `order_type`, `stop_order_type`, `stop_price`, `limit_price`, `stop_trigger_method`, `time_in_force`, and `reduce_only`; `client_order_id` is optional.
-4. To enable the automatic protective-stop flow after a fill, use a client ID like `1m14_<unix-milliseconds>` or `15m14_<unix-milliseconds>`. Replace the placeholder with digits.
-5. The Worker forwards the validated JSON to `DELTA_ORDER_API_URL` with the `DELTA_API_KEY` secret in the `x-api-key` header. It records the attempt in SQLite before sending it and returns an attempt ID.
-6. A successful placement response means the gateway accepted the order; it does not mean the order filled.
+Each buy order is a stop-limit at the swing high with a limit 10 points above the trigger. Each sell order is a stop-limit at the swing low with a limit 10 points below. Order size comes from `DELTA_ORDER_SIZE`. The client ID is deterministic from the strategy, side, and pivot timestamp, so a swing is only attempted once.
 
-The entry order uses `reduce_only: false`. This is separate from the protective stop, which uses `reduce_only: true`.
+Before any gateway POST, the Durable Object atomically claims and persists the client ID in `exchange_order_attempts`. Repeated scans use that ledger and do not resubmit. If the newest active swing changes or a level becomes broken, its pending order is cancelled. If a submission or cancellation cannot be confirmed, the attempt remains recorded and the relevant strategy/side is blocked until an operator reconciles it. A canceled or rejected swing is not retried.
+
+An operator may also sign in at `/login` and explicitly call the protected `POST /api/exchange/orders` endpoint. This endpoint requires a unique `client_order_id`; replaying that ID returns HTTP 409 without sending another request. Use a `1m14_<digits>` or `15m14_<digits>` ID if the fill should be eligible for automatic protective-stop handling. `DELTA_ORDER_SIZE` sets the allowed size. The entry uses `reduce_only: false`; protective stops use `reduce_only: true`.
+
+The Worker forwards each newly claimed order to `DELTA_ORDER_API_URL` using the `DELTA_API_KEY` secret in the `x-api-key` header. A successful placement response means the gateway accepted the order; it does not mean the order filled.
 
 ## 5. A separate service relays private order events
 
@@ -81,7 +80,7 @@ For a filled entry, the Worker proceeds only when the event is closed/filled, ha
 
 1. It identifies the strategy from the client ID and finds the 1-minute or 15-minute candle containing the entry timestamp.
 2. It uses the event's average fill price and that candle's low/high to calculate the initial stop:
-   - `1m/14`: uses the candle extreme, capped at 0.20% adverse distance.
+   - `1m/14`: uses the candle extreme, capped at 0.10% adverse distance.
    - `15m/14`: uses the candle extreme.
    - Both keep at least 0.05% distance from entry.
 3. It submits a new stop-limit order using `POST /api/delta-prod/orders`:
@@ -89,7 +88,7 @@ For a filled entry, the Worker proceeds only when the event is closed/filled, ha
 ```json
 {
   "product_id": 27,
-  "size": 1,
+  "size": "<filled size>",
   "side": "sell",
   "order_type": "limit_order",
   "stop_order_type": "stop_loss_order",
@@ -104,8 +103,8 @@ For a filled entry, the Worker proceeds only when the event is closed/filled, ha
 
 For a long entry, the protective order side is `sell` and its limit price is 10 points below the stop trigger. For a short entry, the side is `buy` and its limit is 10 points above the trigger.
 
-4. If the gateway confirms success and returns the new stop order ID, the Worker records the entry ID, stop ID, size, entry price, stop price, and trailing state in Durable Object SQLite.
-5. If the gateway accepts the stop but the Worker cannot persist its record, check the exchange order directly before retrying; an unrecorded stop cannot be managed by the Worker.
+4. Before posting, the Worker claims the `sl_<entry-order-id>` client ID in the durable order-attempt ledger. A repeated fill event cannot submit the same stop again. If a prior attempt is confirmed successful but its protective-stop state row is missing, a repeated event reconstructs that state from the recorded response without another POST.
+5. If the gateway outcome is uncertain, the attempt is not retried automatically; reconcile it against the exchange before taking manual action.
 
 ## 7. Live prices and candle closes drive trailing updates
 
@@ -126,7 +125,7 @@ The relay forwards the stop order's fill event. The Durable Object matches its o
 ## 9. Persistence, monitoring, and limits
 
 - Order attempts and protective-stop state are stored in the Durable Object's SQLite database.
-- The protected `/database` page lets an authenticated operator inspect order-attempt records. Protective-stop records are stored in SQLite but are not listed in the admin table browser.
-- The Worker does not reconcile account positions, detect manual exits independently, or place a market order to guarantee an exit.
+- The protected `/database` page lets an authenticated operator inspect order-attempt records. Those ledger rows cannot be deleted because they enforce duplicate prevention. Protective-stop records are stored in SQLite but are not listed in the admin table browser.
+- The Worker does not reconcile account positions, detect manual exits independently, or place a market order to guarantee an exit. Uncertain POST outcomes are deliberately not retried; they require exchange-side reconciliation.
 - Existing paper-trading tables may remain in SQLite, but paper routes and simulated trading are inactive.
 - The configured production gateway and product ID are production trading settings. Requests can place real orders; local dry-run/build commands do not call the order API.

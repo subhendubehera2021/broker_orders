@@ -7,7 +7,7 @@ The Worker does not simulate positions or generate strategy entries. It manages 
 The initial stop uses the filled order's average entry price and the candle containing its entry timestamp. Stops are kept at least 0.05% away from entry:
 
 - **15m/14:** Use the entry candle's low for a long or high for a short.
-- **1m/14:** Use the entry candle's low/high, capped at 0.20% adverse distance from entry. If the candle extreme is not on the protective side of entry, use the 0.20% cap.
+- **1m/14:** Use the entry candle's low/high, capped at 0.10% adverse distance from entry. If the candle extreme is not on the protective side of entry, use the 0.10% cap.
 
 ## Trailing stops
 

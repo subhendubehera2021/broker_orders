@@ -51,7 +51,7 @@ export const DATABASE_HTML = `<!doctype html>
       </div>
     </header>
     <div class="notice">
-      Deleting a record permanently removes its audit history and cannot be undone.
+      Deleting a record permanently removes its audit history and cannot be undone. Order-attempt rows are retained because they prevent duplicate order submissions.
     </div>
     <section id="browser">
       <div class="toolbar">
@@ -76,6 +76,7 @@ export const DATABASE_HTML = `<!doctype html>
     let offset = 0;
     let currentTable = "";
     let currentPrimaryKey = "";
+    let currentTableDeletable = true;
     const pageSize = 50;
     const error = document.querySelector("#error");
     const status = document.querySelector("#status");
@@ -138,12 +139,16 @@ export const DATABASE_HTML = `<!doctype html>
         return loadTable();
       }
       currentPrimaryKey = result.primaryKey;
+      currentTableDeletable = result.deletable !== false;
       const head = document.querySelector("#table-head");
       const body = document.querySelector("#table-body");
       head.replaceChildren();
       body.replaceChildren();
       const heading = document.createElement("tr");
-      for (const column of [...result.columns, "Actions"]) {
+      for (const column of [
+        ...result.columns,
+        ...(currentTableDeletable ? ["Actions"] : [])
+      ]) {
         const cell = document.createElement("th");
         cell.textContent = column;
         heading.append(cell);
@@ -159,15 +164,17 @@ export const DATABASE_HTML = `<!doctype html>
           cell.append(value);
           row.append(cell);
         }
-        const actionCell = document.createElement("td");
-        const action = document.createElement("button");
-        const isRuntime = currentTable === "paper_runtime" || currentTable === "paper_strategy_runtime";
-        action.type = "button";
-        action.className = "danger";
-        action.textContent = isRuntime ? "Reset" : "Delete";
-        action.addEventListener("click", () => removeRow(rowData, isRuntime));
-        actionCell.append(action);
-        row.append(actionCell);
+        if (currentTableDeletable) {
+          const actionCell = document.createElement("td");
+          const action = document.createElement("button");
+          const isRuntime = currentTable === "paper_runtime" || currentTable === "paper_strategy_runtime";
+          action.type = "button";
+          action.className = "danger";
+          action.textContent = isRuntime ? "Reset" : "Delete";
+          action.addEventListener("click", () => removeRow(rowData, isRuntime));
+          actionCell.append(action);
+          row.append(actionCell);
+        }
         body.append(row);
       }
 

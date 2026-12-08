@@ -54,7 +54,8 @@ const ADMIN_TABLES = Object.freeze({
     primaryKey: "id",
     keyType: "string",
     label: "Order attempts",
-    orderBy: "created_at"
+    orderBy: "created_at",
+    deletable: false
   })
 });
 const ADMIN_API_PATHS = new Set([
@@ -205,12 +206,11 @@ export function validateDeltaOrder(body, env) {
     return { error: "Order contains unsupported fields" };
   }
   if (
-    body.client_order_id !== undefined &&
-    (typeof body.client_order_id !== "string" ||
-      body.client_order_id.length === 0 ||
-      body.client_order_id.length > 64)
+    typeof body.client_order_id !== "string" ||
+    body.client_order_id.length === 0 ||
+    body.client_order_id.length > 64
   ) {
-    return { error: "client_order_id must be a non-empty string of at most 64 characters" };
+    return { error: "client_order_id is required and must be at most 64 characters" };
   }
   if (body.product_id !== DELTA_PRODUCT_ID) {
     return { error: "Only the BTCUSD production product (id 27) is supported" };
@@ -250,9 +250,7 @@ export function validateDeltaOrder(body, env) {
   return {
     order: {
       product_id: body.product_id,
-      ...(body.client_order_id === undefined
-        ? {}
-        : { client_order_id: body.client_order_id }),
+      client_order_id: body.client_order_id,
       size: orderSize,
       side: body.side,
       order_type: body.order_type,
@@ -263,6 +261,56 @@ export function validateDeltaOrder(body, env) {
       time_in_force: body.time_in_force,
       reduce_only: body.reduce_only
     }
+  };
+}
+
+export function createSwingEntryOrderPayload({
+  resolution,
+  pivotLookback,
+  swingSide,
+  pivotTime,
+  level,
+  size
+}) {
+  if (
+    !["1m", "15m"].includes(resolution) ||
+    !Number.isSafeInteger(pivotLookback) ||
+    pivotLookback < 1 ||
+    !["high", "low"].includes(swingSide) ||
+    !Number.isSafeInteger(pivotTime) ||
+    pivotTime <= 0 ||
+    !Number.isSafeInteger(size) ||
+    size < 1 ||
+    !Number.isFinite(level) ||
+    level <= 0
+  ) {
+    throw new RangeError("Liquidity-swing order details are invalid");
+  }
+  const side = swingSide === "high" ? "buy" : "sell";
+  const suffix = pivotTime * 2 + (swingSide === "low" ? 1 : 0);
+  if (!Number.isSafeInteger(suffix)) {
+    throw new RangeError("Liquidity-swing client order ID is invalid");
+  }
+  const limitPrice = level + (
+    side === "buy"
+      ? DELTA_STOP_LIMIT_BUFFER_POINTS
+      : -DELTA_STOP_LIMIT_BUFFER_POINTS
+  );
+  if (limitPrice <= 0) {
+    throw new RangeError("Liquidity-swing limit price must be positive");
+  }
+  return {
+    product_id: DELTA_PRODUCT_ID,
+    size,
+    side,
+    order_type: "limit_order",
+    stop_order_type: "stop_loss_order",
+    stop_price: String(level),
+    limit_price: String(limitPrice),
+    stop_trigger_method: "last_traded_price",
+    time_in_force: "gtc",
+    reduce_only: false,
+    client_order_id: `${resolution}${pivotLookback}_${suffix}`
   };
 }
 

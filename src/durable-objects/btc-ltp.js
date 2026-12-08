@@ -16,6 +16,7 @@ import {
   configuredEndpoint,
   configuredOrderSize,
   createInitialProtectiveStopPayload,
+  createSwingEntryOrderPayload,
   createProtectiveStopUpdatePayload,
   exchangeOrderResponse,
   findPaperStrategy,
@@ -147,7 +148,8 @@ export class BtcLtpDurableObject {
         return jsonResponse({ error: "Method not allowed" }, 405, { allow: "POST" });
       }
       await this.ensureConnected();
-      return jsonResponse({ started: true }, 202);
+      const swingScan = await this.scanAutomaticSwingEntries();
+      return jsonResponse({ started: true, swingScan }, 202);
     }
 
     if (url.pathname === "/delta-order-update-webhook") {
@@ -231,6 +233,7 @@ export class BtcLtpDurableObject {
       return jsonResponse({
         table: tableName,
         primaryKey: config.primaryKey,
+        deletable: config.deletable !== false,
         columns,
         rows,
         count,
@@ -254,6 +257,11 @@ export class BtcLtpDurableObject {
         ? ADMIN_TABLES[tableName]
         : null;
       if (!config) return jsonResponse({ error: "Unknown table" }, 400);
+      if (config.deletable === false) {
+        return jsonResponse({
+          error: "Order-attempt rows are retained as the duplicate-prevention ledger"
+        }, 409);
+      }
       const rowKey = config.keyType === "number" ? Number(body.id) : body.id;
       if (
         (config.keyType === "number" && !Number.isSafeInteger(rowKey)) ||
@@ -362,6 +370,14 @@ export class BtcLtpDurableObject {
     if (!strategyMatch) {
       return jsonResponse({ accepted: true, ignored: "unrecognized_client_order_id" }, 202);
     }
+    this.sql.exec(
+      `UPDATE exchange_order_attempts
+       SET status = 'filled', exchange_order_id = ?, updated_at = ?
+       WHERE client_order_id = ?`,
+      eventOrderId,
+      now,
+      `client-order:${event.client_order_id}`
+    );
     const strategy = strategyMatch[1] === "1m14"
       ? PAPER_STRATEGIES[1]
       : PAPER_STRATEGIES[0];
@@ -421,50 +437,130 @@ export class BtcLtpDurableObject {
       return jsonResponse({ error: "Could not build a valid protective-stop order" }, 422);
     }
 
-    let upstream;
+    let stopOrderId;
+    let reservation;
     try {
-      upstream = await fetch(
-        configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
-        {
-          method: "POST",
-          headers: {
-            accept: "application/json",
-            "content-type": "application/json",
-            "x-api-key": apiKey
-          },
-          body: JSON.stringify(stopOrder)
-        }
-      );
+      reservation = this.reserveDeltaOrderAttempt(stopOrder);
     } catch (error) {
-      console.error("Delta stop-loss request failed", eventOrderId, error);
-      return jsonResponse({ error: "Stop-loss gateway request failed" }, 502);
+      console.error("Could not reserve the protective-stop attempt", eventOrderId, error);
+      return jsonResponse({ error: "Could not record the protective-stop attempt" }, 503);
     }
 
-    let responseText;
-    try {
-      responseText = await upstream.text();
-    } catch (error) {
-      console.error("Could not read Delta stop-loss response", eventOrderId, error);
-      return jsonResponse({ error: "Could not read the stop-loss gateway response" }, 502);
-    }
-    let responseBody;
-    try {
-      responseBody = JSON.parse(responseText);
-    } catch {
-      return jsonResponse({ error: "Stop-loss gateway returned invalid JSON" }, 502);
-    }
-    const stopOrderId = Number(responseBody?.result?.id);
-    if (
-      !upstream.ok ||
-      responseBody?.success !== true ||
-      !Number.isSafeInteger(stopOrderId) ||
-      stopOrderId < 1
-    ) {
-      const error = typeof responseBody?.error === "string"
-        ? responseBody.error
-        : `Stop-loss gateway returned HTTP ${upstream.status} or an unexpected response`;
-      console.error("Delta stop-loss was not confirmed", eventOrderId, upstream.status, error);
-      return jsonResponse({ error }, 502);
+    if (reservation.duplicate) {
+      stopOrderId = reservation.attempt.exchange_order_id;
+      if (reservation.attempt.request_payload !== JSON.stringify(stopOrder)) {
+        const detail = `Protective-stop client order ID ${stopOrderClientId} is already reserved for a different order`;
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "POST",
+          message: detail
+        });
+        return jsonResponse({ error: detail }, 409);
+      }
+      if (
+        reservation.attempt.status !== "success" ||
+        !Number.isSafeInteger(stopOrderId) ||
+        stopOrderId < 1
+      ) {
+        const detail = `Protective-stop attempt ${reservation.attempt.id} is ${reservation.attempt.status}; manual reconciliation is required`;
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "POST",
+          message: detail
+        });
+        return jsonResponse({
+          accepted: true,
+          duplicate: true,
+          reconciliationRequired: true,
+          protectiveStopStatus: reservation.attempt.status
+        }, 202);
+      }
+    } else {
+      const attemptId = reservation.attempt.id;
+      let upstream;
+      try {
+        upstream = await fetch(
+          configuredEndpoint(this.env, "DELTA_ORDER_API_URL", "https:"),
+          {
+            method: "POST",
+            headers: {
+              accept: "application/json",
+              "content-type": "application/json",
+              "x-api-key": apiKey
+            },
+            body: JSON.stringify(stopOrder)
+          }
+        );
+      } catch (error) {
+        this.finalizeDeltaOrderAttempt(
+          attemptId,
+          "unknown",
+          null,
+          null,
+          error instanceof Error ? error.message : "Gateway request failed"
+        );
+        console.error("Delta stop-loss request failed", eventOrderId, error);
+        return jsonResponse({ error: "Stop-loss gateway request failed; outcome may be unknown" }, 502);
+      }
+
+      let responseText;
+      try {
+        responseText = await upstream.text();
+      } catch (error) {
+        this.finalizeDeltaOrderAttempt(
+          attemptId,
+          "unknown",
+          upstream.status,
+          null,
+          error instanceof Error ? error.message : "Could not read the gateway response"
+        );
+        console.error("Could not read Delta stop-loss response", eventOrderId, error);
+        return jsonResponse({ error: "Could not read the stop-loss gateway response" }, 502);
+      }
+      let responseBody;
+      try {
+        responseBody = JSON.parse(responseText);
+      } catch {
+        this.finalizeDeltaOrderAttempt(
+          attemptId,
+          "unknown",
+          upstream.status,
+          responseText,
+          "Gateway returned invalid JSON"
+        );
+        return jsonResponse({ error: "Stop-loss gateway returned invalid JSON" }, 502);
+      }
+      stopOrderId = Number(responseBody?.result?.id);
+      const accepted = upstream.ok &&
+        responseBody?.success === true &&
+        Number.isSafeInteger(stopOrderId) &&
+        stopOrderId > 0;
+      if (!accepted) {
+        const error = typeof responseBody?.error === "string"
+          ? responseBody.error
+          : `Stop-loss gateway returned HTTP ${upstream.status} or an unexpected response`;
+        const explicitRejection = (!upstream.ok && upstream.status < 500) ||
+          (upstream.ok && responseBody?.success === false &&
+            typeof responseBody?.error === "string");
+        this.finalizeDeltaOrderAttempt(
+          attemptId,
+          explicitRejection ? "error" : "unknown",
+          upstream.status,
+          responseText,
+          error,
+          Number.isSafeInteger(stopOrderId) && stopOrderId > 0 ? stopOrderId : null
+        );
+        console.error("Delta stop-loss was not confirmed", eventOrderId, upstream.status, error);
+        return jsonResponse({ error }, 502);
+      }
+      this.finalizeDeltaOrderAttempt(
+        attemptId,
+        "success",
+        upstream.status,
+        responseText,
+        null,
+        stopOrderId
+      );
     }
 
     try {
@@ -565,20 +661,300 @@ export class BtcLtpDurableObject {
     return Number.isFinite(high) && Number.isFinite(low) ? { high, low } : null;
   }
 
-  async submitDeltaOrder(order) {
+  reserveDeltaOrderAttempt(order, levelKey = null) {
     const attemptId = crypto.randomUUID();
-
     const now = Date.now();
-    try {
+    let existing;
+    this.state.storage.transactionSync(() => {
+      existing = this.sql.exec(
+        `SELECT id, status, exchange_order_id, response_payload, request_payload
+         FROM exchange_order_attempts WHERE client_order_id = ?`,
+        order.client_order_id
+      ).toArray()[0];
+      if (existing) return;
       this.sql.exec(
         `INSERT INTO exchange_order_attempts (
-          id, request_payload, status, created_at, updated_at
-        ) VALUES (?, ?, 'submitting', ?, ?)`,
+          id, client_order_id, level_key, request_payload, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, 'submitting', ?, ?)`,
         attemptId,
+        order.client_order_id,
+        levelKey,
         JSON.stringify(order),
         now,
         now
       );
+    });
+    return existing
+      ? { duplicate: true, attempt: existing }
+      : { duplicate: false, attempt: { id: attemptId, status: "submitting" } };
+  }
+
+  finalizeDeltaOrderAttempt(
+    attemptId,
+    status,
+    httpStatus,
+    responsePayload,
+    errorMessage,
+    exchangeOrderId = null
+  ) {
+    return this.sql.exec(
+      `UPDATE exchange_order_attempts
+       SET status = CASE WHEN status = 'filled' THEN status ELSE ? END,
+           http_status = ?, response_payload = ?, error_message = ?,
+           exchange_order_id = COALESCE(?, exchange_order_id), updated_at = ?
+       WHERE id = ? AND status IN ('submitting', 'filled')`,
+      status,
+      httpStatus,
+      responsePayload,
+      errorMessage,
+      exchangeOrderId,
+      Date.now(),
+      attemptId
+    ).rowsWritten > 0;
+  }
+
+  async latestAutomaticSwingCandidates(strategy, currentLtp, nowSeconds) {
+    const candleSeconds = Number.parseInt(strategy.resolution, 10) * 60;
+    const currentCandleStart = Math.floor(nowSeconds / candleSeconds) * candleSeconds;
+    const windowStart = currentCandleStart - 24 * 60 * 60;
+    const sourceCandles = await fetchDeltaCandles(
+      this.env,
+      strategy.resolution,
+      windowStart,
+      nowSeconds + 1
+    );
+    if (!sourceCandles) {
+      throw new Error(`Unable to load ${strategy.resolution} candles for automatic entries`);
+    }
+
+    const candles = sourceCandles.map(candle => ({
+      time: Number(candle.time),
+      open: Number(candle.open),
+      high: Number(candle.high),
+      low: Number(candle.low),
+      close: Number(candle.close),
+      volume: Number(candle.volume)
+    }));
+    if (candles.some(candle =>
+      !Number.isSafeInteger(candle.time) ||
+      ![candle.open, candle.high, candle.low, candle.close, candle.volume]
+        .every(Number.isFinite)
+    )) {
+      throw new Error(`Delta returned invalid ${strategy.resolution} candles for automatic entries`);
+    }
+
+    const completedCandles = candles.filter(candle => candle.time < currentCandleStart);
+    const expectedCandleCount = (24 * 60 * 60) / candleSeconds;
+    const firstCandleTime = completedCandles[0]?.time;
+    const latestCandleTime = completedCandles.at(-1)?.time;
+    if (
+      completedCandles.length < Math.ceil(expectedCandleCount * 0.9) ||
+      firstCandleTime > windowStart + candleSeconds * 2 ||
+      currentCandleStart - latestCandleTime > candleSeconds * 2
+    ) {
+      throw new Error(`Incomplete ${strategy.resolution} candle history; automatic entries were skipped`);
+    }
+    const swings = findLiquiditySwings(
+      completedCandles,
+      strategy.pivotLookback,
+      completedCandles.length
+    );
+    const latestHigh = latestUnbrokenSwing(swings.highs);
+    const latestLow = latestUnbrokenSwing(swings.lows);
+    return [
+      ...(latestHigh && latestHigh.level > currentLtp
+        ? [{ ...latestHigh, swingSide: "high" }]
+        : []),
+      ...(latestLow && latestLow.level < currentLtp
+        ? [{ ...latestLow, swingSide: "low" }]
+        : [])
+    ].map(swing => ({
+      ...swing,
+      strategy,
+      levelKey: `auto-swing:BTCUSD:${strategy.resolution}:${strategy.pivotLookback}:${swing.swingSide}:${swing.pivotTime}`
+    }));
+  }
+
+  async cancelStaleAutomaticSwingOrders(activeKeys) {
+    const attempts = this.sql.exec(
+      `SELECT id, level_key, request_payload, status, http_status,
+              response_payload, exchange_order_id, cancel_status
+       FROM exchange_order_attempts
+       WHERE level_key LIKE 'auto-swing:%'
+       ORDER BY created_at ASC`
+    ).toArray();
+    const blockedGroups = new Set();
+
+    for (const attempt of attempts) {
+      if (activeKeys.has(attempt.level_key)) continue;
+      if (
+        !["submitting", "success", "unknown"].includes(attempt.status) &&
+        !(attempt.status === "error" && attempt.http_status >= 500)
+      ) {
+        continue;
+      }
+
+      const match = /^auto-swing:BTCUSD:(1m|15m):14:(high|low):\d+$/.exec(attempt.level_key);
+      if (!match) {
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "DELETE",
+          message: `Could not identify stale automatic order level ${attempt.level_key}`
+        });
+        continue;
+      }
+      let order;
+      try {
+        order = JSON.parse(attempt.request_payload);
+      } catch {
+        order = null;
+      }
+      if (!order || !["buy", "sell"].includes(order.side)) {
+        blockedGroups.add(`${match[1]}:${match[2] === "high" ? "buy" : "sell"}`);
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "DELETE",
+          message: `Could not read the recorded automatic order ${attempt.id}`
+        });
+        continue;
+      }
+      const group = `${match[1]}:${order.side}`;
+      if (attempt.cancel_status === "success") continue;
+      if (attempt.cancel_status !== null) {
+        blockedGroups.add(group);
+        continue;
+      }
+
+      let exchangeOrderId = attempt.exchange_order_id;
+      if (!Number.isSafeInteger(exchangeOrderId) && attempt.response_payload) {
+        try {
+          const response = JSON.parse(attempt.response_payload);
+          const responseId = Number(response?.result?.id);
+          if (Number.isSafeInteger(responseId) && responseId > 0) {
+            exchangeOrderId = responseId;
+          }
+        } catch {
+          exchangeOrderId = null;
+        }
+      }
+      if (!Number.isSafeInteger(exchangeOrderId) || exchangeOrderId <= 0) {
+        const detail = "Stale automatic order has no confirmed exchange ID; replacement is blocked";
+        blockedGroups.add(group);
+        this.sql.exec(
+          `UPDATE exchange_order_attempts
+           SET cancel_status = 'unknown', cancel_error_message = ?, updated_at = ?
+           WHERE id = ? AND cancel_status IS NULL`,
+          detail,
+          Date.now(),
+          attempt.id
+        );
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "DELETE",
+          message: detail
+        });
+        continue;
+      }
+
+      await this.cancelDeltaOrder(attempt.id, exchangeOrderId);
+      const updated = this.sql.exec(
+        "SELECT cancel_status FROM exchange_order_attempts WHERE id = ?",
+        attempt.id
+      ).toArray()[0];
+      if (updated?.cancel_status !== "success") blockedGroups.add(group);
+    }
+    return blockedGroups;
+  }
+
+  async scanAutomaticSwingEntries() {
+    const orderSize = configuredOrderSize(this.env);
+    const currentLtp = Number(this.latest?.ltp);
+    if (
+      !Number.isFinite(currentLtp) ||
+      currentLtp <= 0 ||
+      Date.now() - this.lastLtpUpdatedAt > 30_000
+    ) {
+      this.recordApiError({
+        endpoint: "/start",
+        method: "POST",
+        message: "Automatic entries skipped because BTCUSD LTP is not current"
+      });
+      return { placed: 0, skipped: "stale_ltp" };
+    }
+
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const candidates = [];
+    for (const strategy of PAPER_STRATEGIES) {
+      candidates.push(
+        ...await this.latestAutomaticSwingCandidates(strategy, currentLtp, nowSeconds)
+      );
+    }
+
+    const activeKeys = new Set(candidates.map(candidate => candidate.levelKey));
+    const blockedGroups = await this.cancelStaleAutomaticSwingOrders(activeKeys);
+    if (orderSize === null) {
+      this.recordApiError({
+        endpoint: "/start",
+        method: "POST",
+        message: "Automatic entries are disabled because DELTA_ORDER_SIZE is invalid"
+      });
+      return { checked: candidates.length, placed: 0, skipped: "invalid_order_size" };
+    }
+    let placed = 0;
+    for (const candidate of candidates) {
+      const orderSide = candidate.swingSide === "high" ? "buy" : "sell";
+      if (blockedGroups.has(`${candidate.strategy.resolution}:${orderSide}`)) continue;
+      const order = createSwingEntryOrderPayload({
+        resolution: candidate.strategy.resolution,
+        pivotLookback: candidate.strategy.pivotLookback,
+        swingSide: candidate.swingSide,
+        pivotTime: candidate.pivotTime,
+        level: candidate.level,
+        size: orderSize
+      });
+      const response = await this.submitDeltaOrder(order, {
+        levelKey: candidate.levelKey
+      });
+      if (response.ok) {
+        placed += 1;
+      } else if (response.status === 409) {
+        let body;
+        try {
+          body = await response.clone().json();
+        } catch {
+          body = null;
+        }
+        if (body?.duplicateOrder !== true) {
+          this.recordApiError({
+            endpoint: "DELTA_ORDER_API_URL",
+            method: "POST",
+            status: 409,
+            message: `Automatic ${candidate.strategy.resolution}/14 ${orderSide} entry client ID is already reserved for a different order`
+          });
+        }
+      } else {
+        let message = `Automatic ${candidate.strategy.resolution}/14 ${orderSide} entry failed with HTTP ${response.status}`;
+        try {
+          const body = await response.clone().json();
+          if (typeof body?.error === "string") message = body.error;
+        } catch {
+          message = `Automatic ${candidate.strategy.resolution}/14 ${orderSide} entry returned HTTP ${response.status}`;
+        }
+        this.recordApiError({
+          endpoint: "DELTA_ORDER_API_URL",
+          method: "POST",
+          status: response.status,
+          message
+        });
+      }
+    }
+    return { checked: candidates.length, placed };
+  }
+
+  async submitDeltaOrder(order, { levelKey = null } = {}) {
+    let reservation;
+    try {
+      reservation = this.reserveDeltaOrderAttempt(order, levelKey);
     } catch (error) {
       console.error("Could not record Delta order attempt; order was not sent", error);
       return jsonResponse(
@@ -586,6 +962,16 @@ export class BtcLtpDurableObject {
         503
       );
     }
+    if (reservation.duplicate) {
+      const duplicateOrder = reservation.attempt.request_payload === JSON.stringify(order);
+      return exchangeOrderResponse({
+        error: "This client_order_id has already been submitted; no new order was sent",
+        attemptId: reservation.attempt.id,
+        previousStatus: reservation.attempt.status,
+        duplicateOrder
+      }, 409, reservation.attempt.id, "duplicate");
+    }
+    const attemptId = reservation.attempt.id;
 
     let logStatus = "saved";
     const finalizeAttempt = (
@@ -596,19 +982,14 @@ export class BtcLtpDurableObject {
       exchangeOrderId = null
     ) => {
       try {
-        const updated = this.sql.exec(
-          `UPDATE exchange_order_attempts
-           SET status = ?, http_status = ?, response_payload = ?,
-               error_message = ?, exchange_order_id = ?, updated_at = ?
-           WHERE id = ? AND status = 'submitting'`,
+        const updated = this.finalizeDeltaOrderAttempt(
+          attemptId,
           status,
           httpStatus,
           responsePayload,
           errorMessage,
-          exchangeOrderId,
-          Date.now(),
-          attemptId
-        ).rowsWritten;
+          exchangeOrderId
+        );
         if (!updated) {
           logStatus = "incomplete";
           console.error("Delta order attempt record could not be finalized", attemptId);
@@ -681,22 +1062,32 @@ export class BtcLtpDurableObject {
     } catch {
       invalidJson = true;
     }
-    const success = upstream.ok && !invalidJson && responseBody?.success === true;
+    const responseId = Number(responseBody?.result?.id);
+    const exchangeOrderId = Number.isSafeInteger(responseId) && responseId > 0
+      ? responseId
+      : null;
+    const gatewayAccepted = upstream.ok && !invalidJson && responseBody?.success === true;
+    const success = gatewayAccepted && exchangeOrderId !== null;
+    const explicitRejection = (!upstream.ok && upstream.status < 500) ||
+      (upstream.ok && responseBody?.success === false &&
+        typeof responseBody?.error === "string");
     const errorMessage = success
       ? null
       : invalidJson
         ? "Gateway returned a non-JSON response"
+        : gatewayAccepted
+          ? "Gateway accepted the order but did not return an exchange order ID"
         : !upstream.ok
           ? `Gateway returned HTTP ${upstream.status}`
           : typeof responseBody?.error === "string"
             ? responseBody.error
             : "Gateway did not accept the order";
-    const exchangeOrderId = Number.isSafeInteger(responseBody?.result?.id) &&
-      responseBody.result.id > 0
-      ? responseBody.result.id
-      : null;
     finalizeAttempt(
-      success ? "success" : "error",
+      success
+        ? "success"
+        : explicitRejection && !invalidJson
+          ? "error"
+          : "unknown",
       upstream.status,
       responseText,
       errorMessage,
@@ -712,7 +1103,9 @@ export class BtcLtpDurableObject {
     }
     if (!upstream.ok || !success) {
       return exchangeOrderResponse(
-        responseBody,
+        gatewayAccepted
+          ? { error: errorMessage, attemptId }
+          : responseBody,
         upstream.ok ? 502 : upstream.status,
         attemptId,
         logStatus
@@ -908,7 +1301,7 @@ export class BtcLtpDurableObject {
         "not_open",
         upstream.status,
         responseText,
-        "Exchange reports the order is not open; proceeding with replacement"
+        "Exchange reports the order is not open; reconcile its fill state before replacement"
       );
     }
 
@@ -1130,6 +1523,7 @@ export class BtcLtpDurableObject {
       )`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS exchange_order_attempts (
         id TEXT PRIMARY KEY,
+        client_order_id TEXT,
         source_order_id TEXT,
         level_key TEXT,
         exchange_order_id INTEGER,
@@ -1213,6 +1607,9 @@ export class BtcLtpDurableObject {
     this.sql.exec("DROP TABLE IF EXISTS exchange_websocket_events");
     const exchangeAttemptColumns =
       this.sql.exec("PRAGMA table_info(exchange_order_attempts)").toArray();
+    if (!exchangeAttemptColumns.some(column => column.name === "client_order_id")) {
+      this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN client_order_id TEXT");
+    }
     if (!exchangeAttemptColumns.some(column => column.name === "source_order_id")) {
       this.sql.exec("ALTER TABLE exchange_order_attempts ADD COLUMN source_order_id TEXT");
     }
@@ -1245,6 +1642,39 @@ export class BtcLtpDurableObject {
       `CREATE UNIQUE INDEX IF NOT EXISTS exchange_order_attempts_source_order_idx
        ON exchange_order_attempts (source_order_id)
        WHERE source_order_id IS NOT NULL`
+    );
+    this.sql.exec(
+      `CREATE UNIQUE INDEX IF NOT EXISTS exchange_order_attempts_client_order_idx
+       ON exchange_order_attempts (client_order_id)
+       WHERE client_order_id IS NOT NULL`
+    );
+    const legacyAttempts = this.sql.exec(
+      `SELECT id, request_payload FROM exchange_order_attempts
+       WHERE client_order_id IS NULL ORDER BY created_at ASC`
+    ).toArray();
+    for (const attempt of legacyAttempts) {
+      let clientOrderId;
+      try {
+        clientOrderId = JSON.parse(attempt.request_payload)?.client_order_id;
+      } catch {
+        clientOrderId = null;
+      }
+      if (typeof clientOrderId !== "string" || clientOrderId.length === 0) continue;
+      const existing = this.sql.exec(
+        "SELECT id FROM exchange_order_attempts WHERE client_order_id = ?",
+        clientOrderId
+      ).toArray()[0];
+      if (!existing) {
+        this.sql.exec(
+          "UPDATE exchange_order_attempts SET client_order_id = ? WHERE id = ?",
+          clientOrderId,
+          attempt.id
+        );
+      }
+    }
+    this.sql.exec(
+      `CREATE INDEX IF NOT EXISTS exchange_order_attempts_level_status_idx
+       ON exchange_order_attempts (level_key, status)`
     );
     const tradeColumns = this.sql.exec("PRAGMA table_info(paper_trades)").toArray();
     if (!tradeColumns.some(column => column.name === "exit_reason")) {
