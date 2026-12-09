@@ -58,6 +58,12 @@ const ADMIN_TABLES = Object.freeze({
     label: "Order attempts",
     orderBy: "created_at",
     deletable: false
+  }),
+  smc_test_signals: Object.freeze({
+    primaryKey: "id",
+    keyType: "number",
+    label: "SMC test signals",
+    orderBy: "created_at"
   })
 });
 const ADMIN_API_PATHS = new Set([

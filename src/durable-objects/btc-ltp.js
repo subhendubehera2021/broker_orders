@@ -32,6 +32,7 @@ import {
 } from "../lib/core.js";
 import { findLiquiditySwings } from "../../liquidity-swings-indicator.js";
 import { fetchDeltaCandles } from "../services/market-data.js";
+import { findSmcRetestSignal } from "../lib/smc-strategy.js";
 
 const MAX_API_ERRORS = 500;
 
@@ -149,7 +150,8 @@ export class BtcLtpDurableObject {
       }
       await this.ensureConnected();
       const swingScan = await this.scanAutomaticSwingEntries();
-      return jsonResponse({ started: true, swingScan }, 202);
+      const smcScan = await this.scanSmcSignals();
+      return jsonResponse({ started: true, swingScan, smcScan }, 202);
     }
 
     if (url.pathname === "/delta-order-update-webhook") {
@@ -858,6 +860,104 @@ export class BtcLtpDurableObject {
     }
   }
 
+  async scanSmcSignals() {
+    if (this.env?.SMC_SIGNAL_TEST_ENABLED !== "true") {
+      return { enabled: false, recorded: 0 };
+    }
+
+    const now = Date.now();
+    const loadCompletedCandles = async resolution => {
+      const candleSeconds = Number.parseInt(resolution, 10) * 60;
+      const end = Math.floor(now / (candleSeconds * 1000)) * candleSeconds;
+      const start = end - 24 * 60 * 60;
+      const sourceCandles = await fetchDeltaCandles(
+        this.env,
+        resolution,
+        start,
+        end
+      );
+      if (!sourceCandles) {
+        throw new Error(`Delta did not return ${resolution} candle history`);
+      }
+
+      const candles = sourceCandles.map(candle => ({
+        time: Number(candle.time),
+        open: Number(candle.open),
+        high: Number(candle.high),
+        low: Number(candle.low),
+        close: Number(candle.close),
+        volume: Number(candle.volume)
+      }));
+      if (candles.some(candle =>
+        !Number.isSafeInteger(candle.time) ||
+        ![candle.open, candle.high, candle.low, candle.close, candle.volume]
+          .every(Number.isFinite)
+      )) {
+        throw new Error(`Delta returned invalid ${resolution} candle data`);
+      }
+
+      const expectedCandleCount = (24 * 60 * 60) / candleSeconds;
+      if (
+        candles.length < Math.ceil(expectedCandleCount * 0.9) ||
+        candles[0]?.time > start + candleSeconds * 2 ||
+        end - candles.at(-1)?.time > candleSeconds * 2
+      ) {
+        throw new Error(`Delta returned incomplete ${resolution} candle history`);
+      }
+      return candles;
+    };
+
+    let signal;
+    try {
+      const [oneMinuteCandles, fifteenMinuteCandles] = await Promise.all([
+        loadCompletedCandles("1m"),
+        loadCompletedCandles("15m")
+      ]);
+      signal = findSmcRetestSignal(oneMinuteCandles, fifteenMinuteCandles);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "SMC candle scan failed";
+      console.error("SMC signal scan failed", error);
+      this.recordApiError({
+        endpoint: "DELTA_REST_API_URL",
+        method: "GET",
+        message: `SMC signal-only scan skipped: ${message}`
+      });
+      return { enabled: true, recorded: 0, skipped: "candle_history_unavailable" };
+    }
+
+    if (!signal) {
+      return { enabled: true, recorded: 0, skipped: "no_completed_setup" };
+    }
+    const inserted = this.sql.exec(
+      `INSERT OR IGNORE INTO smc_test_signals (
+        signal_key, bias, side, signal_time, sweep_time, sweep_level, sweep_extreme,
+        mss_time, mss_level, fvg_time, fvg_bottom, fvg_top, entry_price, stop_price,
+        target_price, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'signal_only', ?)`,
+      signal.signalKey,
+      signal.bias,
+      signal.side,
+      signal.signalTime,
+      signal.sweepTime,
+      signal.sweepLevel,
+      signal.sweepExtreme,
+      signal.mssTime,
+      signal.mssLevel,
+      signal.fvgTime,
+      signal.fvgBottom,
+      signal.fvgTop,
+      signal.entryPrice,
+      signal.stopPrice,
+      signal.targetPrice,
+      now
+    );
+    return {
+      enabled: true,
+      recorded: inserted.rowsWritten,
+      signalKey: signal.signalKey
+    };
+  }
+
   async scanAutomaticSwingEntries() {
     const orderSize = configuredOrderSize(this.env);
     const currentLtp = Number(this.latest?.ltp);
@@ -1516,6 +1616,26 @@ export class BtcLtpDurableObject {
         level_key TEXT,
         position_id TEXT,
         details TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS smc_test_signals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_key TEXT NOT NULL UNIQUE,
+        bias TEXT NOT NULL,
+        side TEXT NOT NULL,
+        signal_time INTEGER NOT NULL,
+        sweep_time INTEGER NOT NULL,
+        sweep_level REAL NOT NULL,
+        sweep_extreme REAL NOT NULL,
+        mss_time INTEGER NOT NULL,
+        mss_level REAL NOT NULL,
+        fvg_time INTEGER NOT NULL,
+        fvg_bottom REAL NOT NULL,
+        fvg_top REAL NOT NULL,
+        entry_price REAL NOT NULL,
+        stop_price REAL NOT NULL,
+        target_price REAL NOT NULL,
+        status TEXT NOT NULL,
         created_at INTEGER NOT NULL
       )`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS exchange_order_attempts (

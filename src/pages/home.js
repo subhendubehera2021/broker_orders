@@ -71,6 +71,13 @@ export const INDEX_HTML = `<!doctype html>
         </table>
       </div>
     </section>
+    <section class="panel" aria-labelledby="smc-heading">
+      <div class="panel-heading">
+        <h2 id="smc-heading">SMC strategy test · signal-only</h2>
+      </div>
+      <p class="muted">Uses 15m structure bias, a 1m/14 liquidity sweep, 1m/2 structure shift, then a 50% FVG retest. Stop is 10 points beyond the sweep; target is the nearer of 2R or the next unbroken 1m swing.</p>
+      <p class="muted">Signals are saved in SQLite under <strong>SMC test signals</strong>. This test does not place orders or use DELTA_ORDER_SIZE. Existing 1m/14 automatic entries are unaffected. <a href="/database">Sign in to view the signal log.</a></p>
+    </section>
     <section class="panel" aria-labelledby="errors-heading">
       <div class="panel-heading">
         <h2 id="errors-heading">API errors <span id="error-count">(0)</span></h2>

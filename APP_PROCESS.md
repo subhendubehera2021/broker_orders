@@ -62,6 +62,18 @@ An operator may also sign in at `/login` and explicitly call the protected `POST
 
 The Worker forwards each newly claimed order to `DELTA_ORDER_API_URL` using the `DELTA_API_KEY` secret in the `x-api-key` header. A successful placement response means the gateway accepted the order; it does not mean the order filled.
 
+## 4a. SMC strategy signal-only test
+
+When `SMC_SIGNAL_TEST_ENABLED` is `"true"`, the scheduled scan evaluates a separate 15m-bias/1m-entry setup but does not submit orders:
+
+1. The 15m bias is bullish when the two latest confirmed 14-pivot highs and lows are both higher, bearish when both are lower, and otherwise neutral.
+2. On 1m candles, it looks for a 14-pivot liquidity sweep (wick through the level and close back inside).
+3. After the sweep, a 1m/2 internal pivot must be broken by a candle close in the bias direction (MSS).
+4. A directional three-candle FVG must form on or after the MSS. A signal is recorded only when the latest completed 1m candle retests its 50% midpoint without invalidating the gap.
+5. The simulated entry is the FVG midpoint. The stop is 10 points beyond the sweep extreme. The target is the nearer of 2R or the next unbroken opposing 1m/14 swing.
+
+Signals are unique by side, sweep, FVG, and retest-candle timestamps. The SQLite `smc_test_signals` table stores them with `signal_only` status and is visible in the admin database browser. No order size is used; changing this test to live execution requires a separate implementation and validation of limit-entry, structural-stop, and take-profit behavior.
+
 ## 5. A separate service relays private order events
 
 The Worker does not connect to Delta's private order WebSocket. A separate service that owns that connection must forward raw `orders` events to:
