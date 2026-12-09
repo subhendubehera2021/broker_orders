@@ -766,6 +766,47 @@ export class BtcLtpDurableObject {
     ) {
       throw new Error(`Incomplete ${strategy.resolution} candle history; automatic entries were skipped`);
     }
+    let fiveMinuteCandles = null;
+    if (strategy.resolution === "1m") {
+      const fiveMinuteSeconds = 5 * 60;
+      const fiveMinuteCandleStart = Math.floor(nowSeconds / fiveMinuteSeconds) * fiveMinuteSeconds;
+      const fiveMinuteWindowStart = fiveMinuteCandleStart - 24 * 60 * 60;
+      const sourceFiveMinuteCandles = await fetchDeltaCandles(
+        this.env,
+        "5m",
+        fiveMinuteWindowStart,
+        nowSeconds + 1
+      );
+      if (!sourceFiveMinuteCandles) {
+        throw new Error("Unable to load 5m candles for automatic entries");
+      }
+      fiveMinuteCandles = sourceFiveMinuteCandles.map(candle => ({
+        time: Number(candle.time),
+        open: Number(candle.open),
+        high: Number(candle.high),
+        low: Number(candle.low),
+        close: Number(candle.close),
+        volume: Number(candle.volume)
+      }));
+      if (fiveMinuteCandles.some(candle =>
+        !Number.isSafeInteger(candle.time) ||
+        ![candle.open, candle.high, candle.low, candle.close, candle.volume]
+          .every(Number.isFinite)
+      )) {
+        throw new Error("Delta Exchange returned invalid 5m candles for automatic entries");
+      }
+      fiveMinuteCandles = fiveMinuteCandles.filter(
+        candle => candle.time < fiveMinuteCandleStart
+      );
+      const expectedFiveMinuteCount = (24 * 60 * 60) / fiveMinuteSeconds;
+      if (
+        fiveMinuteCandles.length < Math.ceil(expectedFiveMinuteCount * 0.9) ||
+        fiveMinuteCandles[0]?.time > fiveMinuteWindowStart + fiveMinuteSeconds * 2 ||
+        fiveMinuteCandleStart - fiveMinuteCandles.at(-1)?.time > fiveMinuteSeconds * 2
+      ) {
+        throw new Error("Incomplete 5m candle history; automatic entries were skipped");
+      }
+    }
     const swings = findLiquiditySwings(
       completedCandles,
       strategy.pivotLookback,
@@ -773,24 +814,33 @@ export class BtcLtpDurableObject {
     );
     const latestHigh = latestUnbrokenSwing(swings.highs);
     const latestLow = latestUnbrokenSwing(swings.lows);
-    const swingOrderBlocks = findSwingOrderBlocks(
+    const oneMinuteSwingOrderBlocks = findSwingOrderBlocks(
       completedCandles,
       strategy.pivotLookback
     );
-    const internalOrderBlocks = findInternalOrderBlocks(completedCandles, 2);
-    const orderBlocks = [...swingOrderBlocks, ...internalOrderBlocks];
+    const oneMinuteInternalOrderBlocks = findInternalOrderBlocks(completedCandles, 2);
+    const oneMinuteOrderBlocks = [
+      ...oneMinuteSwingOrderBlocks,
+      ...oneMinuteInternalOrderBlocks
+    ];
+    const fiveMinuteOrderBlocks = fiveMinuteCandles
+      ? [
+          ...findSwingOrderBlocks(fiveMinuteCandles, 14),
+          ...findInternalOrderBlocks(fiveMinuteCandles, 2)
+        ]
+      : [];
     const validHigh = latestHigh
       ? validateLiquiditySwingOrderBlockGap(
           { side: "high", level: latestHigh.level },
-          orderBlocks,
-          []
+          oneMinuteOrderBlocks,
+          fiveMinuteOrderBlocks
         ).valid
       : false;
     const validLow = latestLow
       ? validateLiquiditySwingOrderBlockGap(
           { side: "low", level: latestLow.level },
-          orderBlocks,
-          []
+          oneMinuteOrderBlocks,
+          fiveMinuteOrderBlocks
         ).valid
       : false;
     return [
