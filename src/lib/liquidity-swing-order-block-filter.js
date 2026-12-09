@@ -52,11 +52,16 @@ export function validateLiquiditySwingOrderBlockGap(
     ...validateOrderBlocks(fiveMinuteOrderBlocks, "5m")
   ];
   const blockingBlocks = orderBlocks.flatMap(orderBlock => {
-    const gap = Math.max(
-      orderBlock.bottom - swing.level,
-      swing.level - orderBlock.top,
-      0
-    );
+    let gap = null;
+
+    if (swing.side === "high") {
+      if (orderBlock.top <= swing.level) return [];
+      gap = Math.max(orderBlock.bottom - swing.level, 0);
+    } else {
+      if (orderBlock.bottom >= swing.level) return [];
+      gap = Math.max(swing.level - orderBlock.top, 0);
+    }
+
     const gapPercent = (gap / swing.level) * 100;
     if (gapPercent >= minimumGapPercent) return [];
 

@@ -33,6 +33,11 @@ import {
 import { findLiquiditySwings } from "../../liquidity-swings-indicator.js";
 import { fetchDeltaCandles } from "../services/market-data.js";
 import { findSmcRetestSignal } from "../lib/smc-strategy.js";
+import { validateLiquiditySwingOrderBlockGap } from "../lib/liquidity-swing-order-block-filter.js";
+import {
+  findInternalOrderBlocks,
+  findSwingOrderBlocks
+} from "../lib/smart-money-concepts.js";
 
 const MAX_API_ERRORS = 500;
 
@@ -768,11 +773,31 @@ export class BtcLtpDurableObject {
     );
     const latestHigh = latestUnbrokenSwing(swings.highs);
     const latestLow = latestUnbrokenSwing(swings.lows);
+    const swingOrderBlocks = findSwingOrderBlocks(
+      completedCandles,
+      strategy.pivotLookback
+    );
+    const internalOrderBlocks = findInternalOrderBlocks(completedCandles, 2);
+    const orderBlocks = [...swingOrderBlocks, ...internalOrderBlocks];
+    const validHigh = latestHigh
+      ? validateLiquiditySwingOrderBlockGap(
+          { side: "high", level: latestHigh.level },
+          orderBlocks,
+          []
+        ).valid
+      : false;
+    const validLow = latestLow
+      ? validateLiquiditySwingOrderBlockGap(
+          { side: "low", level: latestLow.level },
+          orderBlocks,
+          []
+        ).valid
+      : false;
     return [
-      ...(latestHigh && latestHigh.level > currentLtp
+      ...(latestHigh && validHigh && latestHigh.level > currentLtp
         ? [{ ...latestHigh, swingSide: "high" }]
         : []),
-      ...(latestLow && latestLow.level < currentLtp
+      ...(latestLow && validLow && latestLow.level < currentLtp
         ? [{ ...latestLow, swingSide: "low" }]
         : [])
     ].map(swing => ({
