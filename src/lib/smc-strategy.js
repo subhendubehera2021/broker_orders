@@ -153,7 +153,7 @@ function buildSignal(
   const mssCandle = candles[mss.index];
   const fvgCandle = candles[fvg.index];
   return {
-    signalKey: `smc:15m-bias-1m:${side}:${sweepCandle.time}:${fvgCandle.time}:${signalCandle.time}`,
+    signalKey: `smc:15m-bias-1m:${side}:${fvgCandle.time}:${fvg.bottom}:${fvg.top}`,
     bias,
     side,
     signalTime: signalCandle.time,
@@ -171,7 +171,11 @@ function buildSignal(
   };
 }
 
-export function findSmcRetestSignal(oneMinuteCandles, fifteenMinuteCandles) {
+export function findSmcRetestSignal(
+  oneMinuteCandles,
+  fifteenMinuteCandles,
+  previouslySignaledFvgs = []
+) {
   const bias = classifySmcStructureBias(fifteenMinuteCandles);
   if (bias === "neutral" || oneMinuteCandles.length < LIQUIDITY_PIVOT_LOOKBACK * 2 + 1) {
     return null;
@@ -218,7 +222,17 @@ export function findSmcRetestSignal(oneMinuteCandles, fifteenMinuteCandles) {
         sweep,
         lastIndex
       );
-      if (signal) possibleSignals.push(signal);
+      if (
+        signal &&
+        !previouslySignaledFvgs.some(fvg =>
+          fvg.side === signal.side &&
+          fvg.fvgTime === signal.fvgTime &&
+          fvg.fvgBottom === signal.fvgBottom &&
+          fvg.fvgTop === signal.fvgTop
+        )
+      ) {
+        possibleSignals.push(signal);
+      }
     }
   }
 

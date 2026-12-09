@@ -72,7 +72,7 @@ When `SMC_SIGNAL_TEST_ENABLED` is `"true"`, the scheduled scan evaluates a separ
 4. A directional three-candle FVG must form on or after the MSS. A signal is recorded only when the latest completed 1m candle retests its 50% midpoint without invalidating the gap.
 5. The simulated entry is the FVG midpoint. The stop is 10 points beyond the sweep extreme. The target is the nearer of 2R or the next unbroken opposing 1m/14 swing.
 
-Signals are unique by side, sweep, FVG, and retest-candle timestamps. The SQLite `smc_test_signals` table stores them with `signal_only` status and is visible in the admin database browser. No order size is used; changing this test to live execution requires a separate implementation and validation of limit-entry, structural-stop, and take-profit behavior.
+Only one signal is recorded per FVG (side, formation time, and boundaries); later retests of that same FVG are ignored. The SQLite `smc_test_signals` table stores signals with `signal_only` status and is visible in the admin database browser. No order size is used; changing this test to live execution requires a separate implementation and validation of limit-entry, structural-stop, and take-profit behavior.
 
 ## 5. A separate service relays private order events
 

@@ -913,7 +913,18 @@ export class BtcLtpDurableObject {
         loadCompletedCandles("1m"),
         loadCompletedCandles("15m")
       ]);
-      signal = findSmcRetestSignal(oneMinuteCandles, fifteenMinuteCandles);
+      const previouslySignaledFvgs = this.sql.exec(
+        `SELECT DISTINCT side, fvg_time AS fvgTime,
+          fvg_bottom AS fvgBottom, fvg_top AS fvgTop
+         FROM smc_test_signals
+         WHERE fvg_time >= ?`,
+        oneMinuteCandles[0].time
+      ).toArray();
+      signal = findSmcRetestSignal(
+        oneMinuteCandles,
+        fifteenMinuteCandles,
+        previouslySignaledFvgs
+      );
     } catch (error) {
       const message = error instanceof Error ? error.message : "SMC candle scan failed";
       console.error("SMC signal scan failed", error);

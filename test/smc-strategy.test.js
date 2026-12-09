@@ -193,4 +193,26 @@ test("SMC short signal mirrors the sweep, MSS, FVG retest, stop, and target rule
     stopPrice: 50_030,
     targetPrice: 49_550
   });
+
+  const repeatedRetestCandles = [
+    ...candles,
+    { ...candles.at(-1), time: candles.at(-1).time + 60 }
+  ];
+  const repeatedSignal = findSmcRetestSignal(
+    repeatedRetestCandles,
+    bearishBiasCandles()
+  );
+  assert.equal(repeatedSignal?.signalKey, signal?.signalKey);
+
+  const ignoredSignal = findSmcRetestSignal(
+    repeatedRetestCandles,
+    bearishBiasCandles(),
+    [{
+      side: signal.side,
+      fvgTime: signal.fvgTime,
+      fvgBottom: signal.fvgBottom,
+      fvgTop: signal.fvgTop
+    }]
+  );
+  assert.equal(ignoredSignal, null);
 });
