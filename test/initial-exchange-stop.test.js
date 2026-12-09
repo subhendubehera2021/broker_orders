@@ -75,6 +75,26 @@ test("1m/14 initial stops keep 0.05%-0.10% risk limits", () => {
     100.1
   );
 });
+
+test("missing entry candles fall back to exactly 0.05% adverse from entry", () => {
+  assertPrice(
+    calculateInitialExchangeStopPrice(50_000, null, true, oneMinuteStrategy.maxInitialStopLossPercent),
+    49_975
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(50_000, null, false, oneMinuteStrategy.maxInitialStopLossPercent),
+    50_025
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(50_000, null, true, undefined),
+    49_975
+  );
+  assertPrice(
+    calculateInitialExchangeStopPrice(50_000, null, false, undefined),
+    50_025
+  );
+});
+
 test("crossed trailing stops rebase 0.02% from live price without loosening the active stop", () => {
   assertPrice(
     calculateExchangeStopUpdatePrice(100.2, 99, 100, true).stopPrice,

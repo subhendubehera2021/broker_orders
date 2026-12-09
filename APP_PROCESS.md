@@ -83,6 +83,7 @@ For a filled entry, the Worker proceeds only when the event is closed/filled, ha
    - `1m/14`: uses the candle extreme, capped at 0.10% adverse distance.
    - `15m/14`: uses the candle extreme.
    - Both keep at least 0.05% distance from entry.
+   - If the candle cannot be loaded, uses a fallback exactly 0.05% adverse from the average fill price.
 3. It submits a new stop-limit order using `POST /api/delta-prod/orders`:
 
 ```json

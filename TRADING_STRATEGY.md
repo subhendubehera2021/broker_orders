@@ -8,6 +8,7 @@ The initial stop uses the filled order's average entry price and the candle cont
 
 - **15m/14:** Use the entry candle's low for a long or high for a short.
 - **1m/14:** Use the entry candle's low/high, capped at 0.10% adverse distance from entry. If the candle extreme is not on the protective side of entry, use the 0.10% cap.
+- **Entry candle unavailable:** Use a fallback stop exactly 0.05% adverse from the average fill price (entry × 0.9995 for a long, entry × 1.0005 for a short).
 
 ## Trailing stops
 

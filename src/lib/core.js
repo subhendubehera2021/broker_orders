@@ -322,6 +322,12 @@ export function calculateInitialExchangeStopPrice(
   isLong,
   maxInitialStopLossPercent
 ) {
+  if (!candle) {
+    return isLong
+      ? entryPrice * (1 - MIN_INITIAL_STOP_LOSS_PERCENT / 100)
+      : entryPrice * (1 + MIN_INITIAL_STOP_LOSS_PERCENT / 100);
+  }
+
   const candleExtreme = isLong ? candle.low : candle.high;
   let stopPrice = candleExtreme;
   if (maxInitialStopLossPercent !== undefined) {

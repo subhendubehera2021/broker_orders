@@ -401,8 +401,12 @@ export class BtcLtpDurableObject {
     }
 
     const candle = await this.exchangeEntryCandle(event, strategy);
-    if (!candle) {
-      return jsonResponse({ error: "Could not load the entry candle for the filled order" }, 502);
+    const usedEntryPriceFallback = candle === null;
+    if (usedEntryPriceFallback) {
+      console.warn(
+        "Could not load entry candle; using 0.05% fallback protective stop",
+        eventOrderId
+      );
     }
 
     const isLong = event.side === "buy";
@@ -624,7 +628,8 @@ export class BtcLtpDurableObject {
         entryOrderId: eventOrderId,
         stopOrderId,
         size: filledSize,
-        stopLimitPrice: String(stopPrice)
+        stopLimitPrice: String(stopPrice),
+        initialStopSource: usedEntryPriceFallback ? "entry_price_fallback" : "entry_candle"
       }
     }, 202);
   }
