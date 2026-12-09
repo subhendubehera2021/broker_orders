@@ -30,6 +30,7 @@ export const INDEX_HTML = `<!doctype html>
     th { color: #a9bdd3; font-size: 12px; text-transform: uppercase; }
     .swing-tracking { color: #f5b642; }
     .swing-qualified { color: #52d9a2; }
+    .swing-order-button { padding: 7px 10px; }
     .errors { display: grid; gap: 10px; margin: 16px 0 0; padding: 0; list-style: none; }
     .error-item { padding: 12px; border-left: 3px solid #ff7272; border-radius: 6px; background: #ff72720d; overflow-wrap: anywhere; }
     .error-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 5px; color: #ffb0b0; font-size: 12px; }
@@ -61,9 +62,11 @@ export const INDEX_HTML = `<!doctype html>
         <span class="panel-status" id="swings-status" aria-live="polite">Loading…</span>
       </div>
       <p class="muted">Most recent unbroken high and low levels for 1m/14 and 15m/14.</p>
+      <p class="muted">Place live orders through Delta. Order size is set by the Worker; sign in via SQLite data first.</p>
+      <p class="notice" id="swing-order-notice" aria-live="polite"></p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Interval</th><th>Side</th><th>Pivot time</th><th>Level</th><th>Status</th></tr></thead>
+          <thead><tr><th>Interval</th><th>Side</th><th>Pivot time</th><th>Level</th><th>Status</th><th>Order</th></tr></thead>
           <tbody id="running-swings"></tbody>
         </table>
       </div>
@@ -86,6 +89,7 @@ export const INDEX_HTML = `<!doctype html>
     const sseToggle = document.querySelector("#sse-toggle");
     const swingsBody = document.querySelector("#running-swings");
     const swingsStatus = document.querySelector("#swings-status");
+    const swingOrderNotice = document.querySelector("#swing-order-notice");
     const errorsList = document.querySelector("#errors-list");
     const errorCount = document.querySelector("#error-count");
     const errorsNotice = document.querySelector("#errors-notice");
@@ -189,13 +193,21 @@ export const INDEX_HTML = `<!doctype html>
           cell.textContent = value;
           row.append(cell);
         }
-        row.lastElementChild.classList.add("swing-" + swing.status);
+        row.children[4].classList.add("swing-" + swing.status);
+        const actionCell = document.createElement("td");
+        const placeButton = document.createElement("button");
+        placeButton.type = "button";
+        placeButton.className = "swing-order-button";
+        placeButton.textContent = "Place live order";
+        placeButton.addEventListener("click", () => placeSwingOrder(swing, placeButton));
+        actionCell.append(placeButton);
+        row.append(actionCell);
         swingsBody.append(row);
       }
       if (rows.length === 0) {
         const row = document.createElement("tr");
         const cell = document.createElement("td");
-        cell.colSpan = 5;
+        cell.colSpan = 6;
         cell.textContent = "No active swings in the latest 24-hour data.";
         row.append(cell);
         swingsBody.append(row);
@@ -203,6 +215,105 @@ export const INDEX_HTML = `<!doctype html>
       swingsStatus.textContent = failures.length
         ? failures.join(" · ")
         : "Updated " + new Date().toLocaleTimeString();
+    }
+
+    function createSwingOrder(swing) {
+      const isHigh = swing.side === "High";
+      const level = Number(swing.level);
+      const pivotTime = Number(swing.pivotTime);
+      if (
+        !["1m", "15m"].includes(swing.resolution) ||
+        (!isHigh && swing.side !== "Low") ||
+        !Number.isSafeInteger(pivotTime) ||
+        pivotTime <= 0 ||
+        !Number.isFinite(level) ||
+        level <= 0
+      ) {
+        throw new Error("Swing data is invalid; refresh the page and try again.");
+      }
+
+      const clientOrderSuffix = pivotTime * 2 + (isHigh ? 0 : 1);
+      const limitPrice = level + (isHigh ? 10 : -10);
+      if (!Number.isSafeInteger(clientOrderSuffix) || limitPrice <= 0) {
+        throw new Error("Swing order details are invalid; refresh the page and try again.");
+      }
+
+      return {
+        product_id: 27,
+        client_order_id: swing.resolution + "14_" + clientOrderSuffix,
+        side: isHigh ? "buy" : "sell",
+        order_type: "limit_order",
+        stop_order_type: "stop_loss_order",
+        stop_price: String(level),
+        limit_price: String(limitPrice),
+        stop_trigger_method: "last_traded_price",
+        time_in_force: "gtc",
+        reduce_only: false
+      };
+    }
+
+    async function placeSwingOrder(swing, button) {
+      let order;
+      try {
+        order = createSwingOrder(swing);
+      } catch (error) {
+        swingOrderNotice.textContent = error.message;
+        swingOrderNotice.classList.add("error");
+        return;
+      }
+
+      const level = Number(swing.level);
+      const limitPrice = Number(order.limit_price);
+      if (!window.confirm(
+        "Place a LIVE " + order.side.toUpperCase() + " stop-limit order on Delta?\\n" +
+        "Trigger: " + level.toLocaleString() + "\\n" +
+        "Limit: " + limitPrice.toLocaleString() + "\\n" +
+        "Size: configured by the Worker"
+      )) {
+        return;
+      }
+
+      button.disabled = true;
+      swingOrderNotice.textContent = "Submitting live order…";
+      swingOrderNotice.classList.remove("error");
+      try {
+        const response = await fetch("/api/exchange/orders", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(order)
+        });
+        let result;
+        try {
+          result = await response.json();
+        } catch {
+          throw new Error("Order endpoint returned invalid JSON (HTTP " + response.status + ")");
+        }
+        if (response.status === 409) {
+          swingOrderNotice.textContent =
+            result.error || "This swing order was already attempted; no new order was sent.";
+          return;
+        }
+        if (response.status === 401) {
+          swingOrderNotice.textContent =
+            "Sign in via SQLite data first to place a live order. No order was sent.";
+          swingOrderNotice.classList.add("error");
+          return;
+        }
+        if (!response.ok) {
+          throw new Error(result.error || "Order request failed (HTTP " + response.status + ")");
+        }
+        const attemptId = response.headers.get("x-order-attempt-id");
+        swingOrderNotice.textContent =
+          "Live order submitted to the gateway." +
+          (attemptId ? " Attempt ID: " + attemptId + "." : "") +
+          " Check SQLite data → Order attempts for its status.";
+      } catch (error) {
+        swingOrderNotice.textContent =
+          error.message + " Check Order attempts before trying again.";
+        swingOrderNotice.classList.add("error");
+      } finally {
+        button.disabled = false;
+      }
     }
 
     async function loadApiErrors() {
