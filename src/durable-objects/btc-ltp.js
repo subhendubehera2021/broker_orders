@@ -877,6 +877,12 @@ export class BtcLtpDurableObject {
     const nowSeconds = Math.floor(Date.now() / 1000);
     const candidates = [];
     for (const strategy of PAPER_STRATEGIES) {
+      if (
+        strategy.resolution === "15m" &&
+        this.env?.AUTO_ENTRY_15M14_ENABLED === "false"
+      ) {
+        continue;
+      }
       candidates.push(
         ...await this.latestAutomaticSwingCandidates(strategy, currentLtp, nowSeconds)
       );

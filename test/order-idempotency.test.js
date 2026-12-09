@@ -105,6 +105,64 @@ test("a stale-order cancellation failure does not block a new swing entry", asyn
   assert.equal(result.placed, 1);
 });
 
+test("disabling 15m/14 auto entries skips that scan and cancels its stale order", async () => {
+  const strategy = PAPER_STRATEGIES[1];
+  const candidate = {
+    levelKey: "auto-swing:BTCUSD:1m:14:high:1700000060",
+    strategy,
+    swingSide: "high",
+    pivotTime: 1700000060,
+    level: 50_000
+  };
+  const staleAttempt = {
+    id: "attempt-15m",
+    level_key: "auto-swing:BTCUSD:15m:14:high:1700000000",
+    request_payload: JSON.stringify({ side: "buy" }),
+    status: "success",
+    http_status: 200,
+    response_payload: null,
+    exchange_order_id: 123,
+    cancel_status: null
+  };
+  const durableObject = Object.create(BtcLtpDurableObject.prototype);
+  durableObject.env = {
+    DELTA_ORDER_SIZE: "1",
+    AUTO_ENTRY_15M14_ENABLED: "false"
+  };
+  durableObject.latest = { ltp: 50_000 };
+  durableObject.lastLtpUpdatedAt = Date.now();
+  durableObject.sql = {
+    exec(query) {
+      assert.match(query, /FROM exchange_order_attempts/);
+      return { toArray: () => [staleAttempt] };
+    }
+  };
+  const scannedResolutions = [];
+  durableObject.latestAutomaticSwingCandidates = async currentStrategy => {
+    scannedResolutions.push(currentStrategy.resolution);
+    return currentStrategy === strategy ? [candidate] : [];
+  };
+  durableObject.recordApiError = () => {};
+  const cancellations = [];
+  durableObject.cancelDeltaOrder = async (...args) => {
+    cancellations.push(args);
+    return false;
+  };
+  const submittedOrders = [];
+  durableObject.submitDeltaOrder = async (order, metadata) => {
+    submittedOrders.push({ order, metadata });
+    return new Response(JSON.stringify({ accepted: true }), { status: 201 });
+  };
+
+  const result = await durableObject.scanAutomaticSwingEntries();
+
+  assert.deepEqual(scannedResolutions, ["1m"]);
+  assert.deepEqual(cancellations, [["attempt-15m", 123]]);
+  assert.equal(submittedOrders.length, 1);
+  assert.equal(submittedOrders[0].metadata.levelKey, candidate.levelKey);
+  assert.equal(result.placed, 1);
+});
+
 test("admin deletion cannot erase the order-attempt deduplication ledger", async () => {
   const durableObject = Object.create(BtcLtpDurableObject.prototype);
   const response = await durableObject.handleRequest(new Request(

@@ -7,7 +7,8 @@
     "DELTA_REST_API_URL": "https://api.india.delta.exchange",
     "DELTA_PUBLIC_WS_URL": "wss://public-socket.india.delta.exchange",
     "DELTA_ORDER_API_URL": "https://trade.brinto.in/api/delta-prod/orders",
-    "DELTA_ORDER_SIZE": "1"
+    "DELTA_ORDER_SIZE": "1",
+    "AUTO_ENTRY_15M14_ENABLED": "false"
   },
   "triggers": {
     "crons": ["* * * * *"]
