@@ -81,6 +81,23 @@ export const DATABASE_HTML = `<!doctype html>
     const error = document.querySelector("#error");
     const status = document.querySelector("#status");
     const tableSelect = document.querySelector("#table-select");
+    const smcTimestampColumns = new Set([
+      "signal_time",
+      "sweep_time",
+      "mss_time",
+      "fvg_time",
+      "created_at"
+    ]);
+    const smcDateFormatter = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23"
+    });
 
     async function api(path, options = {}) {
       const response = await fetch(path, {
@@ -119,9 +136,18 @@ export const DATABASE_HTML = `<!doctype html>
       return result.tables;
     }
 
-    function displayValue(value) {
+    function displayValue(value, column) {
       if (value === null) return "NULL";
       if (typeof value === "object") return JSON.stringify(value);
+      if (
+        currentTable === "smc_test_signals" &&
+        smcTimestampColumns.has(column) &&
+        typeof value === "number" &&
+        Number.isFinite(value)
+      ) {
+        const milliseconds = column === "created_at" ? value : value * 1000;
+        return smcDateFormatter.format(new Date(milliseconds)) + " IST";
+      }
       return String(value);
     }
 
@@ -160,7 +186,7 @@ export const DATABASE_HTML = `<!doctype html>
         for (const column of result.columns) {
           const cell = document.createElement("td");
           const value = document.createElement("pre");
-          value.textContent = displayValue(rowData[column]);
+          value.textContent = displayValue(rowData[column], column);
           cell.append(value);
           row.append(cell);
         }
