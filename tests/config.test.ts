@@ -66,6 +66,61 @@ describe("loadConfig", () => {
     });
   });
 
+  it("loads the optional Bharati Kotak Neo credentials and order overrides", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      BHARATI_KOTAK_NEO_CONSUMER_KEY: "bharati-consumer",
+      BHARATI_KOTAK_NEO_MOBILE_NUMBER: "+911111111111",
+      BHARATI_KOTAK_NEO_UCC: "BHARATI",
+      BHARATI_KOTAK_NEO_MPIN: "123456",
+      BHARATI_KOTAK_NEO_FIN_KEY: "bharati-financial",
+      BHARATI_KOTAK_NEO_PLACE_ORDER_PATH: "bharati/order/place",
+      BHARATI_KOTAK_NEO_ORDER_SOURCE: "BHARATIAPI",
+    });
+
+    assert.deepEqual(config.bharatiKotakNeo, {
+      consumerKey: "bharati-consumer",
+      mobileNumber: "+911111111111",
+      ucc: "BHARATI",
+      mpin: "123456",
+      financialKey: "bharati-financial",
+      placeOrderPath: "bharati/order/place",
+      orderSource: "BHARATIAPI",
+    });
+  });
+
+  it("requires complete Bharati Kotak Neo credentials and validates its order path", () => {
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          BHARATI_KOTAK_NEO_CONSUMER_KEY: "bharati-consumer",
+        }),
+      /BHARATI_KOTAK_NEO_MOBILE_NUMBER must be configured/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          BHARATI_KOTAK_NEO_CONSUMER_KEY: "bharati-consumer",
+          BHARATI_KOTAK_NEO_MOBILE_NUMBER: "+911111111111",
+          BHARATI_KOTAK_NEO_UCC: "BHARATI",
+          BHARATI_KOTAK_NEO_MPIN: "123456",
+          BHARATI_KOTAK_NEO_FIN_KEY: "bharati-financial",
+          BHARATI_KOTAK_NEO_PLACE_ORDER_PATH: "/absolute/path",
+        }),
+      /BHARATI_KOTAK_NEO_PLACE_ORDER_PATH must be a relative path/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          BHARATI_KOTAK_NEO_ORDER_SOURCE: "BHARATIAPI",
+        }),
+      /Bharati Kotak Neo credentials are required to configure order overrides/,
+    );
+  });
+
   it("defaults the open-order price step to one rupee and validates custom steps", () => {
     const { OPEN_ORDER_PRICE_STEP: _priceStep, ...environmentWithoutPriceStep } = validEnvironment;
 

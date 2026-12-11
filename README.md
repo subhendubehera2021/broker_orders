@@ -52,6 +52,14 @@ The login screen is available at [http://127.0.0.1:3000/](http://127.0.0.1:3000/
 It pre-fills the mobile number and UCC from local server settings. The MPIN
 stays server-side; only the current TOTP is submitted by the browser.
 
+To add the separate Bharati Kotak Neo account, set all five
+`BHARATI_KOTAK_NEO_*` credentials in `.env` (consumer key, mobile number, UCC,
+MPIN, and financial key). This enables the isolated login page at
+`/bharati` and its own in-memory session. Bharati's login does not affect the
+primary Kotak Neo account. The Bharati order API uses the primary Kotak Neo
+order path/source by default; `BHARATI_KOTAK_NEO_PLACE_ORDER_PATH` and
+`BHARATI_KOTAK_NEO_ORDER_SOURCE` can override them.
+
 ## Endpoints
 
 Kotak Neo API routes are grouped under `/api/kotak-neo/` in Swagger. Existing
@@ -112,6 +120,14 @@ example, `/api/auth/login` is also available as
 - `POST /api/options/nifty/order` — submit a live NIFTY option order. Requires an
   authenticated Kotak Neo session and a contract in the local NSE F&O Scrip
   Master.
+- `GET /api/bharati/kotak-neo/auth/session` and
+  `POST /api/bharati/kotak-neo/auth/login` — check or establish Bharati's
+  separate Kotak Neo session. The login API accepts the current TOTP; all other
+  credentials remain server-side.
+- `POST /api/bharati/kotak-neo/options/nifty/order` — submit a validated live
+  NIFTY option order for Bharati. Requires Bharati's active session, this app's
+  `x-api-key`, and a contract in the local NSE F&O Scrip Master.
+- `POST /api/bharati/kotak-neo/auth/logout` — clear Bharati's local session.
 - `POST /api/auth/logout` — clear the in-memory session from this process. This
   does not revoke the session with Kotak Neo.
 - `GET /api/paytm-money/auth/login` — get the Paytm Money login URL. The registered

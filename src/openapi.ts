@@ -52,6 +52,8 @@ export const openapiOptions: SwaggerOptions = {
     tags: [
       { name: "Health", description: "Service health" },
       { name: "Authentication", description: "Kotak Neo session authentication" },
+      { name: "Bharati Kotak Neo", description: "Bharati's isolated Kotak Neo authentication" },
+      { name: "Bharati Kotak Neo Orders", description: "Bharati's Kotak Neo order placement" },
       { name: "Paytm Money", description: "Paytm Money authentication and account details" },
       { name: "Paytm Money Orders", description: "Paytm Money regular order placement" },
       {

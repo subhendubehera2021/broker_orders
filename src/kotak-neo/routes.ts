@@ -30,7 +30,7 @@ interface KotakLoginInput extends LoginBody {
   mpin: string;
 }
 
-interface NiftyOptionOrderBody {
+export interface NiftyOptionOrderBody {
   expiry: string;
   tradingSymbol: string;
   transactionType: "B" | "S";

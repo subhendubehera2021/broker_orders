@@ -5,6 +5,10 @@ import type { AppConfig } from "./config.js";
 import { openapiOptions } from "./openapi.js";
 import { KotakNeoClient } from "./kotak-neo/client.js";
 import {
+  registerBharatiKotakNeoRoutes,
+  type BharatiKotakNeoRouteClient,
+} from "./kotak-neo/bharati-routes.js";
+import {
   registerKotakNeoRoutes,
   type KotakNeoRouteClient,
 } from "./kotak-neo/routes.js";
@@ -32,6 +36,7 @@ import {
 interface AppOptions {
   config: AppConfig;
   authClient?: KotakNeoRouteClient;
+  bharatiKotakNeoClient?: BharatiKotakNeoRouteClient;
   paytmMoneyClient?: PaytmMoneyRouteClient;
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
@@ -42,6 +47,7 @@ interface AppOptions {
 export function buildApp({
   config,
   authClient,
+  bharatiKotakNeoClient,
   paytmMoneyClient,
   deltaExchangeDemoClient,
   deltaExchangeProdClient,
@@ -75,6 +81,32 @@ export function buildApp({
         )
       : undefined);
 
+  const bharatiClient =
+    bharatiKotakNeoClient ??
+    (config.bharatiKotakNeo
+      ? new KotakNeoClient(
+          {
+            ...config.kotakNeo,
+            ...config.bharatiKotakNeo,
+            consumerKey: config.bharatiKotakNeo.consumerKey,
+            financialKey: config.bharatiKotakNeo.financialKey,
+            placeOrderPath:
+              config.bharatiKotakNeo.placeOrderPath ?? config.kotakNeo.placeOrderPath,
+            orderSource: config.bharatiKotakNeo.orderSource ?? config.kotakNeo.orderSource,
+          },
+          fetch,
+          undefined,
+          config.kotakNeo.logKotakLoginResponses
+            ? (stage, response) => {
+                app.log.info(
+                  { account: "Bharati", stage, response },
+                  "Bharati Kotak Neo login response (sensitive fields redacted)",
+                );
+              }
+            : undefined,
+        )
+      : undefined);
+
   const paytmClient =
     paytmMoneyClient ??
     (config.paytmMoney ? new PaytmMoneyClient(config.paytmMoney) : undefined);
@@ -93,6 +125,20 @@ export function buildApp({
       .type("text/html; charset=utf-8")
       .send(renderLoginPage(config.kotakNeo));
   });
+
+  if (config.bharatiKotakNeo) {
+    app.get("/bharati", async (_request, reply) => {
+      return reply
+        .header("Cache-Control", "no-store")
+        .type("text/html; charset=utf-8")
+        .send(
+          renderLoginPage(config.bharatiKotakNeo!, {
+            accountName: "Bharati · Kotak Neo",
+            apiBasePath: "/api/bharati/kotak-neo",
+          }),
+        );
+    });
+  }
 
   app.get("/runtime-status", async (_request, reply) => {
     return reply
@@ -165,6 +211,14 @@ export function buildApp({
       authClient: kotakClient,
       ...(optionChainCsvLoader ? { optionChainCsvLoader } : {}),
     });
+    if (config.bharatiKotakNeo) {
+      registerBharatiKotakNeoRoutes(api, {
+        config,
+        accountConfig: config.bharatiKotakNeo,
+        client: bharatiClient,
+        ...(optionChainCsvLoader ? { optionChainCsvLoader } : {}),
+      });
+    }
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });
     registerDeltaExchangeDemoRoutes(api, { config, client: deltaDemoClient });
     registerDeltaExchangeProdRoutes(api, { config, client: deltaProdClient });

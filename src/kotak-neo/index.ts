@@ -12,3 +12,8 @@ export {
   type KotakNeoRouteClient,
   type KotakNeoRoutesOptions,
 } from "./routes.js";
+export {
+  registerBharatiKotakNeoRoutes,
+  type BharatiKotakNeoRouteClient,
+  type BharatiKotakNeoRoutesOptions,
+} from "./bharati-routes.js";

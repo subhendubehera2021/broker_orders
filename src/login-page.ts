@@ -3,10 +3,20 @@ interface LoginProfile {
   ucc?: string;
 }
 
-export function renderLoginPage(profile: LoginProfile): string {
+interface LoginPageOptions {
+  accountName?: string;
+  apiBasePath?: string;
+}
+
+export function renderLoginPage(
+  profile: LoginProfile,
+  { accountName = "Kotak Neo", apiBasePath = "/api" }: LoginPageOptions = {},
+): string {
   return loginPageTemplate
     .replace("__MOBILE_NUMBER__", escapeHtml(profile.mobileNumber ?? ""))
-    .replace("__UCC__", escapeHtml(profile.ucc ?? ""));
+    .replace("__UCC__", escapeHtml(profile.ucc ?? ""))
+    .replaceAll("__ACCOUNT_NAME__", escapeHtml(accountName))
+    .replace("__API_BASE_PATH__", JSON.stringify(apiBasePath));
 }
 
 function escapeHtml(value: string): string {
@@ -203,7 +213,7 @@ const loginPageTemplate = `<!doctype html>
         <section class="intro" aria-labelledby="page-title">
           <p class="eyebrow">Your market workspace</p>
           <h1 id="page-title">A clearer view<br>of <span>what’s next.</span></h1>
-          <p class="intro-copy">Sign in to connect your Kotak Neo account and establish a secure trading session.</p>
+          <p class="intro-copy">Sign in to connect your __ACCOUNT_NAME__ account and establish a secure trading session.</p>
           <div class="security-note">
             <svg class="security-icon" width="17" height="19" viewBox="0 0 17 19" fill="none" aria-hidden="true">
               <path d="M8.5 1.5 2 4v4.7c0 4 2.7 6.8 6.5 8.8 3.8-2 6.5-4.8 6.5-8.8V4l-6.5-2.5Z" stroke="currentColor" stroke-width="1.4"/>
@@ -244,7 +254,7 @@ const loginPageTemplate = `<!doctype html>
           </form>
 
           <div class="session-panel" id="session-panel" hidden>
-            <div class="session-state">Kotak Neo session active</div>
+            <div class="session-state">__ACCOUNT_NAME__ session active</div>
             <p class="session-copy">Your account is connected and ready for order placement.</p>
             <a class="docs-link" href="/docs/">Open API Documentation (Swagger)</a>
             <button class="logout" id="logout-button" type="button">Disconnect this session</button>
@@ -256,7 +266,7 @@ const loginPageTemplate = `<!doctype html>
       </main>
 
       <footer>
-        <span>For your personal Kotak Neo account</span>
+        <span>For your personal __ACCOUNT_NAME__ account</span>
         <span>
           <a href="/runtime-status">Runtime status</a>
           &nbsp;·&nbsp;
@@ -265,6 +275,7 @@ const loginPageTemplate = `<!doctype html>
       </footer>
     </div>
     <script>
+      const apiBasePath = __API_BASE_PATH__;
       const form = document.querySelector("#login-form");
       const message = document.querySelector("#form-message");
       const submitButton = document.querySelector("#submit-button");
@@ -288,13 +299,13 @@ const loginPageTemplate = `<!doctype html>
         sessionPanel.hidden = !authenticated;
         document.querySelector("#card-title").textContent = authenticated ? "You’re connected" : "Welcome back";
         document.querySelector(".card-subtitle").textContent = authenticated
-          ? "Your Kotak Neo account is ready."
+          ? "Your __ACCOUNT_NAME__ account is ready."
           : "Confirm your account and enter the current authenticator code.";
       }
 
       async function refreshSession() {
         try {
-          const response = await fetch("/api/auth/session", { headers: { Accept: "application/json" } });
+          const response = await fetch(apiBasePath + "/auth/session", { headers: { Accept: "application/json" } });
           if (!response.ok) throw new Error("Session status unavailable");
           const result = await response.json();
           setAuthenticated(result.authenticated === true);
@@ -312,7 +323,7 @@ const loginPageTemplate = `<!doctype html>
         submitLabel.textContent = "Connecting…";
         try {
           const values = new FormData(form);
-          const response = await fetch("/api/auth/login", {
+          const response = await fetch(apiBasePath + "/auth/login", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({ totp: values.get("totp") }),
@@ -334,7 +345,7 @@ const loginPageTemplate = `<!doctype html>
       logoutButton.addEventListener("click", async () => {
         logoutButton.disabled = true;
         try {
-          const response = await fetch("/api/auth/logout", { method: "POST" });
+          const response = await fetch(apiBasePath + "/auth/logout", { method: "POST" });
           if (!response.ok) throw new Error("Disconnect failed. Please try again.");
           setAuthenticated(false);
           showMessage("Local session disconnected.", "info");

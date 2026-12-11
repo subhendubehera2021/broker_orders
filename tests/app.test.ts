@@ -64,7 +64,7 @@ describe("app routes", () => {
     assert.match(response.body, /value="\+910000000000" readonly/);
     assert.match(response.body, /value="TESTUCC" readonly/);
     assert.match(response.body, /href="\/docs\/">Open API Documentation/);
-    assert.match(response.body, /fetch\("\/api\/auth\/login"/);
+    assert.match(response.body, /fetch\(apiBasePath \+ "\/auth\/login"/);
     assert.match(response.body, /href="\/runtime-status">Runtime status/);
   });
 
@@ -323,6 +323,111 @@ describe("app routes", () => {
 
     const current = await app.inject("/api/auth/session");
     assert.deepEqual(current.json(), { authenticated: true, orderReady: true });
+  });
+
+  it("keeps Bharati login and validated order placement isolated from the primary Kotak session", async () => {
+    const bharatiConfig = {
+      consumerKey: "bharati-consumer",
+      mobileNumber: "+911111111111",
+      ucc: "BHARATI",
+      mpin: "123456",
+      financialKey: "bharati-financial",
+    };
+    const expiryEpoch = String(Date.UTC(2030, 0, 30) / 1000 - 315_511_200);
+    const csv = [
+      "pSymbol,pInstType,pSymbolName,pTrdSymbol,pOptionType,pExpiryDate,dStrikePrice;,lLotSize",
+      `123,OPTIDX,NIFTY,NIFTY30JAN2030CE,CE,${expiryEpoch},2500000,25`,
+    ].join("\n");
+    let loginInput: unknown;
+    let orderSession: AuthenticatedSession | undefined;
+    let orderInput: PlaceNiftyOptionOrderInput | undefined;
+    const bharatiSession = { sid: "bharati-sid", tradeToken: "bharati-token" };
+    const app = buildApp({
+      config: { ...config, bharatiKotakNeo: bharatiConfig },
+      bharatiKotakNeoClient: {
+        async login(input) {
+          loginInput = input;
+          return bharatiSession;
+        },
+        async placeNiftyOptionOrder(session, input) {
+          orderSession = session;
+          orderInput = input;
+          return { stat: "Ok", nOrdNo: "bharati-order" };
+        },
+      },
+      optionChainCsvLoader: async () => csv,
+    });
+    apps.push(app);
+
+    const page = await app.inject("/bharati");
+    assert.equal(page.statusCode, 200);
+    assert.equal(page.headers["cache-control"], "no-store");
+    assert.match(page.body, /Bharati · Kotak Neo/);
+    assert.match(page.body, /api\/bharati\/kotak-neo/);
+    assert.match(page.body, /value="\+911111111111" readonly/);
+    assert.match(page.body, /value="BHARATI" readonly/);
+    const docs = await app.inject("/docs/json");
+    assert.ok(
+      docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post,
+    );
+    assert.deepEqual(
+      docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post.security,
+      [{ AppApiKey: [] }],
+    );
+
+    const initialSession = await app.inject("/api/bharati/kotak-neo/auth/session");
+    assert.deepEqual(initialSession.json(), { authenticated: false, orderReady: false });
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/auth/login",
+      payload: { totp: "123456" },
+    });
+    assert.equal(login.statusCode, 200);
+    assert.deepEqual(login.json(), { authenticated: true });
+    assert.deepEqual(loginInput, {
+      mobileNumber: bharatiConfig.mobileNumber,
+      ucc: bharatiConfig.ucc,
+      mpin: bharatiConfig.mpin,
+      totp: "123456",
+    });
+    assert.deepEqual(
+      (await app.inject("/api/auth/session")).json(),
+      { authenticated: false, orderReady: false },
+    );
+
+    const body = {
+      expiry: "30JAN2030",
+      tradingSymbol: "NIFTY30JAN2030CE",
+      transactionType: "B",
+      quantity: "50",
+      product: "MIS",
+      orderType: "L",
+      price: "100",
+      validity: "DAY",
+    };
+    const missingApiKey = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/options/nifty/order",
+      payload: body,
+    });
+    assert.equal(missingApiKey.statusCode, 401);
+    assert.equal(orderInput, undefined);
+
+    const order = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/options/nifty/order",
+      headers: { "x-api-key": config.apiKey },
+      payload: body,
+    });
+    assert.equal(order.statusCode, 200);
+    assert.deepEqual(order.json(), { stat: "Ok", nOrdNo: "bharati-order" });
+    assert.deepEqual(orderSession, bharatiSession);
+    assert.equal(orderInput?.instrumentToken, "123");
+    assert.equal(orderInput?.quantity, "50");
+    assert.equal(
+      (await app.inject("/api/bharati/kotak-neo/auth/session-details")).statusCode,
+      404,
+    );
   });
 
   it("documents and completes Paytm Money login without exposing broker tokens", async () => {

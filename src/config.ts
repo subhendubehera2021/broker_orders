@@ -31,6 +31,7 @@ export interface AppConfig {
   openOrderPriceStep: number;
   autoSellStopLossRupees: number;
   kotakNeo: KotakNeoConfig;
+  bharatiKotakNeo?: KotakNeoAccountConfig;
   deltaDemo?: {
     apiKey: string;
     apiSecret: string;
@@ -46,6 +47,16 @@ export interface AppConfig {
     apiSecretKey: string;
     requestTimeoutMs: number;
   };
+}
+
+export interface KotakNeoAccountConfig {
+  consumerKey: string;
+  mobileNumber: string;
+  ucc: string;
+  mpin: string;
+  financialKey: string;
+  placeOrderPath?: string;
+  orderSource?: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -108,6 +119,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     env.KOTAK_NEO_HISTORICAL_DATA_PATH?.trim() || "market-data/1.0/historical/details";
   const orderSource = env.KOTAK_NEO_ORDER_SOURCE?.trim() || undefined;
   const quotesPath = requiredValue(env.KOTAK_NEO_QUOTES_PATH, "KOTAK_NEO_QUOTES_PATH");
+  const bharatiKotakNeo = loadBharatiKotakNeoConfig(env);
   validateRelativePath(totpLoginPath, "KOTAK_NEO_TOTP_LOGIN_PATH");
   validateRelativePath(totpValidatePath, "KOTAK_NEO_TOTP_VALIDATE_PATH");
   validateRelativePath(scripMasterPath, "KOTAK_NEO_SCRIP_MASTER_PATH");
@@ -180,6 +192,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       ),
       requestTimeoutMs,
     },
+    ...(bharatiKotakNeo ? { bharatiKotakNeo } : {}),
     ...(deltaDemoApiKey && deltaDemoApiSecret
       ? {
           deltaDemo: {
@@ -207,6 +220,38 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           },
         }
       : {}),
+  };
+}
+
+function loadBharatiKotakNeoConfig(
+  env: NodeJS.ProcessEnv,
+): KotakNeoAccountConfig | undefined {
+  const prefix = "BHARATI_KOTAK_NEO_";
+  const consumerKey = env[`${prefix}CONSUMER_KEY`]?.trim() || undefined;
+  const mobileNumber = env[`${prefix}MOBILE_NUMBER`]?.trim() || undefined;
+  const ucc = env[`${prefix}UCC`]?.trim() || undefined;
+  const mpin = env[`${prefix}MPIN`]?.trim() || undefined;
+  const financialKey = env[`${prefix}FIN_KEY`]?.trim() || undefined;
+  const placeOrderPath = env[`${prefix}PLACE_ORDER_PATH`]?.trim() || undefined;
+  const orderSource = env[`${prefix}ORDER_SOURCE`]?.trim() || undefined;
+  const supplied = [consumerKey, mobileNumber, ucc, mpin, financialKey].some(Boolean);
+  if (!supplied) {
+    if (placeOrderPath || orderSource) {
+      throw new Error("Bharati Kotak Neo credentials are required to configure order overrides");
+    }
+    return undefined;
+  }
+
+  if (placeOrderPath) validateRelativePath(placeOrderPath, `${prefix}PLACE_ORDER_PATH`);
+
+  return {
+    consumerKey: requiredValue(consumerKey, `${prefix}CONSUMER_KEY`),
+    mobileNumber: requiredValue(mobileNumber, `${prefix}MOBILE_NUMBER`),
+    ucc: requiredValue(ucc, `${prefix}UCC`),
+    mpin: requiredValue(mpin, `${prefix}MPIN`),
+    financialKey: requiredValue(financialKey, `${prefix}FIN_KEY`),
+    ...(placeOrderPath ? { placeOrderPath } : {}),
+    ...(orderSource ? { orderSource } : {}),
   };
 }
 
