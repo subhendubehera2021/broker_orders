@@ -325,7 +325,7 @@ describe("app routes", () => {
     assert.deepEqual(current.json(), { authenticated: true, orderReady: true });
   });
 
-  it("keeps Bharati login and validated order placement isolated from the primary Kotak session", async () => {
+  it("forwards Bharati's supplied trading symbol without local contract lookup", async () => {
     const bharatiConfig = {
       consumerKey: "bharati-consumer",
       mobileNumber: "+911111111111",
@@ -333,11 +333,6 @@ describe("app routes", () => {
       mpin: "123456",
       financialKey: "bharati-financial",
     };
-    const expiryEpoch = String(Date.UTC(2030, 0, 30) / 1000 - 315_511_200);
-    const csv = [
-      "pSymbol,pInstType,pSymbolName,pTrdSymbol,pOptionType,pExpiryDate,dStrikePrice;,lLotSize",
-      `123,OPTIDX,NIFTY,NIFTY30JAN2030CE,CE,${expiryEpoch},2500000,25`,
-    ].join("\n");
     let loginInput: unknown;
     let orderSession: AuthenticatedSession | undefined;
     let orderInput: PlaceNiftyOptionOrderInput | undefined;
@@ -355,7 +350,6 @@ describe("app routes", () => {
           return { stat: "Ok", nOrdNo: "bharati-order" };
         },
       },
-      optionChainCsvLoader: async () => csv,
     });
     apps.push(app);
 
@@ -396,10 +390,9 @@ describe("app routes", () => {
     );
 
     const body = {
-      expiry: "30JAN2030",
-      tradingSymbol: "NIFTY30JAN2030CE",
+      tradingSymbol: "NIFTY26D1525850CE",
       transactionType: "B",
-      quantity: "50",
+      quantity: "65",
       product: "MIS",
       orderType: "L",
       price: "100",
@@ -422,60 +415,13 @@ describe("app routes", () => {
     assert.equal(order.statusCode, 200);
     assert.deepEqual(order.json(), { stat: "Ok", nOrdNo: "bharati-order" });
     assert.deepEqual(orderSession, bharatiSession);
-    assert.equal(orderInput?.instrumentToken, "123");
-    assert.equal(orderInput?.quantity, "50");
+    assert.equal(orderInput?.tradingSymbol, body.tradingSymbol);
+    assert.equal(orderInput?.instrumentToken, undefined);
+    assert.equal(orderInput?.quantity, "65");
     assert.equal(
       (await app.inject("/api/bharati/kotak-neo/auth/session-details")).statusCode,
       404,
     );
-  });
-
-  it("loads the local Scrip Master for Bharati orders when no loader is injected", async () => {
-    const app = buildApp({
-      config: {
-        ...config,
-        bharatiKotakNeo: {
-          consumerKey: "bharati-consumer",
-          mobileNumber: "+911111111111",
-          ucc: "BHARATI",
-          mpin: "123456",
-          financialKey: "bharati-financial",
-        },
-      },
-      bharatiKotakNeoClient: {
-        async login() {
-          return authenticatedSession;
-        },
-        async placeNiftyOptionOrder() {
-          assert.fail("An unlisted contract must not be sent to Kotak Neo");
-        },
-      },
-    });
-    apps.push(app);
-
-    await app.inject({
-      method: "POST",
-      url: "/api/bharati/kotak-neo/auth/login",
-      payload: { totp: "123456" },
-    });
-    const response = await app.inject({
-      method: "POST",
-      url: "/api/bharati/kotak-neo/options/nifty/order",
-      headers: { "x-api-key": config.apiKey },
-      payload: {
-        expiry: "30JAN2030",
-        tradingSymbol: "NOT_A_REAL_CONTRACT",
-        transactionType: "B",
-        quantity: "25",
-        product: "MIS",
-        orderType: "L",
-        price: "100",
-        validity: "DAY",
-      },
-    });
-
-    assert.equal(response.statusCode, 400);
-    assert.match(response.json().error, /contract was not found/);
   });
 
   it("documents and completes Paytm Money login without exposing broker tokens", async () => {

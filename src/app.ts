@@ -216,7 +216,6 @@ export function buildApp({
         config,
         accountConfig: config.bharatiKotakNeo,
         client: bharatiClient,
-        ...(optionChainCsvLoader ? { optionChainCsvLoader } : {}),
       });
     }
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });

@@ -124,9 +124,11 @@ example, `/api/auth/login` is also available as
   `POST /api/bharati/kotak-neo/auth/login` — check or establish Bharati's
   separate Kotak Neo session. The login API accepts the current TOTP; all other
   credentials remain server-side.
-- `POST /api/bharati/kotak-neo/options/nifty/order` — submit a validated live
-  NIFTY option order for Bharati. Requires Bharati's active session, this app's
-  `x-api-key`, and a contract in the local NSE F&O Scrip Master.
+- `POST /api/bharati/kotak-neo/options/nifty/order` — submit a live order for
+  Bharati. The API forwards the submitted `tradingSymbol` to Kotak
+  Neo without checking it against the local Scrip Master; the caller must
+  validate the contract. Requires Bharati's active session and this app's
+  `x-api-key`. Bracket orders also require the contract's `instrumentToken`.
 - `POST /api/bharati/kotak-neo/auth/logout` — clear Bharati's local session.
 - `POST /api/auth/logout` — clear the in-memory session from this process. This
   does not revoke the session with Kotak Neo.

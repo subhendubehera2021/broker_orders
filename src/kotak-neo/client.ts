@@ -19,7 +19,7 @@ export interface AuthenticatedSession {
 
 export interface PlaceNiftyOptionOrderInput {
   tradingSymbol: string;
-  instrumentToken: string;
+  instrumentToken?: string;
   transactionType: "B" | "S";
   quantity: string;
   product: "NRML" | "MIS" | "CNC" | "CO" | "BO" | "MTF";
@@ -181,6 +181,7 @@ export class KotakNeoClient {
     if (input.tag) orderData.ig = input.tag;
     if (input.product === "BO") {
       if (
+        !input.instrumentToken ||
         !input.squareOffType ||
         !input.stopLossType ||
         !input.stopLossValue ||
@@ -188,7 +189,10 @@ export class KotakNeoClient {
         !input.trailingStopLoss ||
         input.trailingSlValue === undefined
       ) {
-        throw new KotakNeoError("Bracket orders require all bracket parameters", 400);
+        throw new KotakNeoError(
+          "Bracket orders require an instrument token and all bracket parameters",
+          400,
+        );
       }
       orderData.tk = input.instrumentToken;
       orderData.sot = input.squareOffType;

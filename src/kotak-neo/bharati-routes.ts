@@ -1,8 +1,6 @@
-import { readFile } from "node:fs/promises";
 import type { FastifyInstance } from "fastify";
 import type { AppConfig, KotakNeoAccountConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
-import { parseNiftyOptionContracts, type NiftyOptionContract } from "../option-chain.js";
 import { KotakNeoError, type AuthenticatedSession, type PlaceNiftyOptionOrderInput } from "./client.js";
 import type { NiftyOptionOrderBody } from "./routes.js";
 
@@ -25,8 +23,11 @@ export interface BharatiKotakNeoRoutesOptions {
   config: AppConfig;
   accountConfig: KotakNeoAccountConfig;
   client?: BharatiKotakNeoRouteClient;
-  optionChainCsvLoader?: () => Promise<string>;
 }
+
+type BharatiOrderBody = Omit<NiftyOptionOrderBody, "expiry"> & {
+  instrumentToken?: string;
+};
 
 export function registerBharatiKotakNeoRoutes(
   api: FastifyInstance,
@@ -34,20 +35,9 @@ export function registerBharatiKotakNeoRoutes(
     config,
     accountConfig,
     client,
-    optionChainCsvLoader = readLocalNseFoMaster,
   }: BharatiKotakNeoRoutesOptions,
 ): void {
   let session: AuthenticatedSession | undefined;
-  let niftyContractsLoad: Promise<NiftyOptionContract[]> | undefined;
-  const getNiftyContracts = (): Promise<NiftyOptionContract[]> => {
-    niftyContractsLoad ??= optionChainCsvLoader()
-      .then(parseNiftyOptionContracts)
-      .catch((error: unknown) => {
-        niftyContractsLoad = undefined;
-        throw error;
-      });
-    return niftyContractsLoad;
-  };
 
   api.get("/api/bharati/kotak-neo/auth/session", async () => ({
     authenticated: Boolean(session),
@@ -111,14 +101,14 @@ export function registerBharatiKotakNeoRoutes(
     return { authenticated: false };
   });
 
-  api.post<{ Body: NiftyOptionOrderBody }>(
+  api.post<{ Body: BharatiOrderBody }>(
     "/api/bharati/kotak-neo/options/nifty/order",
     {
       schema: {
         tags: ["Bharati Kotak Neo Orders"],
         summary: "Place a live NIFTY option order for Bharati",
         description:
-          "Submits a validated live order through Bharati's separate Kotak Neo session. Requires this app's x-api-key header.",
+          "Forwards the supplied trading symbol to Kotak Neo using Bharati's separate session. The caller is responsible for contract validation. Requires this app's x-api-key header.",
         headers: {
           type: "object",
           properties: { "x-api-key": { type: "string" } },
@@ -127,7 +117,6 @@ export function registerBharatiKotakNeoRoutes(
         body: {
           type: "object",
           required: [
-            "expiry",
             "tradingSymbol",
             "transactionType",
             "quantity",
@@ -138,8 +127,8 @@ export function registerBharatiKotakNeoRoutes(
           ],
           additionalProperties: false,
           properties: {
-            expiry: { type: "string", pattern: "^\\d{2}[A-Z]{3}\\d{4}$" },
             tradingSymbol: { type: "string", minLength: 1, maxLength: 64 },
+            instrumentToken: { type: "string", pattern: "^\\d{1,32}$" },
             transactionType: { type: "string", enum: ["B", "S"] },
             quantity: { type: "string", pattern: "^[1-9]\\d{0,7}$" },
             product: { type: "string", enum: ["NRML", "MIS", "CNC", "CO", "BO", "MTF"] },
@@ -213,7 +202,8 @@ export function registerBharatiKotakNeoRoutes(
       }
       if (
         body.product === "BO" &&
-        (!body.squareOffType ||
+        (!body.instrumentToken ||
+          !body.squareOffType ||
           !body.stopLossType ||
           !body.stopLossValue ||
           Number(body.stopLossValue) <= 0 ||
@@ -224,7 +214,8 @@ export function registerBharatiKotakNeoRoutes(
           (body.trailingStopLoss === "Y" && Number(body.trailingSlValue) <= 0))
       ) {
         return reply.code(400).send({
-          error: "Bracket orders require positive square-off and stop-loss values and trailing settings",
+          error:
+            "Bracket orders require an instrument token, positive square-off and stop-loss values, and trailing settings",
         });
       }
       const invalidStopLimitPrice =
@@ -246,34 +237,10 @@ export function registerBharatiKotakNeoRoutes(
 
       let brokerRequestStarted = false;
       try {
-        const contract = (await getNiftyContracts()).find(
-          ({ expiry, tradingSymbol }) =>
-            expiry === body.expiry && tradingSymbol === body.tradingSymbol,
-        );
-        if (!contract) {
-          return reply.code(400).send({
-            error: "NIFTY option contract was not found for the selected expiry",
-          });
-        }
-        const quantity = Number(body.quantity);
-        const lotSize = Number(contract.lotSize);
-        if (!Number.isSafeInteger(lotSize) || lotSize < 1 || quantity % lotSize !== 0) {
-          return reply.code(400).send({
-            error: "Order quantity must be a whole number of lots for this contract",
-          });
-        }
-        const expiryDate = Date.parse(
-          `${body.expiry.slice(0, 2)} ${body.expiry.slice(2, 5)} ${body.expiry.slice(5)} UTC`,
-        );
-        const today = Date.parse(`${new Date().toISOString().slice(0, 10)} UTC`);
-        if (!Number.isFinite(expiryDate) || expiryDate < today) {
-          return reply.code(400).send({ error: "Cannot place an order for an expired contract" });
-        }
-
         brokerRequestStarted = true;
         return await client.placeNiftyOptionOrder(session, {
-          tradingSymbol: contract.tradingSymbol,
-          instrumentToken: contract.instrumentToken,
+          tradingSymbol: body.tradingSymbol,
+          ...(body.instrumentToken ? { instrumentToken: body.instrumentToken } : {}),
           transactionType: body.transactionType,
           quantity: body.quantity,
           product: body.product,
@@ -316,14 +283,6 @@ export function registerBharatiKotakNeoRoutes(
       }
     },
   );
-}
-
-async function readLocalNseFoMaster(): Promise<string> {
-  try {
-    return await readFile(new URL("../../src/nse_fo.csv", import.meta.url), "utf8");
-  } catch {
-    throw new KotakNeoError("Local NSE F&O Scrip Master file could not be read", 503);
-  }
 }
 
 function authenticationErrorStatus(error: unknown): 401 | 429 | 502 | 503 | 504 {
