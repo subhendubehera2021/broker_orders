@@ -320,7 +320,7 @@ export function registerBharatiKotakNeoRoutes(
 
 async function readLocalNseFoMaster(): Promise<string> {
   try {
-    return await readFile(new URL("../nse_fo.csv", import.meta.url), "utf8");
+    return await readFile(new URL("../../src/nse_fo.csv", import.meta.url), "utf8");
   } catch {
     throw new KotakNeoError("Local NSE F&O Scrip Master file could not be read", 503);
   }

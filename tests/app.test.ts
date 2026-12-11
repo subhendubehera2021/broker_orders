@@ -430,6 +430,54 @@ describe("app routes", () => {
     );
   });
 
+  it("loads the local Scrip Master for Bharati orders when no loader is injected", async () => {
+    const app = buildApp({
+      config: {
+        ...config,
+        bharatiKotakNeo: {
+          consumerKey: "bharati-consumer",
+          mobileNumber: "+911111111111",
+          ucc: "BHARATI",
+          mpin: "123456",
+          financialKey: "bharati-financial",
+        },
+      },
+      bharatiKotakNeoClient: {
+        async login() {
+          return authenticatedSession;
+        },
+        async placeNiftyOptionOrder() {
+          assert.fail("An unlisted contract must not be sent to Kotak Neo");
+        },
+      },
+    });
+    apps.push(app);
+
+    await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/auth/login",
+      payload: { totp: "123456" },
+    });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/options/nifty/order",
+      headers: { "x-api-key": config.apiKey },
+      payload: {
+        expiry: "30JAN2030",
+        tradingSymbol: "NOT_A_REAL_CONTRACT",
+        transactionType: "B",
+        quantity: "25",
+        product: "MIS",
+        orderType: "L",
+        price: "100",
+        validity: "DAY",
+      },
+    });
+
+    assert.equal(response.statusCode, 400);
+    assert.match(response.json().error, /contract was not found/);
+  });
+
   it("documents and completes Paytm Money login without exposing broker tokens", async () => {
     let loginState: string | undefined;
     let usedAccessToken: string | undefined;
