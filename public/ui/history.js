@@ -543,4 +543,13 @@ historyAnalysisForm.addEventListener("submit", updateHistoryAnalysis);
 historyAnalysisClose.addEventListener("click", () => historyAnalysisModal.close());
 historyAnalysisCancel.addEventListener("click", () => historyAnalysisModal.close());
 historyLock.addEventListener("click", () => lockHistoryActions());
+
+if (!historyPivotTimeFilter.value) {
+  const today = new Date();
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+  historyPivotTimeFilter.value = `${year}-${month}-${day}`;
+}
+
 loadHistory();
