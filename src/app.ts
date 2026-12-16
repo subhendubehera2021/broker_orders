@@ -28,6 +28,12 @@ import {
   type DeltaExchangeProdRouteClient,
 } from "./delta-exchange-prod/routes.js";
 import { renderLoginPage } from "./login-page.js";
+import { FyersClient } from "./fyers/client.js";
+import { renderFyersPage } from "./fyers/login-page.js";
+import {
+  registerFyersRoutes,
+  type FyersRouteClient,
+} from "./fyers/routes.js";
 import {
   RUNTIME_STATUS_APIS,
   renderRuntimeStatusPage,
@@ -40,6 +46,7 @@ interface AppOptions {
   paytmMoneyClient?: PaytmMoneyRouteClient;
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
+  fyersClient?: FyersRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
 }
@@ -51,6 +58,7 @@ export function buildApp({
   paytmMoneyClient,
   deltaExchangeDemoClient,
   deltaExchangeProdClient,
+  fyersClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
 }: AppOptions): FastifyInstance {
@@ -119,6 +127,9 @@ export function buildApp({
     deltaExchangeProdClient ??
     (config.deltaProd ? new DeltaExchangeProdClient(config.deltaProd) : undefined);
 
+  const configuredFyersClient =
+    fyersClient ?? (config.fyers ? new FyersClient(config.fyers) : undefined);
+
   app.get("/", async (_request, reply) => {
     return reply
       .header("Cache-Control", "no-store")
@@ -145,6 +156,14 @@ export function buildApp({
       .header("Cache-Control", "no-store")
       .type("text/html; charset=utf-8")
       .send(renderRuntimeStatusPage());
+  });
+
+  app.get("/fyers", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .type("text/html; charset=utf-8")
+      .send(renderFyersPage());
   });
 
   app.register(async (api) => {
@@ -219,6 +238,10 @@ export function buildApp({
       });
     }
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });
+    registerFyersRoutes(api, {
+      ...(config.fyers ? { config: config.fyers } : {}),
+      ...(configuredFyersClient ? { client: configuredFyersClient } : {}),
+    });
     registerDeltaExchangeDemoRoutes(api, { config, client: deltaDemoClient });
     registerDeltaExchangeProdRoutes(api, { config, client: deltaProdClient });
   });

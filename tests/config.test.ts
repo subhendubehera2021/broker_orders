@@ -252,6 +252,37 @@ describe("loadConfig", () => {
     );
   });
 
+  it("loads Fyers OAuth credentials only when all required values are configured", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      FYERS_APP_ID: "fyers-app-id",
+      FYERS_SECRET_KEY: "fyers-secret",
+      FYERS_REDIRECT_URI: "https://example.test/api/fyers/auth/callback",
+    });
+
+    assert.deepEqual(config.fyers, {
+      appId: "fyers-app-id",
+      secretKey: "fyers-secret",
+      redirectUri: "https://example.test/api/fyers/auth/callback",
+      requestTimeoutMs: 10000,
+    });
+    assert.equal(loadConfig(validEnvironment).fyers, undefined);
+    assert.throws(
+      () => loadConfig({ ...validEnvironment, FYERS_APP_ID: "fyers-app-id" }),
+      /FYERS_APP_ID, FYERS_SECRET_KEY, and FYERS_REDIRECT_URI must be configured together/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          FYERS_APP_ID: "fyers-app-id",
+          FYERS_SECRET_KEY: "fyers-secret",
+          FYERS_REDIRECT_URI: "http://example.test/callback",
+        }),
+      /FYERS_REDIRECT_URI must be a valid HTTPS URL/,
+    );
+  });
+
   it("allows startup without optional order-book settings", () => {
     const {
       KOTAK_NEO_ORDER_BOOK_PATH: _orderBookPath,

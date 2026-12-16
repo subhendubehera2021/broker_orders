@@ -176,6 +176,9 @@ describe("app routes", () => {
     });
     assert.ok(openapi.paths["/api/paytm-money/auth/login"]);
     assert.ok(openapi.paths["/api/paytm-money/auth/callback"]);
+    assert.ok(openapi.paths["/api/fyers/auth/login"]);
+    assert.ok(openapi.paths["/api/fyers/auth/callback"]);
+    assert.ok(openapi.paths["/api/fyers/auth/session"]);
     assert.ok(openapi.paths["/api/paytm-money/user-details"]);
     assert.ok(openapi.paths["/api/paytm-money/orders"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular"]);

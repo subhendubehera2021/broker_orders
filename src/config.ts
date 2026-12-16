@@ -47,6 +47,12 @@ export interface AppConfig {
     apiSecretKey: string;
     requestTimeoutMs: number;
   };
+  fyers?: {
+    appId: string;
+    secretKey: string;
+    redirectUri: string;
+    requestTimeoutMs: number;
+  };
 }
 
 export interface KotakNeoAccountConfig {
@@ -156,6 +162,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (Boolean(deltaProdApiKey) !== Boolean(deltaProdApiSecret)) {
     throw new Error("DELTA_PROD_API_KEY and DELTA_PROD_API_SECRET must be configured together");
   }
+  const fyersAppId = env.FYERS_APP_ID?.trim() || undefined;
+  const fyersSecretKey = env.FYERS_SECRET_KEY?.trim() || undefined;
+  const fyersRedirectUri = env.FYERS_REDIRECT_URI?.trim() || undefined;
+  const fyersConfigSupplied = [fyersAppId, fyersSecretKey, fyersRedirectUri].some(Boolean);
+  if (fyersConfigSupplied && !(fyersAppId && fyersSecretKey && fyersRedirectUri)) {
+    throw new Error(
+      "FYERS_APP_ID, FYERS_SECRET_KEY, and FYERS_REDIRECT_URI must be configured together",
+    );
+  }
+  if (fyersRedirectUri) {
+    let parsedRedirectUri: URL;
+    try {
+      parsedRedirectUri = new URL(fyersRedirectUri);
+    } catch {
+      throw new Error("FYERS_REDIRECT_URI must be a valid HTTPS URL");
+    }
+    if (
+      parsedRedirectUri.protocol !== "https:" ||
+      parsedRedirectUri.username ||
+      parsedRedirectUri.password ||
+      parsedRedirectUri.hash
+    ) {
+      throw new Error(
+        "FYERS_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
+      );
+    }
+  }
 
   return {
     host: requiredValue(env.HOST, "HOST"),
@@ -216,6 +249,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           paytmMoney: {
             apiKey: paytmMoneyApiKey,
             apiSecretKey: paytmMoneyApiSecretKey,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
+    ...(fyersAppId && fyersSecretKey && fyersRedirectUri
+      ? {
+          fyers: {
+            appId: fyersAppId,
+            secretKey: fyersSecretKey,
+            redirectUri: fyersRedirectUri,
             requestTimeoutMs,
           },
         }

@@ -268,6 +268,8 @@ const loginPageTemplate = `<!doctype html>
       <footer>
         <span>For your personal __ACCOUNT_NAME__ account</span>
         <span>
+          <a href="/fyers">Fyers login</a>
+          &nbsp;·&nbsp;
           <a href="/runtime-status">Runtime status</a>
           &nbsp;·&nbsp;
           <a href="/docs/">API documentation</a>

@@ -1,6 +1,6 @@
 # Broker Orders API
 
-A Node.js, TypeScript, and Fastify service with separate Kotak Neo, Paytm
+A Node.js, TypeScript, and Fastify service with separate Kotak Neo, Fyers, Paytm
 Money, Delta Exchange Demo, and Delta Exchange production broker modules. Kotak Neo provides
 authentication, NIFTY option market data, margin estimates, and validated live
 NIFTY option orders.
@@ -48,9 +48,17 @@ for interactive Swagger UI. The generated OpenAPI document is available at
 `src/openapi.ts`; route schemas remain alongside their handlers and are combined
 into the generated document.
 
-The login screen is available at [http://127.0.0.1:3000/](http://127.0.0.1:3000/).
+The Kotak Neo login screen is available at [http://127.0.0.1:3000/](http://127.0.0.1:3000/).
 It pre-fills the mobile number and UCC from local server settings. The MPIN
 stays server-side; only the current TOTP is submitted by the browser.
+
+For Fyers OAuth, configure `FYERS_APP_ID`, `FYERS_SECRET_KEY`, and
+`FYERS_REDIRECT_URI` in `.env`, then register that exact HTTPS redirect URI in
+the Fyers developer console. Open `/fyers` to sign in. The authorization code
+is exchanged on the server; the access token is shown in the browser that
+completed login and can be copied there. It is held in memory and cleared when
+that browser session is disconnected or the service restarts. Open `/fyers`
+using the same public HTTPS host configured in the callback URL.
 
 To add the separate Bharati Kotak Neo account, set all five
 `BHARATI_KOTAK_NEO_*` credentials in `.env` (consumer key, mobile number, UCC,
@@ -95,6 +103,15 @@ example, `/api/auth/login` is also available as
   server-side mobile number, UCC, and MPIN to complete authentication.
 - `GET /api/auth/session` — check whether this process has an authenticated
   session. Broker tokens are never returned.
+- `GET /fyers` — start Fyers OAuth and display the resulting access token in the
+  browser session that completed login.
+- `GET /api/fyers/auth/login` — create a short-lived Fyers authorization URL
+  and OAuth state.
+- `GET /api/fyers/auth/callback` — validate the OAuth state and exchange the
+  Fyers authorization code for an access token.
+- `GET /api/fyers/auth/session` — return the access token to the browser
+  session established by the Fyers callback.
+- `POST /api/fyers/auth/logout` — clear that browser's in-memory Fyers token.
 - `GET /api/market/nifty/stream` — stream live NIFTY 50 index prices from the
   Kotak Neo market-data feed, relayed as Server-Sent Events. Broker WebSocket
   streams are currently disabled, so live prices are unavailable.
