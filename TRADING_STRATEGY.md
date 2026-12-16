@@ -1,45 +1,63 @@
-# BTCUSD Paper-Trading Strategy
+# BTCUSD Liquidity Breakout Backtest
 
-This document describes the active BTCUSD paper-trading rules implemented by the Worker. Paper positions are simulated. When the paper engine is enabled and demo order credentials are configured, active entry levels can also be submitted to the demo exchange; exchange fills and exits are not reconciled with the simulated positions.
+The dashboard evaluates long and short paper strategies using BTCUSD candle history from Delta Exchange. Swing interval is selectable between 5 and 15 minutes (default 15); pivot length is user-selectable from 1 to 50 (default 14). Strategy names include both selected values (`long_{interval}m{pivot}_1m_clow` and `short_{interval}m{pivot}_1m_clow`).
 
-## Active setups
-
-| Setup | Candle interval | Pivot lookback | Level refresh | Initial stop | Break-even | Trailing stop |
+| Default strategy | Swing timeframe | Default pivot lookback | Entry timeframe | Initial stop | Take profit |
 | --- | --- | --- | --- | --- | --- |
-| 15m/14 | 15 minutes | 14 | Every 15 minutes | Trigger candle low (long) / high (short) | Move stop to entry after +0.50% favorable movement | Starts at +0.90%; trails the best price by 0.50% |
-| 1m/14 | 1 minute | 14 | Every minute | Entry candle low/high, capped at 10% adverse from entry | At +0.15%, long stop to entry +0.05%; short stop to entry -0.05% | Activates at +0.40%; follows completed 1-minute candle lows/highs |
+| `long_15m14_1m_clow` | 15 minutes | 14 candles | 1 minute | Breakout candle low | +0.40% |
+| `short_15m14_1m_clow` | 15 minutes | 14 candles | 1 minute | Breakout candle high | +0.40% |
+| `long_15m14_15m_clow_1to5` | 15 minutes | 14 candles | 1 minute crossing | Breakout 15m candle low | 5× initial risk |
+| `short_15m14_15m_clow_1to5` | 15 minutes | 14 candles | 1 minute crossing | Breakout 15m candle high | 5× initial risk |
 
-## Swing levels and entries
+The separate `/sweep-reversal` page tests `long_15m14_sweep_1m_1to2` and `short_15m14_sweep_1m_1to2`:
 
-The engine analyzes up to the latest 24 hours of completed candles for each setup. It selects the latest unbroken swing high above the current BTCUSD price as a pending long breakout entry, and the latest unbroken swing low below the current price as a pending short breakout entry.
+| Strategy | Signal | Entry | Initial stop | Take profit |
+| --- | --- | --- | --- | --- |
+| `long_15m14_sweep_1m_1to2` | 15m wick below latest confirmed swing low, then close above | Open of first 1m candle after sweep closes | Sweep 15m candle low | 2× initial risk |
+| `short_15m14_sweep_1m_1to2` | 15m wick above latest confirmed swing high, then close below | Open of first 1m candle after sweep closes | Sweep 15m candle high | 2× initial risk |
 
-There is at most one pending long and one pending short entry per setup. When a refreshed swing is no longer the active unbroken level, its pending order is canceled. A swing level can be used only once; a filled level is not re-armed after its position closes.
+The `/bos-retest` page tests `long_5m14_bos_retest_1m_trailing` and `short_5m14_bos_retest_1m_trailing`:
 
-Entries fill at the swing level when a live trade-price update crosses it:
+| Strategy | BOS | Retest and confirmation | Initial stop | Exit model |
+| --- | --- | --- | --- | --- |
+| `long_5m14_bos_retest_1m_trailing` | 5m close above latest confirmed swing high | Within 20 following 5m candles, touch the level and close above; next 5m candle confirms above | Retest 5m candle low | No fixed target; trail newly confirmed 5m swing lows after +1R |
+| `short_5m14_bos_retest_1m_trailing` | 5m close below latest confirmed swing low | Within 20 following 5m candles, touch the level and close below; next 5m candle confirms below | Retest 5m candle high | No fixed target; trail newly confirmed 5m swing highs after +1R |
 
-- **Long:** price crosses upward through the swing high.
-- **Short:** price crosses downward through the swing low.
+## Signal timing
 
-For 15m/14 entries, the initial protective stop is based on the trigger candle at the time of the fill: its low for a long or its high for a short. If that candle extreme is not on the protective side of the entry, the entry is rejected. For new 1m/14 entries, use the low of the 1-minute entry candle for a long or its high for a short, but cap the maximum adverse distance at 10% of entry. For a long, the stop is the higher of the candle low and entry × 0.90; for a short, it is the lower of the candle high and entry × 1.10. If the candle extreme is not on the protective side of entry, use the 10% cap.
+A swing level is available only after the selected number of candles to its right have closed. The backtest enters on the first 1-minute candle that crosses an eligible level after confirmation:
 
-## Position management and exits
+- Long: the previous 1-minute close is at or below a swing high and the current candle reaches or exceeds it.
+- Short: the previous 1-minute close is at or above a swing low and the current candle reaches or falls below it.
+- If the breakout candle opens beyond the level, the simulated fill is at its open; otherwise it is at the swing level.
+- Each swing level can trigger at most one trade. A signal is skipped if its breakout candle extreme does not produce a stop on the protective side of entry.
 
-The engine manages each open position independently using live BTCUSD trade updates. It tracks the most favorable price reached since entry and never loosens a stop.
+The indicator and strategy use swing levels from the selected interval plus 24 hours of prior candles for context. Pivot confirmation timing uses the selected interval (5 or 15 minutes); entry detection remains on 1-minute candles.
+Only the most recently confirmed swing high and most recently confirmed swing low are valid. A newer confirmed high invalidates the previous high; a newer confirmed low invalidates the previous low.
 
-- **15m/14:** At +0.50% favorable movement, the stop moves to the entry price. At +0.90%, trailing begins, maintaining a 0.50% distance from the best price.
-- **1m/14 positions:** The initial stop uses the entry candle's low/high, capped at 10% adverse movement from entry. At +0.15% best favorable movement, the stop moves to entry +0.05% for longs or entry -0.05% for shorts. The 0.05% offset is intended to account for the entry fee; actual fees are not calculated in displayed P&L.
-- **1m/14 positions:** Once favorable movement reaches +0.40%, candle trailing activates. After each completed 1-minute candle at or after activation, a long stop may move up to that candle's low; a short stop may move down to that candle's high. The stop only tightens: a lower long-candle low or a higher short-candle high leaves the existing stop unchanged.
-- **Existing 1m/14 positions** are managed using these thresholds too. Legacy 1m/7 positions retain their prior trailing behavior until they close.
-- **Exit:** A long closes when price reaches or falls below its stop; a short closes when price reaches or rises above its stop. The full position closes at the stop price. There is no fixed profit target.
+The additional fixed 15m/14 1:5 strategy enters at the first 1-minute crossing of a confirmed 15-minute swing level. The stop uses the low (long) or high (short) of the 15-minute candle containing the breakout, and the target is five times the entry-to-stop distance from entry. Since the breakout candle's final extreme is unknown until it closes, both stop and target become active at the next 15-minute boundary. From then on, stop and target touches are checked against every 1-minute candle; price action earlier in the breakout candle is not used to trigger either exit.
 
-Both setups may have positions open at the same time.
+## Exits and OHLC assumptions
 
-## Simulated size and P&L
+Every buy fill is adjusted up by 4 price points and every sell fill down by 4 price points. This applies to entries, stop exits, target exits, and end-of-range marks. Take profit remains exactly 0.40% from the slipped entry fill; its market trigger is shifted by 4 points to account for exit slippage. The stop trigger is the low of the long breakout candle or high of the short breakout candle. On later candles, the first observed stop or target closes the trade. If both are touched in the same candle, the stop is assumed to occur first. If neither is touched before the requested history ends, the trade is reported open and marked to the final candle close.
 
-Each signal uses **0.118 BTC**, equivalent to **118 contracts** at 0.001 BTC per contract, with **200× simulated leverage**. Estimated margin is calculated as entry price × position size ÷ leverage. Displayed gross P&L does not include fees, funding, or slippage.
+The stop check is not applied on the breakout candle: OHLC data cannot determine whether that candle’s low/high occurred before or after the breakout entry. The 0.40% target can be recorded on the breakout candle if its favorable extreme reaches the target.
+The table’s initial SL percentage is the absolute distance from entry fill to the initial stop, expressed as a negative percentage of entry. It does not include exit slippage or fees.
+Target percentage is the target distance from entry fill, before fees.
 
-## Runtime and persistence notes
+The optional 1R breakeven variant moves the stop to the slipped entry fill after price reaches a favorable distance equal to the initial entry-to-stop risk. For the selected-interval setup it keeps the +0.40% target; for the fixed 15m/14 setup it keeps the 5R target. The adjusted stop becomes active from the following candle; if the 1R level is reached on a candle that also hits the target, the target exit is used. Because stop fills still include adverse slippage and buy fills include the fee, a breakeven stop can produce a small net loss. The trade table shows both the initial stop and active stop.
 
-The paper engine runs server-side in the Durable Object. Live LTP and the in-progress candle/position state are processed in memory; order fills, exits, and engine events are saved to SQLite. Candle snapshots are flushed periodically, and changed best-price/stop snapshots are persisted periodically rather than on every tick. If the Durable Object restarts, recent in-memory candle changes and up to 60 seconds of best-price/trailing-stop changes may be lost.
+The dashboard defaults to 0.118 BTC, with editable quantity. Net USD profit uses the slipped entry/exit fills and deducts a 0.05% fee on buy fills only. For open shorts, estimated unrealized profit includes the fee on a hypothetical buy-to-close. Open positions show estimated unrealized net profit at the last candle. Funding and capital sizing are excluded; the sum of trade returns is non-compounded and does not model overlapping capital.
+The trade table’s maximum favorable percentage uses the best slippage-adjusted exit price observed from entry until the original stop is touched, including after a target has closed the simulated position. If a candle touches the stop, its favorable extreme is excluded under the stop-first assumption. If the stop is never touched in the selected history, it is tracked through the last candle.
 
-After the strategy changed from 1m/7 to 1m/14, pending 1m/7 entries were canceled. Any already-open 1m/7 positions continue to be managed using their existing stop rules until they close.
+## Sweep reversal exits
+
+The sweep reversal page uses the most recently confirmed 15m pivot-14 level on each side. Each active level can trigger one reversal. Entry occurs only after the sweep candle closes, at the open of the first following 1m candle; the sweep candle itself cannot trigger an exit. Stop and 2R target touches are then checked with 1m OHLC, counting the stop first if both are reached in one candle.
+
+The optional 1R breakeven simulation moves the stop to entry after price reaches +1R and activates that stop on the following 1m candle. Trades use the same 4-point adverse slippage and 0.05% fee on buy fills as the breakout backtest; quantity and date range are configurable, with the same 365-day cap. The page is available at `/sweep-reversal`.
+
+## BOS-and-retest exits
+
+The BOS-and-retest strategy only considers a close through the latest confirmed 5m pivot-14 swing level. Its optional volume filter requires the BOS candle volume to be at least 1.5 times the average volume of the preceding 20 completed 5m candles. This filter is enabled by default on `/bos-retest`; switching it off shows the unfiltered baseline, and trade rows report relative BOS volume. It waits up to 20 subsequent 5m candles for price to touch the level and close back on the breakout side. A close back through the level cancels the setup. The next 5m candle after the retest must also close on the breakout side without touching the retest stop. Entry is at the first 1m open after that 5m confirmation closes. The 5m retest candle low (long) or high (short) sets the initial stop.
+
+There is no fixed take-profit. After price reaches +1R, the optional breakeven variant moves the stop to entry from the next 1m candle. Once +1R has been reached, each newly confirmed 5m swing low for a long or swing high for a short can tighten the stop; the stop never loosens. These stop levels are only available after their pivot-confirmation candles close. The trade stays open until a stop is touched or the selected history ends, allowing a dynamic runner but also exposing open profit to giveback. The dedicated page is `/bos-retest`. This simulated setup is an experiment and does not imply profitability.
