@@ -63,6 +63,7 @@ export function validateLiquiditySwingHistoryQuery(request, response, next) {
     maximum: 1000,
   });
   const resolution = request.query.resolution;
+  const optionExchange = request.query.optionExchange;
   const optionType = request.query.optionType;
   const status = request.query.status;
   const traded = request.query.traded;
@@ -89,6 +90,9 @@ export function validateLiquiditySwingHistoryQuery(request, response, next) {
     (typeof resolution !== "string" || !FYERS_HISTORICAL_RESOLUTIONS.has(resolution))
   ) {
     details.resolution = "Use a valid resolution.";
+  }
+  if (optionExchange !== undefined && !["MCX", "NSE"].includes(optionExchange)) {
+    details.optionExchange = "Use MCX or NSE.";
   }
   if (optionType !== undefined && !["CE", "PE"].includes(optionType)) {
     details.optionType = "Use CE or PE.";
@@ -129,6 +133,7 @@ export function validateLiquiditySwingHistoryQuery(request, response, next) {
     offset,
     includeDeleted: includeDeleted === "1",
     ...(resolution ? { resolution } : {}),
+    ...(optionExchange ? { optionExchange } : {}),
     ...(optionType ? { optionType } : {}),
     ...(lookback ? { lookback } : {}),
     ...(status ? { status } : {}),

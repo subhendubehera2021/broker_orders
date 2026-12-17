@@ -3,6 +3,7 @@ const historyEmpty = document.querySelector("#history-empty");
 const historyTableWrap = document.querySelector("#history-table-wrap");
 const historyTableBody = document.querySelector("#history-table-body");
 const historyPivotTimeFilter = document.querySelector("#history-filter-pivot-time");
+const historyExchangeFilter = document.querySelector("#history-filter-exchange");
 const historyResolutionFilter = document.querySelector("#history-filter-resolution");
 const historyResolutionQuickFilters = [
   ...document.querySelectorAll("[data-history-resolution]"),
@@ -265,6 +266,7 @@ async function loadHistory() {
   });
   const filters = {
     resolution: getSelectedResolution(),
+    optionExchange: historyExchangeFilter.value,
     optionType: getSelectedType(),
     lookback: getSelectedLookback(),
     status: getSelectedStatus(),
@@ -451,6 +453,7 @@ async function updateHistoryAnalysis(event) {
 }
 
 historyPivotTimeFilter.addEventListener("input", resetPageAndLoadHistory);
+historyExchangeFilter.addEventListener("change", resetPageAndLoadHistory);
 for (const button of historyResolutionQuickFilters) {
   button.addEventListener("click", () => {
     historyResolutionFilter.value = "";

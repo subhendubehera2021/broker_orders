@@ -515,6 +515,10 @@ function buildHistoryFilters(options) {
     conditions.push("resolution = ?");
     args.push(options.resolution);
   }
+  if (options.optionExchange) {
+    conditions.push("upper(option_symbol) LIKE ?");
+    args.push(`${options.optionExchange}:%`);
+  }
   if (options.optionType) {
     conditions.push("option_type = ?");
     args.push(options.optionType);

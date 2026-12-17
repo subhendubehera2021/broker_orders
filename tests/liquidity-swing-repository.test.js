@@ -182,7 +182,7 @@ test("stores manually updated swing analysis fields", async () => {
 test("filters and paginates history rows in the database", async () => {
   const client = createClient({ url: "file::memory:" });
   const records = [
-    { type: "CE", resolution: "1", lookback: 5, status: "tracking", pivotTime: "2026-04-01T10:00:00+05:30" },
+    { type: "CE", exchange: "MCX", resolution: "1", lookback: 5, status: "tracking", pivotTime: "2026-04-01T10:00:00+05:30" },
     { type: "PE", resolution: "3", lookback: 7, status: "broken", pivotTime: "2026-04-01T12:00:00+05:30" },
     { type: "CE", resolution: "5", lookback: 14, status: "qualified", pivotTime: "2026-04-02T00:30:00Z" },
   ];
@@ -191,7 +191,7 @@ test("filters and paginates history rows in the database", async () => {
     await saveChangedLiquiditySwings({
       contracts: records.map((record, index) => ({
         option_type: record.type,
-        symbol: `NSE:SERVER-FILTER-${record.status.toUpperCase()}`,
+        symbol: `${record.exchange ?? "NSE"}:SERVER-FILTER-${record.status.toUpperCase()}`,
         liquiditySwings: {
           fromDate: "2026-04-01",
           toDate: "2026-04-02",
@@ -221,6 +221,16 @@ test("filters and paginates history rows in the database", async () => {
     }, { client });
     assert.equal((await getLiquiditySwingHistory({ client, traded: true })).total, 1);
     assert.equal((await getLiquiditySwingHistory({ client, traded: false })).total, 2);
+    const mcxRows = await getLiquiditySwingHistory({
+      client,
+      optionExchange: "MCX",
+    });
+    assert.equal(mcxRows.total, 1);
+    assert.equal(mcxRows.rows[0].option_symbol, "MCX:SERVER-FILTER-TRACKING");
+    assert.equal(
+      (await getLiquiditySwingHistory({ client, optionExchange: "NSE" })).total,
+      2,
+    );
 
     const firstPage = await getLiquiditySwingHistory({
       client,

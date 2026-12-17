@@ -52,6 +52,7 @@ test("validates server-side history filters", () => {
     offset: "50",
     includeDeleted: "1",
     resolution: "3",
+    optionExchange: "MCX",
     optionType: "CE",
     lookback: "7",
     status: "qualified",
@@ -66,6 +67,7 @@ test("validates server-side history filters", () => {
     offset: 50,
     includeDeleted: true,
     resolution: "3",
+    optionExchange: "MCX",
     optionType: "CE",
     lookback: 7,
     status: "qualified",
@@ -77,6 +79,7 @@ test("validates server-side history filters", () => {
 
   const invalid = runValidation({
     resolution: "unsupported",
+    optionExchange: "BSE",
     optionType: "XX",
     lookback: "0",
     status: "unknown",
@@ -87,6 +90,7 @@ test("validates server-side history filters", () => {
   assert.equal(invalid.continued, false);
   assert.deepEqual(Object.keys(invalid.response.body.details).sort(), [
     "lookback",
+    "optionExchange",
     "optionType",
     "pivotTime",
     "resolution",

@@ -64,7 +64,7 @@ The Delta liquidity-swing helper is adapted from LuxAlgo Liquidity Swings and re
 
 Previous `/api/market-data/*`, `/api/liquidity-swings`, and `/api/health` paths remain available as compatibility aliases.
 
-The history UI filters and paginates on the server. Filters include pivot-time date, resolution, option type, lookback, swing status, and traded status. The API also supports free-text search. It returns 50 active rows by default and allows up to 100 per request; its `total` value reflects the active filters. Add `includeDeleted=1` to also list deleted rows. Editing analysis or changing a row's deletion status requires the configured `MASTER_API_KEY` or `MASTER_PASSCODE` in the `x-apikey` header.
+The history UI filters and paginates on the server. Filters include pivot-time date, option exchange (`optionExchange=MCX|NSE`), resolution, option type, lookback, swing status, and traded status. The API also supports free-text search. It returns 50 active rows by default and allows up to 100 per request; its `total` value reflects the active filters. Add `includeDeleted=1` to also list deleted rows. Editing analysis or changing a row's deletion status requires the configured `MASTER_API_KEY` or `MASTER_PASSCODE` in the `x-apikey` header.
 
 History records are soft-deleted by setting `is_deleted` to `1`; existing records default to `0`. For example:
 
