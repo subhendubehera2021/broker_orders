@@ -61,6 +61,7 @@ export interface KotakNeoAccountConfig {
   ucc: string;
   mpin: string;
   financialKey: string;
+  orderBookPath?: string;
   placeOrderPath?: string;
   orderSource?: string;
 }
@@ -275,16 +276,18 @@ function loadBharatiKotakNeoConfig(
   const ucc = env[`${prefix}UCC`]?.trim() || undefined;
   const mpin = env[`${prefix}MPIN`]?.trim() || undefined;
   const financialKey = env[`${prefix}FIN_KEY`]?.trim() || undefined;
+  const orderBookPath = env[`${prefix}ORDER_BOOK_PATH`]?.trim() || undefined;
   const placeOrderPath = env[`${prefix}PLACE_ORDER_PATH`]?.trim() || undefined;
   const orderSource = env[`${prefix}ORDER_SOURCE`]?.trim() || undefined;
   const supplied = [consumerKey, mobileNumber, ucc, mpin, financialKey].some(Boolean);
   if (!supplied) {
-    if (placeOrderPath || orderSource) {
+    if (orderBookPath || placeOrderPath || orderSource) {
       throw new Error("Bharati Kotak Neo credentials are required to configure order overrides");
     }
     return undefined;
   }
 
+  if (orderBookPath) validateRelativePath(orderBookPath, `${prefix}ORDER_BOOK_PATH`);
   if (placeOrderPath) validateRelativePath(placeOrderPath, `${prefix}PLACE_ORDER_PATH`);
 
   return {
@@ -293,6 +296,7 @@ function loadBharatiKotakNeoConfig(
     ucc: requiredValue(ucc, `${prefix}UCC`),
     mpin: requiredValue(mpin, `${prefix}MPIN`),
     financialKey: requiredValue(financialKey, `${prefix}FIN_KEY`),
+    ...(orderBookPath ? { orderBookPath } : {}),
     ...(placeOrderPath ? { placeOrderPath } : {}),
     ...(orderSource ? { orderSource } : {}),
   };

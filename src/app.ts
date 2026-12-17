@@ -28,6 +28,7 @@ import {
   type DeltaExchangeProdRouteClient,
 } from "./delta-exchange-prod/routes.js";
 import { renderLoginPage } from "./login-page.js";
+import { renderBharatiOrdersPage } from "./kotak-neo/bharati-orders-page.js";
 import { FyersClient } from "./fyers/client.js";
 import { renderFyersPage } from "./fyers/login-page.js";
 import {
@@ -98,6 +99,8 @@ export function buildApp({
             ...config.bharatiKotakNeo,
             consumerKey: config.bharatiKotakNeo.consumerKey,
             financialKey: config.bharatiKotakNeo.financialKey,
+            orderBookPath:
+              config.bharatiKotakNeo.orderBookPath ?? config.kotakNeo.orderBookPath,
             placeOrderPath:
               config.bharatiKotakNeo.placeOrderPath ?? config.kotakNeo.placeOrderPath,
             orderSource: config.bharatiKotakNeo.orderSource ?? config.kotakNeo.orderSource,
@@ -146,8 +149,16 @@ export function buildApp({
           renderLoginPage(config.bharatiKotakNeo!, {
             accountName: "Bharati · Kotak Neo",
             apiBasePath: "/api/bharati/kotak-neo",
+            orderHistoryHref: "/bharati/orders",
           }),
         );
+    });
+    app.get("/bharati/orders", async (_request, reply) => {
+      return reply
+        .header("Cache-Control", "no-store")
+        .header("Referrer-Policy", "no-referrer")
+        .type("text/html; charset=utf-8")
+        .send(renderBharatiOrdersPage());
     });
   }
 

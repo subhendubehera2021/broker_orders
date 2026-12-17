@@ -27,6 +27,7 @@ const config: AppConfig = {
     totpValidatePath: "test/validate",
     scripMasterPath: "script-details/1.0/masterscrip/file-paths",
     marginPath: "quick/user/check-margin",
+    orderBookPath: "quick/user/orders",
     placeOrderPath: "quick/order/rule/ms/place",
     cancelOrderPath: "quick/order/cancel",
     historicalDataPath: "market-data/1.0/historical/details",
@@ -347,6 +348,19 @@ describe("app routes", () => {
           loginInput = input;
           return bharatiSession;
         },
+        async getOrderBook(session) {
+          assert.deepEqual(session, bharatiSession);
+          return {
+            stat: "Ok",
+            data: [
+              {
+                nOrdNo: "bharati-order-1",
+                trdSym: "NIFTY26D1525850CE",
+                ordSt: "complete",
+              },
+            ],
+          };
+        },
         async placeNiftyOptionOrder(session, input) {
           orderSession = session;
           orderInput = input;
@@ -363,10 +377,12 @@ describe("app routes", () => {
     assert.match(page.body, /api\/bharati\/kotak-neo/);
     assert.match(page.body, /value="\+911111111111" readonly/);
     assert.match(page.body, /value="BHARATI" readonly/);
+    assert.match(page.body, /href="\/bharati\/orders">View order history/);
     const docs = await app.inject("/docs/json");
     assert.ok(
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post,
     );
+    assert.ok(docs.json().paths["/api/bharati/kotak-neo/orders"].get);
     assert.deepEqual(
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post.security,
       [{ AppApiKey: [] }],
@@ -391,6 +407,19 @@ describe("app routes", () => {
       (await app.inject("/api/auth/session")).json(),
       { authenticated: false, orderReady: false },
     );
+    const ordersWithoutApiKey = await app.inject("/api/bharati/kotak-neo/orders");
+    assert.equal(ordersWithoutApiKey.statusCode, 401);
+    const orderBook = await app.inject({
+      url: "/api/bharati/kotak-neo/orders",
+      headers: { "x-api-key": config.apiKey },
+    });
+    assert.equal(orderBook.statusCode, 200);
+    assert.equal(orderBook.json().data[0].trdSym, "NIFTY26D1525850CE");
+    const ordersPage = await app.inject("/bharati/orders");
+    assert.equal(ordersPage.statusCode, 200);
+    assert.equal(ordersPage.headers["cache-control"], "no-store");
+    assert.match(ordersPage.body, /Order history/);
+    assert.match(ordersPage.body, /\/api\/bharati\/kotak-neo\/orders/);
 
     const body = {
       tradingSymbol: "NIFTY26D1525850CE",

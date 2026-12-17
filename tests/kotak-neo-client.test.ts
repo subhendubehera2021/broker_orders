@@ -193,6 +193,33 @@ describe("KotakNeoClient", () => {
     ]);
   });
 
+  it("retrieves the order book with the authenticated session headers", async () => {
+    let capturedUrl: URL | undefined;
+    let capturedInit: RequestInit | undefined;
+    const orderBook = { stat: "Ok", data: [{ nOrdNo: "order-1", ordSt: "complete" }] };
+    const client = new KotakNeoClient(
+      { ...prodConfig, orderBookPath: "quick/user/orders" },
+      async (input, init) => {
+        capturedUrl = new URL(input.toString());
+        capturedInit = init;
+        return Response.json(orderBook);
+      },
+    );
+
+    const result = await client.getOrderBook({
+      ...testSession,
+      baseUrl: "https://neo-gw.kotaksecurities.com/api/",
+    });
+
+    assert.equal(capturedUrl?.href, "https://neo-gw.kotaksecurities.com/api/quick/user/orders");
+    assert.equal(capturedInit?.method, "GET");
+    const headers = new Headers(capturedInit?.headers);
+    assert.equal(headers.get("auth"), "test-trade-token");
+    assert.equal(headers.get("sid"), "test-sid");
+    assert.equal(headers.get("neo-fin-key"), "test-prod-financial-key");
+    assert.deepEqual(result, orderBook);
+  });
+
   it("submits a live order using the trading session, base URL, and Kotak order fields", async () => {
     let capturedUrl: URL | undefined;
     let capturedInit: RequestInit | undefined;

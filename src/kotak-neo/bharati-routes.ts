@@ -13,6 +13,7 @@ interface BharatiLoginInput {
 
 export interface BharatiKotakNeoRouteClient {
   login(input: BharatiLoginInput): Promise<AuthenticatedSession>;
+  getOrderBook?(session: AuthenticatedSession): Promise<unknown>;
   placeNiftyOptionOrder?(
     session: AuthenticatedSession,
     input: PlaceNiftyOptionOrderInput,
@@ -100,6 +101,72 @@ export function registerBharatiKotakNeoRoutes(
     session = undefined;
     return { authenticated: false };
   });
+
+  api.get(
+    "/api/bharati/kotak-neo/orders",
+    {
+      schema: {
+        tags: ["Bharati Kotak Neo Orders"],
+        summary: "Get Bharati's Kotak Neo order book",
+        description:
+          "Retrieves the order book from the active Bharati Kotak Neo session. Requires this app's x-api-key header.",
+        headers: {
+          type: "object",
+          properties: { "x-api-key": { type: "string" } },
+        },
+        security: [{ AppApiKey: [] }],
+        response: {
+          200: { type: "object", additionalProperties: true },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!session) {
+        return reply.code(401).send({
+          error: "Authenticate the Bharati Kotak Neo account before viewing order history",
+        });
+      }
+      const orderBookPath = accountConfig.orderBookPath ?? config.kotakNeo.orderBookPath;
+      if (!client?.getOrderBook || !orderBookPath) {
+        return reply.code(503).send({
+          error:
+            "Bharati Kotak Neo order book API is not configured; set KOTAK_NEO_ORDER_BOOK_PATH or BHARATI_KOTAK_NEO_ORDER_BOOK_PATH",
+        });
+      }
+
+      try {
+        return await client.getOrderBook(session);
+      } catch (error) {
+        const statusCode = orderRequestStatus(error);
+        request.log.error(
+          {
+            statusCode,
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            ...(error instanceof KotakNeoError ? { errorMessage: error.message } : {}),
+          },
+          "Bharati Kotak Neo order book request failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof KotakNeoError
+              ? error.message
+              : "Bharati Kotak Neo order book could not be retrieved",
+        });
+      }
+    },
+  );
 
   api.post<{ Body: BharatiOrderBody }>(
     "/api/bharati/kotak-neo/options/nifty/order",

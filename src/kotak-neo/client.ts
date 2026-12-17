@@ -244,6 +244,55 @@ export class KotakNeoClient {
     return response;
   }
 
+  async getOrderBook(session: AuthenticatedSession): Promise<unknown> {
+    if (!this.config.orderBookPath) {
+      throw new KotakNeoError(
+        "Kotak Neo order book API is not configured; set KOTAK_NEO_ORDER_BOOK_PATH",
+        503,
+      );
+    }
+
+    const baseUrl = session.baseUrl ?? this.config.apiBaseUrl;
+    const path = new URL(this.config.orderBookPath, ensureTrailingSlash(baseUrl));
+    const response = await this.requestJson(
+      path.toString(),
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          Auth: session.tradeToken,
+          Sid: session.sid,
+          "neo-fin-key": this.config.financialKey,
+        },
+      },
+      baseUrl,
+    );
+    if (
+      isRecord(response) &&
+      typeof response.stat === "string" &&
+      response.stat.toLowerCase() !== "ok"
+    ) {
+      const upstreamCode =
+        typeof response.stCode === "string" || typeof response.stCode === "number"
+          ? String(response.stCode)
+          : undefined;
+      const upstreamMessage = findErrorMessage(response);
+      const sanitizedMessage = upstreamMessage
+        ? sanitizeUpstreamMessage(upstreamMessage)
+        : undefined;
+      const statusCode = upstreamCode === "100008" ? 401 : 400;
+      throw new KotakNeoError(
+        `Kotak Neo rejected the order book request${upstreamCode ? ` (stCode=${upstreamCode})` : ""}${sanitizedMessage ? `: ${sanitizedMessage}` : ""}`,
+        statusCode,
+        upstreamCode,
+        200,
+        sanitizedMessage,
+        response.stat,
+      );
+    }
+    return response;
+  }
+
   async cancelOrder(
     session: AuthenticatedSession,
     input: CancelOrderInput,

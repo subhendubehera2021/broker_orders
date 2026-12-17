@@ -74,6 +74,7 @@ describe("loadConfig", () => {
       BHARATI_KOTAK_NEO_UCC: "BHARATI",
       BHARATI_KOTAK_NEO_MPIN: "123456",
       BHARATI_KOTAK_NEO_FIN_KEY: "bharati-financial",
+      BHARATI_KOTAK_NEO_ORDER_BOOK_PATH: "bharati/user/orders",
       BHARATI_KOTAK_NEO_PLACE_ORDER_PATH: "bharati/order/place",
       BHARATI_KOTAK_NEO_ORDER_SOURCE: "BHARATIAPI",
     });
@@ -84,6 +85,7 @@ describe("loadConfig", () => {
       ucc: "BHARATI",
       mpin: "123456",
       financialKey: "bharati-financial",
+      orderBookPath: "bharati/user/orders",
       placeOrderPath: "bharati/order/place",
       orderSource: "BHARATIAPI",
     });
@@ -110,6 +112,19 @@ describe("loadConfig", () => {
           BHARATI_KOTAK_NEO_PLACE_ORDER_PATH: "/absolute/path",
         }),
       /BHARATI_KOTAK_NEO_PLACE_ORDER_PATH must be a relative path/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          BHARATI_KOTAK_NEO_CONSUMER_KEY: "bharati-consumer",
+          BHARATI_KOTAK_NEO_MOBILE_NUMBER: "+911111111111",
+          BHARATI_KOTAK_NEO_UCC: "BHARATI",
+          BHARATI_KOTAK_NEO_MPIN: "123456",
+          BHARATI_KOTAK_NEO_FIN_KEY: "bharati-financial",
+          BHARATI_KOTAK_NEO_ORDER_BOOK_PATH: "/absolute/path",
+        }),
+      /BHARATI_KOTAK_NEO_ORDER_BOOK_PATH must be a relative path/,
     );
     assert.throws(
       () =>

@@ -65,7 +65,8 @@ To add the separate Bharati Kotak Neo account, set all five
 MPIN, and financial key). This enables the isolated login page at
 `/bharati` and its own in-memory session. Bharati's login does not affect the
 primary Kotak Neo account. The Bharati order API uses the primary Kotak Neo
-order path/source by default; `BHARATI_KOTAK_NEO_PLACE_ORDER_PATH` and
+order book path, order path, and order source by default;
+`BHARATI_KOTAK_NEO_ORDER_BOOK_PATH`, `BHARATI_KOTAK_NEO_PLACE_ORDER_PATH`, and
 `BHARATI_KOTAK_NEO_ORDER_SOURCE` can override them.
 
 ## Endpoints
@@ -147,6 +148,12 @@ example, `/api/auth/login` is also available as
   validate the contract. Requires Bharati's active session and this app's
   `x-api-key`. Bracket orders also require the contract's `instrumentToken`.
 - `POST /api/bharati/kotak-neo/auth/logout` — clear Bharati's local session.
+- `/bharati/orders` — Bharati's order-history UI. Sign in at `/bharati`, then
+  enter the app API key to load/refresh the order book.
+- `GET /api/bharati/kotak-neo/orders` — retrieve the authenticated Bharati
+  Kotak Neo order book. Requires Bharati's active session and this app's
+  `x-api-key` header. Configure `KOTAK_NEO_ORDER_BOOK_PATH` or the Bharati
+  account override.
 - `POST /api/auth/logout` — clear the in-memory session from this process. This
   does not revoke the session with Kotak Neo.
 - `GET /api/paytm-money/auth/login` — get the Paytm Money login URL. The registered

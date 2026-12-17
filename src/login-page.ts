@@ -6,16 +6,27 @@ interface LoginProfile {
 interface LoginPageOptions {
   accountName?: string;
   apiBasePath?: string;
+  orderHistoryHref?: string;
 }
 
 export function renderLoginPage(
   profile: LoginProfile,
-  { accountName = "Kotak Neo", apiBasePath = "/api" }: LoginPageOptions = {},
+  {
+    accountName = "Kotak Neo",
+    apiBasePath = "/api",
+    orderHistoryHref,
+  }: LoginPageOptions = {},
 ): string {
   return loginPageTemplate
     .replace("__MOBILE_NUMBER__", escapeHtml(profile.mobileNumber ?? ""))
     .replace("__UCC__", escapeHtml(profile.ucc ?? ""))
     .replaceAll("__ACCOUNT_NAME__", escapeHtml(accountName))
+    .replace(
+      "__ORDER_HISTORY_LINK__",
+      orderHistoryHref
+        ? `<a class="docs-link" href="${escapeHtml(orderHistoryHref)}">View order history</a>`
+        : "",
+    )
     .replace("__API_BASE_PATH__", JSON.stringify(apiBasePath));
 }
 
@@ -256,6 +267,7 @@ const loginPageTemplate = `<!doctype html>
           <div class="session-panel" id="session-panel" hidden>
             <div class="session-state">__ACCOUNT_NAME__ session active</div>
             <p class="session-copy">Your account is connected and ready for order placement.</p>
+            __ORDER_HISTORY_LINK__
             <a class="docs-link" href="/docs/">Open API Documentation (Swagger)</a>
             <button class="logout" id="logout-button" type="button">Disconnect this session</button>
           </div>
