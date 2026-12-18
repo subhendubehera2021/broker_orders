@@ -429,6 +429,7 @@ describe("app routes", () => {
       orderType: "L",
       price: "100",
       validity: "DAY",
+      amo: "YES",
     };
     const missingApiKey = await app.inject({
       method: "POST",
@@ -450,6 +451,7 @@ describe("app routes", () => {
     assert.equal(orderInput?.tradingSymbol, body.tradingSymbol);
     assert.equal(orderInput?.instrumentToken, undefined);
     assert.equal(orderInput?.quantity, "65");
+    assert.equal(orderInput?.amo, "YES");
     assert.equal(
       (await app.inject("/api/bharati/kotak-neo/auth/session-details")).statusCode,
       404,

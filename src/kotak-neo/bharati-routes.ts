@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { AppConfig, KotakNeoAccountConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
 import { KotakNeoError, type AuthenticatedSession, type PlaceNiftyOptionOrderInput } from "./client.js";
+import { isAfterMarketHours } from "./market-hours.js";
 import type { NiftyOptionOrderBody } from "./routes.js";
 
 interface BharatiLoginInput {
@@ -202,7 +203,11 @@ export function registerBharatiKotakNeoRoutes(
             orderType: { type: "string", enum: ["L", "MKT", "SL", "SL-M"] },
             price: { type: "string", pattern: "^\\d+(\\.\\d{1,4})?$" },
             validity: { type: "string", enum: ["DAY", "IOC"] },
-            amo: { type: "string", enum: ["YES", "NO"] },
+            amo: {
+              type: "string",
+              enum: ["YES", "NO"],
+              description: "Defaults to YES outside Indian market hours, otherwise NO.",
+            },
             disclosedQuantity: { type: "string", pattern: "^\\d{1,8}$" },
             marketProtection: { type: "string", pattern: "^\\d+(\\.\\d{1,2})?$" },
             triggerPrice: { type: "string", pattern: "^\\d+(\\.\\d{1,4})?$" },
@@ -249,6 +254,11 @@ export function registerBharatiKotakNeoRoutes(
       }
 
       const body = request.body;
+      const amo = body.amo ?? (isAfterMarketHours() ? "YES" : "NO");
+      request.log.info(
+        { payload: body, effectiveAmo: amo },
+        "Bharati Kotak Neo order placement request received",
+      );
       const isMarketOrder = body.orderType === "MKT" || body.orderType === "SL-M";
       const isStopOrder = body.orderType === "SL" || body.orderType === "SL-M";
       const isCoverOrder = body.product === "CO";
@@ -314,7 +324,7 @@ export function registerBharatiKotakNeoRoutes(
           orderType: body.orderType,
           price: body.price,
           validity: body.validity,
-          amo: body.amo ?? "NO",
+          amo,
           disclosedQuantity: body.disclosedQuantity ?? "0",
           marketProtection: body.marketProtection ?? "0",
           triggerPrice: body.triggerPrice ?? "0",
