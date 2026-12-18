@@ -315,7 +315,7 @@ export function registerBharatiKotakNeoRoutes(
       let brokerRequestStarted = false;
       try {
         brokerRequestStarted = true;
-        return await client.placeNiftyOptionOrder(session, {
+        const brokerResponse = await client.placeNiftyOptionOrder(session, {
           tradingSymbol: body.tradingSymbol,
           ...(body.instrumentToken ? { instrumentToken: body.instrumentToken } : {}),
           transactionType: body.transactionType,
@@ -337,6 +337,11 @@ export function registerBharatiKotakNeoRoutes(
           ...(body.trailingSlValue !== undefined ? { trailingSlValue: body.trailingSlValue } : {}),
           ...(body.lastTradedPrice ? { lastTradedPrice: body.lastTradedPrice } : {}),
         });
+        request.log.info(
+          { brokerResponse },
+          "Bharati Kotak Neo order placement succeeded",
+        );
+        return brokerResponse;
       } catch (error) {
         const statusCode = orderRequestStatus(error);
         const outcomeUncertain =
@@ -346,9 +351,24 @@ export function registerBharatiKotakNeoRoutes(
           {
             statusCode,
             errorName: error instanceof Error ? error.name : "UnknownError",
-            ...(error instanceof KotakNeoError ? { errorMessage: error.message } : {}),
+            ...(error instanceof KotakNeoError
+              ? {
+                  brokerError: {
+                    message: error.message,
+                    statusCode: error.statusCode,
+                    ...(error.upstreamCode ? { upstreamCode: error.upstreamCode } : {}),
+                    ...(error.upstreamHttpStatusCode !== undefined
+                      ? { upstreamHttpStatusCode: error.upstreamHttpStatusCode }
+                      : {}),
+                    ...(error.upstreamMessage
+                      ? { upstreamMessage: error.upstreamMessage }
+                      : {}),
+                    ...(error.upstreamStat ? { upstreamStat: error.upstreamStat } : {}),
+                  },
+                }
+              : {}),
           },
-          "Bharati Kotak Neo NIFTY option order failed",
+          "Bharati Kotak Neo order placement failed",
         );
         return reply.code(statusCode).send({
           error: outcomeUncertain
