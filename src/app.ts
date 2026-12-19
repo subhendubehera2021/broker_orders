@@ -35,6 +35,8 @@ import {
   registerFyersRoutes,
   type FyersRouteClient,
 } from "./fyers/routes.js";
+import { SahiClient } from "./sahi/client.js";
+import { registerSahiRoutes, type SahiRouteClient } from "./sahi/routes.js";
 import {
   RUNTIME_STATUS_APIS,
   renderRuntimeStatusPage,
@@ -48,6 +50,7 @@ interface AppOptions {
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
   fyersClient?: FyersRouteClient;
+  sahiClient?: SahiRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
 }
@@ -60,6 +63,7 @@ export function buildApp({
   deltaExchangeDemoClient,
   deltaExchangeProdClient,
   fyersClient,
+  sahiClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
 }: AppOptions): FastifyInstance {
@@ -132,6 +136,8 @@ export function buildApp({
 
   const configuredFyersClient =
     fyersClient ?? (config.fyers ? new FyersClient(config.fyers) : undefined);
+  const configuredSahiClient =
+    sahiClient ?? (config.sahi ? new SahiClient(config.sahi) : undefined);
 
   app.get("/", async (_request, reply) => {
     return reply
@@ -252,6 +258,10 @@ export function buildApp({
     registerFyersRoutes(api, {
       ...(config.fyers ? { config: config.fyers } : {}),
       ...(configuredFyersClient ? { client: configuredFyersClient } : {}),
+    });
+    registerSahiRoutes(api, {
+      config,
+      ...(configuredSahiClient ? { client: configuredSahiClient } : {}),
     });
     registerDeltaExchangeDemoRoutes(api, { config, client: deltaDemoClient });
     registerDeltaExchangeProdRoutes(api, { config, client: deltaProdClient });

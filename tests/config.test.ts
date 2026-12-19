@@ -66,6 +66,25 @@ describe("loadConfig", () => {
     });
   });
 
+  it("enables Sahi only when both API credentials are configured", () => {
+    assert.deepEqual(
+      loadConfig({
+        ...validEnvironment,
+        SAHI_KEY_ID: "pk_test",
+        SAHI_SECRET: "sahi_sk_test",
+      }).sahi,
+      {
+        keyId: "pk_test",
+        secret: "sahi_sk_test",
+        requestTimeoutMs: 10000,
+      },
+    );
+    assert.throws(
+      () => loadConfig({ ...validEnvironment, SAHI_KEY_ID: "pk_test" }),
+      /SAHI_KEY_ID and SAHI_SECRET must be configured together/,
+    );
+  });
+
   it("loads the optional Bharati Kotak Neo credentials and order overrides", () => {
     const config = loadConfig({
       ...validEnvironment,

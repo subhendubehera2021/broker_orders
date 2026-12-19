@@ -1,7 +1,7 @@
 # Broker Orders API
 
 A Node.js, TypeScript, and Fastify service with separate Kotak Neo, Fyers, Paytm
-Money, Delta Exchange Demo, and Delta Exchange production broker modules. Kotak Neo provides
+Money, Sahi, Delta Exchange Demo, and Delta Exchange production broker modules. Kotak Neo provides
 authentication, NIFTY option market data, margin estimates, and validated live
 NIFTY option orders.
 
@@ -10,6 +10,7 @@ NIFTY option orders.
 - Node.js 22 or later
 - A Kotak Neo Trade API consumer key
 - TOTP enabled for the Kotak Neo account
+- Optional: Sahi API key ID and secret to enable the Sahi REST module
 
 ## Run locally
 
@@ -60,6 +61,13 @@ completed login and can be copied there. It is held in memory and cleared when
 that browser session is disconnected or the service restarts. Open `/fyers`
 using the same public HTTPS host configured in the callback URL.
 
+To enable Sahi, configure `SAHI_KEY_ID` and `SAHI_SECRET` in `.env` from the
+Sahi API dashboard. The service uses Sahi's REST API directly (no SDK). For a
+TOTP key, submit the current six-digit code at login; regular keys omit it.
+Sahi access tokens stay in server memory and expire daily at 06:00 IST. Order
+write routes require this service's `x-api-key`; Sahi itself also requires a
+registered static IP for order placement, modification, and cancellation.
+
 To add the separate Bharati Kotak Neo account, set all five
 `BHARATI_KOTAK_NEO_*` credentials in `.env` (consumer key, mobile number, UCC,
 MPIN, and financial key). This enables the isolated login page at
@@ -78,6 +86,41 @@ example, `/api/auth/login` is also available as
 `/api/kotak-neo/auth/login`.
 
 - `GET /health` — process health check.
+- `POST /api/sahi/auth/login` — mint and store the Sahi daily access token.
+  Supply `{ "totp": "123456" }` only for TOTP keys. Requires this app's
+  `x-api-key`.
+- `GET /api/sahi/auth/session` and `POST /api/sahi/auth/logout` — inspect or
+  clear the local Sahi token; logout requires this app's `x-api-key`.
+- `GET /api/sahi/profile`, `/api/sahi/funds`, `/api/sahi/positions`, and
+  `/api/sahi/orders` — proxy Sahi account, funds, portfolio, and order-book
+  calls. Require this app's `x-api-key`.
+- `GET /api/sahi/marketdata/ltp?instrumentIds=12027` and
+  `/api/sahi/marketdata/quotes?instrumentIds=12027` — proxy Sahi market-data
+  calls; comma-separated instrument IDs are supported. Both require this app's
+  `x-api-key`.
+- `POST /api/sahi/orders` — place an order using the Sahi request fields.
+  `price` and `trigger_price` are integer paise, and this live order endpoint
+  requires this app's `x-api-key`.
+- `PUT /api/sahi/orders/{orderId}` and
+  `DELETE /api/sahi/orders/{orderId}` — modify or cancel an order. Both require
+  this app's `x-api-key`.
+
+Sahi endpoints can be called with `curl` (no Sahi SDK is used). Example login
+and account read:
+
+```sh
+curl -X POST http://127.0.0.1:3000/api/sahi/auth/login \
+  -H 'Content-Type: application/json' \
+  -H 'x-api-key: YOUR_APP_API_KEY' \
+  --data '{"totp":"123456"}'
+
+curl http://127.0.0.1:3000/api/sahi/funds \
+  -H 'x-api-key: YOUR_APP_API_KEY'
+```
+
+Omit `totp` for a regular key. Sahi order prices use integer paise; see the
+[Sahi order API reference](https://docs.sahi.com/api/v1/reference/orders/) for
+valid segment, symbol, product, and order-type combinations.
 - `GET /margin` — standalone margin calculator UI; requires an active local
   Kotak Neo session to show the calculator form.
 - `GET /scrip-master` — browse and search the full NSE F&O instrument list.

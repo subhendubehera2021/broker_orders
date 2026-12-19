@@ -53,6 +53,11 @@ export interface AppConfig {
     redirectUri: string;
     requestTimeoutMs: number;
   };
+  sahi?: {
+    keyId: string;
+    secret: string;
+    requestTimeoutMs: number;
+  };
 }
 
 export interface KotakNeoAccountConfig {
@@ -172,6 +177,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       "FYERS_APP_ID, FYERS_SECRET_KEY, and FYERS_REDIRECT_URI must be configured together",
     );
   }
+  const sahiKeyId = env.SAHI_KEY_ID?.trim() || undefined;
+  const sahiSecret = env.SAHI_SECRET?.trim() || undefined;
+  if (Boolean(sahiKeyId) !== Boolean(sahiSecret)) {
+    throw new Error("SAHI_KEY_ID and SAHI_SECRET must be configured together");
+  }
   if (fyersRedirectUri) {
     let parsedRedirectUri: URL;
     try {
@@ -260,6 +270,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
             appId: fyersAppId,
             secretKey: fyersSecretKey,
             redirectUri: fyersRedirectUri,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
+    ...(sahiKeyId && sahiSecret
+      ? {
+          sahi: {
+            keyId: sahiKeyId,
+            secret: sahiSecret,
             requestTimeoutMs,
           },
         }
