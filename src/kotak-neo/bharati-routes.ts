@@ -104,6 +104,58 @@ export function registerBharatiKotakNeoRoutes(
   });
 
   api.get(
+    "/api/bharati/kotak-neo/auth/session-details",
+    {
+      schema: {
+        tags: ["Bharati Kotak Neo"],
+        summary: "Get Bharati Kotak Neo authentication session details",
+        description:
+          "Returns Bharati's stored Kotak Neo session, including bearer tokens. Requires this app's x-api-key header; treat the response as highly sensitive.",
+        headers: {
+          type: "object",
+          properties: { "x-api-key": { type: "string" } },
+        },
+        security: [{ AppApiKey: [] }],
+        response: {
+          200: {
+            type: "object",
+            required: ["authenticated", "session"],
+            properties: {
+              authenticated: { type: "boolean", const: true },
+              session: {
+                type: "object",
+                required: ["sid", "tradeToken"],
+                properties: {
+                  sid: { type: "string" },
+                  tradeToken: { type: "string", description: "Sensitive Kotak Neo trade token." },
+                  baseUrl: { type: "string" },
+                  feedUrl: { type: "string" },
+                  user: { type: "string" },
+                  rid: { type: "string" },
+                  serverId: { type: "string" },
+                },
+              },
+            },
+          },
+          401: errorResponseSchema,
+          404: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!session) {
+        return reply.code(404).send({ error: "No active Bharati Kotak Neo session found" });
+      }
+      return { authenticated: true, session };
+    },
+  );
+
+  api.get(
     "/api/bharati/kotak-neo/orders",
     {
       schema: {

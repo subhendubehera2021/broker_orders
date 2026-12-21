@@ -185,6 +185,9 @@ valid segment, symbol, product, and order-type combinations.
   `POST /api/bharati/kotak-neo/auth/login` — check or establish Bharati's
   separate Kotak Neo session. The login API accepts the current TOTP; all other
   credentials remain server-side.
+- `GET /api/bharati/kotak-neo/auth/session-details` — return Bharati's stored
+  Kotak Neo session details, including the trade token. Requires the app's
+  `x-api-key` header; treat the response as highly sensitive.
 - `POST /api/bharati/kotak-neo/options/nifty/order` — submit a live order for
   Bharati. The API forwards the submitted `tradingSymbol` to Kotak
   Neo without checking it against the local Scrip Master; the caller must

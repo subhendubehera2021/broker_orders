@@ -340,7 +340,15 @@ describe("app routes", () => {
     let loginInput: unknown;
     let orderSession: AuthenticatedSession | undefined;
     let orderInput: PlaceNiftyOptionOrderInput | undefined;
-    const bharatiSession = { sid: "bharati-sid", tradeToken: "bharati-token" };
+    const bharatiSession = {
+      sid: "bharati-sid",
+      tradeToken: "bharati-token",
+      baseUrl: "https://bharati-gateway.kotaksecurities.com/api/",
+      feedUrl: "https://bharati-feed.kotaksecurities.com/apifeed",
+      user: "BHARATI",
+      rid: "bharati-request-id",
+      serverId: "bharati-server-id",
+    };
     const app = buildApp({
       config: { ...config, bharatiKotakNeo: bharatiConfig },
       bharatiKotakNeoClient: {
@@ -383,6 +391,11 @@ describe("app routes", () => {
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post,
     );
     assert.ok(docs.json().paths["/api/bharati/kotak-neo/orders"].get);
+    assert.ok(docs.json().paths["/api/bharati/kotak-neo/auth/session-details"].get);
+    assert.deepEqual(
+      docs.json().paths["/api/bharati/kotak-neo/auth/session-details"].get.security,
+      [{ AppApiKey: [] }],
+    );
     assert.deepEqual(
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post.security,
       [{ AppApiKey: [] }],
@@ -407,6 +420,19 @@ describe("app routes", () => {
       (await app.inject("/api/auth/session")).json(),
       { authenticated: false, orderReady: false },
     );
+    const bharatiSessionDetailsUnauthorized = await app.inject(
+      "/api/bharati/kotak-neo/auth/session-details",
+    );
+    assert.equal(bharatiSessionDetailsUnauthorized.statusCode, 401);
+    const bharatiSessionDetails = await app.inject({
+      url: "/api/bharati/kotak-neo/auth/session-details",
+      headers: { "x-api-key": config.apiKey },
+    });
+    assert.equal(bharatiSessionDetails.statusCode, 200);
+    assert.deepEqual(bharatiSessionDetails.json(), {
+      authenticated: true,
+      session: bharatiSession,
+    });
     const ordersWithoutApiKey = await app.inject("/api/bharati/kotak-neo/orders");
     assert.equal(ordersWithoutApiKey.statusCode, 401);
     const orderBook = await app.inject({
@@ -452,10 +478,6 @@ describe("app routes", () => {
     assert.equal(orderInput?.instrumentToken, undefined);
     assert.equal(orderInput?.quantity, "65");
     assert.equal(orderInput?.amo, "YES");
-    assert.equal(
-      (await app.inject("/api/bharati/kotak-neo/auth/session-details")).statusCode,
-      404,
-    );
   });
 
   it("documents and completes Paytm Money login without exposing broker tokens", async () => {
