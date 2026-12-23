@@ -1,0 +1,47 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "floral-hat-802d",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-11-23",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": false,
+      "head_sampling_rate": 1,
+      "persist": true
+    },
+    "issues": {
+      "enabled": false
+    }
+  },
+  "alias": {
+    "#platform/net": "teleproto/platform/net/node.js"
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TELEGRAM_SERVICE",
+        "class_name": "TelegramService"
+      }
+    ]
+  },
+  "exports": {
+    "TelegramService": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    }
+  },
+  "vars": {
+    "TELEGRAM_CHAT_IDS": "",
+    "KOTAK_NIFTY_SYMBOL_PREFIX": "NIFTY26D22",
+    "KOTAK_ORDER_QUANTITY": "65",
+    "KOTAK_LEMONN_ORDERS_ENABLED": "false",
+    "KOTAK_VIP_CHANNEL_ORDERS_ENABLED": "true"
+  }
+}
