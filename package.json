@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node --env-file=.env src/server.js",
+    "start:pm2": "pm2 start npm --name telegram-message-logger -- start",
     "start:listener": "node --env-file=.env src/index.js",
     "test": "node --test src/*.test.js"
   },
