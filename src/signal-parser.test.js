@@ -51,7 +51,7 @@ test("ignores messages without a NIFTY index", () => {
   assert.equal(parseSignalMessage("BUY BANKEX PE 50000"), null);
 });
 
-test("parses VIP channel format and uses the lower entry value", () => {
+test("parses VIP channel format and uses the higher entry value", () => {
   const signal = parseVipSignalMessage(
     "🟢 BUY NIFTY 25750 PE\n💰 Entry : ₹140 - ₹144\n📊 Intraday Trade ⭐ ⭐",
     "2026-12-16T05:46:54.000Z",
@@ -64,7 +64,7 @@ test("parses VIP channel format and uses the lower entry value", () => {
     strike: 25750,
     entryLow: 140,
     entryHigh: 144,
-    entryPrice: 140,
+    entryPrice: 144,
     target: null,
     stopLoss: null,
     validity: "Intraday Trade",

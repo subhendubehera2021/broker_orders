@@ -77,7 +77,7 @@ export function parseVipSignalMessage(text, sentAt = null) {
     strike: parseNumber(headline[2]),
     entryLow,
     entryHigh,
-    entryPrice: entryLow,
+    entryPrice: entryHigh,
     target: null,
     stopLoss: null,
     validity: text.match(/\bIntraday\s+Trade\b/i)?.[0] ?? null,
