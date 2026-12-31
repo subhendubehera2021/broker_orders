@@ -72,10 +72,10 @@ To add the separate Bharati Kotak Neo account, set all five
 `BHARATI_KOTAK_NEO_*` credentials in `.env` (consumer key, mobile number, UCC,
 MPIN, and financial key). This enables the isolated login page at
 `/bharati` and its own in-memory session. Bharati's login does not affect the
-primary Kotak Neo account. The Bharati order API uses the primary Kotak Neo
-order book path, order path, and order source by default;
-`BHARATI_KOTAK_NEO_ORDER_BOOK_PATH`, `BHARATI_KOTAK_NEO_PLACE_ORDER_PATH`, and
-`BHARATI_KOTAK_NEO_ORDER_SOURCE` can override them.
+primary Kotak Neo account. Bharati cancel and modify APIs use
+`KOTAK_NEO_CANCEL_ORDER_PATH` and `KOTAK_NEO_MODIFY_ORDER_PATH`. Other Bharati
+order paths and the order source use the primary Kotak Neo settings by default
+and can be overridden with the corresponding `BHARATI_KOTAK_NEO_*` settings.
 
 ## Endpoints
 
@@ -200,6 +200,13 @@ valid segment, symbol, product, and order-type combinations.
   Kotak Neo order book. Requires Bharati's active session and this app's
   `x-api-key` header. Configure `KOTAK_NEO_ORDER_BOOK_PATH` or the Bharati
   account override.
+- `POST /api/bharati/kotak-neo/orders/cancel` — cancel one of Bharati's Kotak
+  Neo orders. Requires `orderNumber`, Bharati's active session, and this app's
+  `x-api-key`; AMO cancellation also requires `tradingSymbol`.
+- `POST /api/bharati/kotak-neo/orders/modify` — submit an order modification
+  with the original order details and changed values. Requires Bharati's active
+  session and this app's `x-api-key`. Kotak Neo determines whether the order
+  can be modified.
 - `POST /api/auth/logout` — clear the in-memory session from this process. This
   does not revoke the session with Kotak Neo.
 - `GET /api/paytm-money/auth/login` — get the Paytm Money login URL. The registered

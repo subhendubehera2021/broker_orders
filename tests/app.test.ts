@@ -6,6 +6,8 @@ import type { AppConfig } from "../src/config.js";
 import {
   KotakNeoError,
   type AuthenticatedSession,
+  type CancelOrderInput,
+  type ModifyOrderInput,
   type PlaceNiftyOptionOrderInput,
 } from "../src/kotak-neo/client.js";
 
@@ -30,6 +32,7 @@ const config: AppConfig = {
     orderBookPath: "quick/user/orders",
     placeOrderPath: "quick/order/rule/ms/place",
     cancelOrderPath: "quick/order/cancel",
+    modifyOrderPath: "quick/order/vr/modify",
     historicalDataPath: "market-data/1.0/historical/details",
     orderSource: "NEOTRADEAPI",
     quotesPath: "script-details/1.0/quotes/neosymbol/{neo_symbols}/{quote_type}",
@@ -340,6 +343,8 @@ describe("app routes", () => {
     let loginInput: unknown;
     let orderSession: AuthenticatedSession | undefined;
     let orderInput: PlaceNiftyOptionOrderInput | undefined;
+    let cancelledOrder: CancelOrderInput | undefined;
+    let modifiedOrder: ModifyOrderInput | undefined;
     const bharatiSession = {
       sid: "bharati-sid",
       tradeToken: "bharati-token",
@@ -369,6 +374,16 @@ describe("app routes", () => {
             ],
           };
         },
+        async cancelOrder(session, input) {
+          assert.deepEqual(session, bharatiSession);
+          cancelledOrder = input;
+          return { stat: "Ok", nOrdNo: input.orderNumber };
+        },
+        async modifyOrder(session, input) {
+          assert.deepEqual(session, bharatiSession);
+          modifiedOrder = input;
+          return { stat: "Ok", nOrdNo: input.orderNumber };
+        },
         async placeNiftyOptionOrder(session, input) {
           orderSession = session;
           orderInput = input;
@@ -391,6 +406,8 @@ describe("app routes", () => {
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post,
     );
     assert.ok(docs.json().paths["/api/bharati/kotak-neo/orders"].get);
+    assert.ok(docs.json().paths["/api/bharati/kotak-neo/orders/cancel"].post);
+    assert.ok(docs.json().paths["/api/bharati/kotak-neo/orders/modify"].post);
     assert.ok(docs.json().paths["/api/bharati/kotak-neo/auth/session-details"].get);
     assert.deepEqual(
       docs.json().paths["/api/bharati/kotak-neo/auth/session-details"].get.security,
@@ -398,6 +415,14 @@ describe("app routes", () => {
     );
     assert.deepEqual(
       docs.json().paths["/api/bharati/kotak-neo/options/nifty/order"].post.security,
+      [{ AppApiKey: [] }],
+    );
+    assert.deepEqual(
+      docs.json().paths["/api/bharati/kotak-neo/orders/cancel"].post.security,
+      [{ AppApiKey: [] }],
+    );
+    assert.deepEqual(
+      docs.json().paths["/api/bharati/kotak-neo/orders/modify"].post.security,
       [{ AppApiKey: [] }],
     );
 
@@ -433,6 +458,63 @@ describe("app routes", () => {
       authenticated: true,
       session: bharatiSession,
     });
+    const cancelWithoutApiKey = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/orders/cancel",
+      payload: { orderNumber: "bharati-order-1" },
+    });
+    assert.equal(cancelWithoutApiKey.statusCode, 401);
+    const amoWithoutSymbol = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/orders/cancel",
+      headers: { "x-api-key": config.apiKey },
+      payload: { orderNumber: "bharati-order-1", amo: "YES" },
+    });
+    assert.equal(amoWithoutSymbol.statusCode, 400);
+    const cancelResponse = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/orders/cancel",
+      headers: { "x-api-key": config.apiKey },
+      payload: {
+        orderNumber: "bharati-order-1",
+        amo: "YES",
+        tradingSymbol: "NIFTY26D1525850CE",
+      },
+    });
+    assert.equal(cancelResponse.statusCode, 200);
+    assert.deepEqual(cancelResponse.json(), { stat: "Ok", nOrdNo: "bharati-order-1" });
+    assert.deepEqual(cancelledOrder, {
+      orderNumber: "bharati-order-1",
+      amo: "YES",
+      tradingSymbol: "NIFTY26D1525850CE",
+    });
+
+    const modifyInput: ModifyOrderInput = {
+      orderNumber: "bharati-order-1",
+      exchangeSegment: "nse_fo",
+      tradingSymbol: "NIFTY26D1525850CE",
+      transactionType: "B",
+      quantity: "65",
+      product: "MIS",
+      orderType: "L",
+      price: "105",
+      validity: "DAY",
+    };
+    const modifyWithoutApiKey = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/orders/modify",
+      payload: modifyInput,
+    });
+    assert.equal(modifyWithoutApiKey.statusCode, 401);
+    const modifyResponse = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/orders/modify",
+      headers: { "x-api-key": config.apiKey },
+      payload: modifyInput,
+    });
+    assert.equal(modifyResponse.statusCode, 200);
+    assert.deepEqual(modifyResponse.json(), { stat: "Ok", nOrdNo: "bharati-order-1" });
+    assert.deepEqual(modifiedOrder, modifyInput);
     const ordersWithoutApiKey = await app.inject("/api/bharati/kotak-neo/orders");
     assert.equal(ordersWithoutApiKey.statusCode, 401);
     const orderBook = await app.inject({

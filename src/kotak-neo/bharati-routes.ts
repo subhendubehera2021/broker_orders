@@ -1,7 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import type { AppConfig, KotakNeoAccountConfig } from "../config.js";
 import { errorResponseSchema, validateApiKey } from "../http-utils.js";
-import { KotakNeoError, type AuthenticatedSession, type PlaceNiftyOptionOrderInput } from "./client.js";
+import {
+  KotakNeoError,
+  type AuthenticatedSession,
+  type CancelOrderInput,
+  type ModifyOrderInput,
+  type PlaceNiftyOptionOrderInput,
+} from "./client.js";
 import { isAfterMarketHours } from "./market-hours.js";
 import type { NiftyOptionOrderBody } from "./routes.js";
 
@@ -15,6 +21,8 @@ interface BharatiLoginInput {
 export interface BharatiKotakNeoRouteClient {
   login(input: BharatiLoginInput): Promise<AuthenticatedSession>;
   getOrderBook?(session: AuthenticatedSession): Promise<unknown>;
+  cancelOrder?(session: AuthenticatedSession, input: CancelOrderInput): Promise<unknown>;
+  modifyOrder?(session: AuthenticatedSession, input: ModifyOrderInput): Promise<unknown>;
   placeNiftyOptionOrder?(
     session: AuthenticatedSession,
     input: PlaceNiftyOptionOrderInput,
@@ -216,6 +224,188 @@ export function registerBharatiKotakNeoRoutes(
             error instanceof KotakNeoError
               ? error.message
               : "Bharati Kotak Neo order book could not be retrieved",
+        });
+      }
+    },
+  );
+
+  api.post<{ Body: CancelOrderInput }>(
+    "/api/bharati/kotak-neo/orders/cancel",
+    {
+      schema: {
+        tags: ["Bharati Kotak Neo Orders"],
+        summary: "Cancel a Bharati Kotak Neo order",
+        description:
+          "Cancels an order in Bharati's Kotak Neo account. Requires an active Bharati session and this app's x-api-key.",
+        headers: { type: "object", properties: { "x-api-key": { type: "string" } } },
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["orderNumber"],
+          additionalProperties: false,
+          properties: {
+            orderNumber: { type: "string", minLength: 1, maxLength: 64 },
+            amo: { type: "string", enum: ["YES", "NO"], default: "NO" },
+            tradingSymbol: { type: "string", minLength: 1, maxLength: 64 },
+          },
+        },
+        response: {
+          200: { type: "object", additionalProperties: true },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!session) {
+        return reply.code(401).send({
+          error: "Authenticate the Bharati Kotak Neo account before cancelling an order",
+        });
+      }
+      if (!client?.cancelOrder || !config.kotakNeo.cancelOrderPath) {
+        return reply.code(503).send({
+          error:
+            "Bharati Kotak Neo cancel API is not configured; set KOTAK_NEO_CANCEL_ORDER_PATH",
+        });
+      }
+      const { orderNumber, amo = "NO", tradingSymbol } = request.body;
+      if (amo === "YES" && !tradingSymbol?.trim()) {
+        return reply.code(400).send({
+          error: "tradingSymbol is required when cancelling an After Market Order (AMO)",
+        });
+      }
+      try {
+        const result = await client.cancelOrder(session, {
+          orderNumber: orderNumber.trim(),
+          amo,
+          ...(tradingSymbol?.trim() ? { tradingSymbol: tradingSymbol.trim() } : {}),
+        });
+        request.log.info({ orderNumber, brokerResponse: result }, "Bharati Kotak Neo order cancelled");
+        return result;
+      } catch (error) {
+        const statusCode = orderRequestStatus(error);
+        request.log.error(
+          {
+            statusCode,
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            ...(error instanceof KotakNeoError ? { errorMessage: error.message } : {}),
+          },
+          "Bharati Kotak Neo order cancellation failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof KotakNeoError
+              ? error.message
+              : "Bharati Kotak Neo order cancellation failed",
+        });
+      }
+    },
+  );
+
+  api.post<{ Body: ModifyOrderInput }>(
+    "/api/bharati/kotak-neo/orders/modify",
+    {
+      schema: {
+        tags: ["Bharati Kotak Neo Orders"],
+        summary: "Modify a Bharati Kotak Neo order",
+        description:
+          "Modifies an existing order in Bharati's Kotak Neo account. Supply the original order fields plus the changed values. Kotak Neo decides whether the order can be modified. Requires an active Bharati session and this app's x-api-key.",
+        headers: { type: "object", properties: { "x-api-key": { type: "string" } } },
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: [
+            "orderNumber",
+            "exchangeSegment",
+            "tradingSymbol",
+            "transactionType",
+            "quantity",
+            "product",
+            "orderType",
+            "price",
+            "validity",
+          ],
+          additionalProperties: false,
+          properties: {
+            orderNumber: { type: "string", minLength: 1, maxLength: 64 },
+            exchangeSegment: {
+              type: "string",
+              enum: ["nse_cm", "nse_fo", "bse_cm", "bse_fo", "cde_fo"],
+            },
+            tradingSymbol: { type: "string", minLength: 1, maxLength: 64 },
+            transactionType: { type: "string", enum: ["B", "S"] },
+            quantity: { type: "string", pattern: "^[1-9]\\d{0,7}$" },
+            product: { type: "string", enum: ["NRML", "MIS", "CNC", "CO", "BO"] },
+            orderType: { type: "string", enum: ["L", "MKT", "SL", "SL-M"] },
+            price: { type: "string", pattern: "^\\d+(\\.\\d{1,4})?$" },
+            validity: { type: "string", enum: ["DAY", "IOC"] },
+            instrumentToken: { type: "string", pattern: "^\\d{1,32}$" },
+            filledQuantity: { type: "string", pattern: "^\\d{1,8}$" },
+            marketProtection: { type: "string", pattern: "^\\d+(\\.\\d{1,2})?$" },
+            dateDays: { type: "string", maxLength: 16 },
+            disclosedQuantity: { type: "string", pattern: "^\\d{1,8}$" },
+            triggerPrice: { type: "string", pattern: "^\\d+(\\.\\d{1,4})?$" },
+          },
+        },
+        response: {
+          200: { type: "object", additionalProperties: true },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          429: errorResponseSchema,
+          502: errorResponseSchema,
+          503: errorResponseSchema,
+          504: errorResponseSchema,
+        },
+      },
+    },
+    async (request, reply) => {
+      const apiKeyHeader = request.headers["x-api-key"];
+      const providedKey = typeof apiKeyHeader === "string" ? apiKeyHeader.trim() : undefined;
+      if (!providedKey || !validateApiKey(providedKey, config.apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      if (!session) {
+        return reply.code(401).send({
+          error: "Authenticate the Bharati Kotak Neo account before modifying an order",
+        });
+      }
+      if (!client?.modifyOrder || !config.kotakNeo.modifyOrderPath) {
+        return reply.code(503).send({
+          error:
+            "Bharati Kotak Neo modify API is not configured; set KOTAK_NEO_MODIFY_ORDER_PATH",
+        });
+      }
+      try {
+        const result = await client.modifyOrder(session, request.body);
+        request.log.info(
+          { orderNumber: request.body.orderNumber, brokerResponse: result },
+          "Bharati Kotak Neo order modified",
+        );
+        return result;
+      } catch (error) {
+        const statusCode = orderRequestStatus(error);
+        request.log.error(
+          {
+            statusCode,
+            errorName: error instanceof Error ? error.name : "UnknownError",
+            ...(error instanceof KotakNeoError ? { errorMessage: error.message } : {}),
+          },
+          "Bharati Kotak Neo order modification failed",
+        );
+        return reply.code(statusCode).send({
+          error:
+            error instanceof KotakNeoError
+              ? error.message
+              : "Bharati Kotak Neo order modification failed",
         });
       }
     },

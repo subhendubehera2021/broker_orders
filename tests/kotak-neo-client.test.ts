@@ -435,6 +435,69 @@ describe("KotakNeoClient", () => {
     });
   });
 
+  it("submits an order modification with the documented Kotak fields", async () => {
+    let capturedUrl: URL | undefined;
+    let capturedInit: RequestInit | undefined;
+    const client = new KotakNeoClient(
+      { ...prodConfig, modifyOrderPath: "quick/order/vr/modify" },
+      async (input, init) => {
+        capturedUrl = new URL(input.toString());
+        capturedInit = init;
+        return Response.json({ stat: "Ok", nOrdNo: "2105199703091997", stCode: 200 });
+      },
+    );
+
+    const response = await client.modifyOrder(
+      {
+        ...testSession,
+        serverId: "server-id",
+        baseUrl: "https://neo-gw.kotaksecurities.com/xyz/",
+      },
+      {
+        orderNumber: "2105199703091997",
+        exchangeSegment: "nse_fo",
+        tradingSymbol: "NIFTY26D1525850CE",
+        transactionType: "B",
+        quantity: "65",
+        product: "MIS",
+        orderType: "L",
+        price: "105",
+        validity: "DAY",
+        instrumentToken: "12345",
+        marketProtection: "0",
+        disclosedQuantity: "0",
+        triggerPrice: "0",
+      },
+    );
+
+    assert.equal(
+      capturedUrl?.href,
+      "https://neo-gw.kotaksecurities.com/xyz/quick/order/vr/modify?sId=server-id",
+    );
+    assert.equal(capturedInit?.method, "POST");
+    const headers = new Headers(capturedInit?.headers);
+    assert.equal(headers.get("auth"), "test-trade-token");
+    assert.equal(headers.get("sid"), "test-sid");
+    assert.equal(headers.get("neo-fin-key"), "test-prod-financial-key");
+    const form = new URLSearchParams(String(capturedInit?.body));
+    assert.deepEqual(JSON.parse(form.get("jData") ?? "null"), {
+      no: "2105199703091997",
+      es: "nse_fo",
+      ts: "NIFTY26D1525850CE",
+      tt: "B",
+      qt: "65",
+      pc: "MIS",
+      pt: "L",
+      pr: "105",
+      vd: "DAY",
+      tk: "12345",
+      mp: "0",
+      dq: "0",
+      tp: "0",
+    });
+    assert.deepEqual(response, { stat: "Ok", nOrdNo: "2105199703091997", stCode: 200 });
+  });
+
   it("throws KotakNeoError when cancelOrderPath is missing", async () => {
     const client = new KotakNeoClient(prodConfig);
 

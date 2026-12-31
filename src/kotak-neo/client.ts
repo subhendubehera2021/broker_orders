@@ -46,6 +46,24 @@ export interface CancelOrderInput {
   tradingSymbol?: string;
 }
 
+export interface ModifyOrderInput {
+  orderNumber: string;
+  exchangeSegment: string;
+  tradingSymbol: string;
+  transactionType: "B" | "S";
+  quantity: string;
+  product: "NRML" | "MIS" | "CNC" | "CO" | "BO";
+  orderType: "L" | "MKT" | "SL" | "SL-M";
+  price: string;
+  validity: "DAY" | "IOC";
+  instrumentToken?: string;
+  filledQuantity?: string;
+  marketProtection?: string;
+  dateDays?: string;
+  disclosedQuantity?: string;
+  triggerPrice?: string;
+}
+
 export interface GetHistoricalDataInput {
   neoSymbol: string;
   fromDate: string;
@@ -345,6 +363,78 @@ export class KotakNeoClient {
       const statusCode = upstreamCode === "100008" ? 401 : 400;
       throw new KotakNeoError(
         `Kotak Neo rejected the order cancellation${upstreamCode ? ` (stCode=${upstreamCode})` : ""}${sanitizedMessage ? `: ${sanitizedMessage}` : ""}`,
+        statusCode,
+        upstreamCode,
+        200,
+        sanitizedMessage,
+        response.stat,
+      );
+    }
+    return response;
+  }
+
+  async modifyOrder(
+    session: AuthenticatedSession,
+    input: ModifyOrderInput,
+  ): Promise<unknown> {
+    if (!this.config.modifyOrderPath) {
+      throw new KotakNeoError(
+        "Kotak Neo modify order API is not configured; set KOTAK_NEO_MODIFY_ORDER_PATH",
+        503,
+      );
+    }
+    const orderData: Record<string, string> = {
+      no: input.orderNumber,
+      es: input.exchangeSegment,
+      ts: input.tradingSymbol,
+      tt: input.transactionType,
+      qt: input.quantity,
+      pc: input.product,
+      pt: input.orderType,
+      pr: input.price,
+      vd: input.validity,
+      ...(input.instrumentToken ? { tk: input.instrumentToken } : {}),
+      ...(input.filledQuantity ? { fq: input.filledQuantity } : {}),
+      ...(input.marketProtection ? { mp: input.marketProtection } : {}),
+      ...(input.dateDays ? { dd: input.dateDays } : {}),
+      ...(input.disclosedQuantity ? { dq: input.disclosedQuantity } : {}),
+      ...(input.triggerPrice ? { tp: input.triggerPrice } : {}),
+    };
+    const body = new URLSearchParams({ jData: JSON.stringify(orderData) });
+
+    const baseUrl = session.baseUrl ?? this.config.apiBaseUrl;
+    const path = new URL(this.config.modifyOrderPath, ensureTrailingSlash(baseUrl));
+    if (session.serverId) path.searchParams.set("sId", session.serverId);
+    const response = await this.requestJson(
+      path.toString(),
+      {
+        method: "POST",
+        headers: {
+          Auth: session.tradeToken,
+          Sid: session.sid,
+          "neo-fin-key": this.config.financialKey,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body,
+      },
+      baseUrl,
+    );
+    if (
+      isRecord(response) &&
+      typeof response.stat === "string" &&
+      response.stat.toLowerCase() !== "ok"
+    ) {
+      const upstreamCode =
+        typeof response.stCode === "string" || typeof response.stCode === "number"
+          ? String(response.stCode)
+          : undefined;
+      const upstreamMessage = findErrorMessage(response);
+      const sanitizedMessage = upstreamMessage
+        ? sanitizeUpstreamMessage(upstreamMessage)
+        : undefined;
+      const statusCode = upstreamCode === "100008" ? 401 : 400;
+      throw new KotakNeoError(
+        `Kotak Neo rejected the order modification${upstreamCode ? ` (stCode=${upstreamCode})` : ""}${sanitizedMessage ? `: ${sanitizedMessage}` : ""}`,
         statusCode,
         upstreamCode,
         200,
