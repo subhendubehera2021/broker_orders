@@ -1,0 +1,224 @@
+import { TIMEFRAME_SECONDS } from './data.js';
+
+function getActiveCrudeOilSymbol() {
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const now = new Date();
+  // MCX Crude Oil front-month contract rolls mid-month; after the 19th use next month
+  const target = now.getDate() > 19
+    ? new Date(now.getFullYear(), now.getMonth() + 1, 1)
+    : now;
+  const yy = String(target.getFullYear()).slice(-2);
+  const mmm = months[target.getMonth()];
+  return `MCX:CRUDEOIL${yy}${mmm}FUT`;
+}
+
+export const FYERS_PRESETS = [
+  { label: 'NIFTY 50', symbol: 'NSE:NIFTY50-INDEX' },
+  { label: 'BANKNIFTY', symbol: 'NSE:NIFTYBANK-INDEX' },
+  { label: 'CRUDEOIL', symbol: getActiveCrudeOilSymbol() },
+  { label: 'RELIANCE', symbol: 'NSE:RELIANCE-EQ' },
+  { label: 'TCS', symbol: 'NSE:TCS-EQ' },
+  { label: 'SBIN', symbol: 'NSE:SBIN-EQ' },
+];
+
+const INITIAL_LOOKBACK_DAYS = 10;
+
+const RESOLUTION_MAP = {
+  '1m': { resolution: '1', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '5m': { resolution: '5', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '15m': { resolution: '15', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '1H': { resolution: '60', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '4H': { resolution: '240', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '1D': { resolution: 'D', lookbackDays: INITIAL_LOOKBACK_DAYS },
+};
+
+export function buildFyersAuth(appId, token) {
+  const cleanToken = (token || '').trim();
+  const cleanAppId = (appId || '').trim();
+  if (!cleanToken) return '';
+  if (cleanToken.includes(':')) return cleanToken;
+  return cleanAppId ? `${cleanAppId}:${cleanToken}` : cleanToken;
+}
+
+function buildHeaders(auth) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (auth && auth.trim()) {
+    headers.Authorization = auth.trim();
+  }
+  return headers;
+}
+
+async function parseJsonResponse(res) {
+  const text = await res.text();
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`FYERS API returned non-JSON (${res.status}): ${text.slice(0, 140)}`);
+  }
+  if (!res.ok || json?.s === 'error') {
+    throw new Error(json?.message || json?.errmsg || `FYERS HTTP ${res.status}`);
+  }
+  return json;
+}
+
+export async function fetchFyersHistory({ auth, symbol, timeframe }) {
+  const cfg = RESOLUTION_MAP[timeframe] || RESOLUTION_MAP['15m'];
+  const rangeTo = Math.floor(Date.now() / 1000);
+  const rangeFrom = rangeTo - cfg.lookbackDays * 86400;
+
+  const params = new URLSearchParams({
+    symbol: symbol.trim(),
+    resolution: cfg.resolution,
+    date_format: '0',
+    range_from: String(rangeFrom),
+    range_to: String(rangeTo),
+    cont_flag: '1',
+  });
+
+  const res = await fetch(`/fyers-api/data/history?${params.toString()}`, {
+    method: 'GET',
+    headers: buildHeaders(auth),
+  });
+
+  const json = await parseJsonResponse(res);
+  const rawCandles = Array.isArray(json?.candles) ? json.candles : [];
+
+  const byTime = new Map();
+  for (const [time, open, high, low, close, volume] of rawCandles) {
+    const t = Number(time);
+    const o = Number(open);
+    const h = Number(high);
+    const l = Number(low);
+    const c = Number(close);
+    const v = Number(volume) || 0;
+    if (Number.isFinite(t) && Number.isFinite(o) && Number.isFinite(h) && Number.isFinite(l) && Number.isFinite(c)) {
+      byTime.set(t, { time: t, open: o, high: h, low: l, close: c, volume: v });
+    }
+  }
+
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+}
+
+export function startFyersFeed({
+  auth,
+  symbol,
+  timeframe,
+  onHistory,
+  onTick,
+  onStatus,
+  onError,
+}) {
+  let stopped = false;
+  let eventSource = null;
+
+  (async () => {
+    onStatus?.('connecting', `Loading ${symbol} candles...`);
+    try {
+      const bars = await fetchFyersHistory({ auth, symbol, timeframe });
+      if (stopped) return;
+      onHistory?.(bars);
+    } catch (err) {
+      if (!stopped) {
+        onError?.(err.message || 'Failed to load FYERS history');
+      }
+    }
+
+    if (stopped) return;
+
+    const params = new URLSearchParams({ symbol: symbol.trim() });
+    if (auth && auth.trim()) {
+      params.set('auth', auth.trim());
+    }
+
+    eventSource = new EventSource(`/fyers-stream?${params.toString()}`);
+
+    eventSource.addEventListener('status', (ev) => {
+      if (stopped) return;
+      try {
+        const data = JSON.parse(ev.data);
+        onStatus?.(data.status, data.message);
+      } catch {
+        // ignore malformed status
+      }
+    });
+
+    eventSource.addEventListener('tick', (ev) => {
+      if (stopped) return;
+      try {
+        const tick = JSON.parse(ev.data);
+        onTick?.(tick);
+      } catch {
+        // ignore malformed tick
+      }
+    });
+
+    eventSource.addEventListener('fyers_error', (ev) => {
+      if (stopped) return;
+      try {
+        const data = JSON.parse(ev.data);
+        onError?.(data.message || 'FYERS stream error');
+      } catch {
+        onError?.('FYERS stream error');
+      }
+    });
+
+    eventSource.onerror = () => {
+      if (!stopped) {
+        onStatus?.('connecting', 'Reconnecting to FYERS stream...');
+      }
+    };
+  })();
+
+  return () => {
+    stopped = true;
+    eventSource?.close();
+  };
+}
+
+export function applyTickToBars(bars, tick, timeframe) {
+  const step = TIMEFRAME_SECONDS[timeframe] || 900;
+  const bucket = tick.timestampSec - (tick.timestampSec % step);
+  const price = tick.ltp;
+
+  if (bars.length === 0) {
+    const firstBar = {
+      time: bucket,
+      open: tick.open ?? price,
+      high: Math.max(tick.high ?? price, price),
+      low: Math.min(tick.low ?? price, price),
+      close: price,
+      volume: tick.volume ?? 0,
+    };
+    bars.push(firstBar);
+    return { isNewBar: true, bar: firstBar };
+  }
+
+  const last = bars[bars.length - 1];
+  if (bucket < last.time) {
+    return { isNewBar: false, bar: last };
+  }
+  if (bucket > last.time) {
+    const newBar = {
+      time: bucket,
+      open: last.close,
+      high: Math.max(last.close, price),
+      low: Math.min(last.close, price),
+      close: price,
+      volume: 0,
+    };
+    bars.push(newBar);
+    return { isNewBar: true, bar: newBar };
+  }
+
+  const updated = {
+    time: last.time,
+    open: last.open,
+    high: Math.max(last.high, price),
+    low: Math.min(last.low, price),
+    close: price,
+    volume: last.volume,
+  };
+  bars[bars.length - 1] = updated;
+  return { isNewBar: false, bar: updated };
+}

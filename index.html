@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>TradingView — Lightweight Charts</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #0f131a;
+        color: #d1d4dc;
+      }
+      html[data-theme='light'],
+      html[data-theme='light'] body {
+        background: #f3f4f6;
+        color: #131722;
+      }
+    </style>
+    <script>
+      if (localStorage.getItem('tv_theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <header class="topbar">
+        <div class="topbar-group">
+          <div class="brand">
+            <span class="brand-dot"></span>
+            <span class="brand-title">TV Chart</span>
+          </div>
+
+          <div class="divider"></div>
+
+          <label class="sr-only" for="symbol-select">Symbol</label>
+          <select id="symbol-select" class="select-control" title="Select FYERS Symbol">
+            <option value="MCX:CRUDEOIL27JANFUT" selected>MCX:CRUDEOIL27JANFUT</option>
+            <option value="NSE:NIFTY50-INDEX">NIFTY 50</option>
+            <option value="NSE:NIFTYBANK-INDEX">BANKNIFTY</option>
+            <option value="NSE:RELIANCE-EQ">RELIANCE</option>
+            <option value="NSE:TCS-EQ">TCS</option>
+            <option value="NSE:SBIN-EQ">SBIN</option>
+          </select>
+
+          <div class="ticker-readout">
+            <span id="last-price" class="price-value">--</span>
+            <span id="price-change" class="price-change neutral">--</span>
+          </div>
+        </div>
+
+        <div class="topbar-group">
+          <div class="segmented" id="timeframe-group" role="group" aria-label="Timeframe">
+            <button type="button" class="seg-btn" data-tf="1m">1m</button>
+            <button type="button" class="seg-btn" data-tf="5m">5m</button>
+            <button type="button" class="seg-btn active" data-tf="15m">15m</button>
+            <button type="button" class="seg-btn" data-tf="1H">1H</button>
+            <button type="button" class="seg-btn" data-tf="4H">4H</button>
+            <button type="button" class="seg-btn" data-tf="1D">1D</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="segmented" id="chart-type-group" role="group" aria-label="Chart Type">
+            <button type="button" class="seg-btn active" data-type="candlestick">Candles</button>
+            <button type="button" class="seg-btn" data-type="line">Line</button>
+            <button type="button" class="seg-btn" data-type="area">Area</button>
+            <button type="button" class="seg-btn" data-type="bar">Bars</button>
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="segmented" role="group" aria-label="Indicators">
+            <button type="button" class="seg-btn active" id="toggle-volume">Vol</button>
+            <button type="button" class="seg-btn active" id="toggle-sma">SMA 20</button>
+            <button type="button" class="seg-btn" id="toggle-ema">EMA 50</button>
+          </div>
+        </div>
+
+        <div class="topbar-group">
+          <button type="button" class="action-btn" id="fyers-btn" title="Connect FYERS Live Feed">
+            <span class="kotak-dot" id="fyers-dot"></span>
+            <span id="fyers-btn-label">FYERS</span>
+          </button>
+          <button type="button" class="action-btn live-active" id="toggle-live" title="Toggle Live Updates">
+            <span class="live-indicator"></span>
+            <span id="live-label">Live</span>
+          </button>
+          <button type="button" class="action-btn" id="fit-btn" title="Fit Chart">Fit</button>
+          <button type="button" class="action-btn" id="theme-btn" title="Toggle Dark/Light Theme">Light</button>
+        </div>
+      </header>
+
+      <main class="chart-stage">
+        <div id="ohlc-legend" class="ohlc-legend">
+          <span id="legend-symbol" class="legend-symbol">NSE:NIFTY50-INDEX · 15m</span>
+          <span class="legend-item">O <strong id="legend-o">--</strong></span>
+          <span class="legend-item">H <strong id="legend-h">--</strong></span>
+          <span class="legend-item">L <strong id="legend-l">--</strong></span>
+          <span class="legend-item">C <strong id="legend-c">--</strong></span>
+          <span class="legend-item">V <strong id="legend-v">--</strong></span>
+        </div>
+        <div id="price-countdown" class="price-countdown hidden" title="Last price &amp; bar countdown">
+          <span id="pill-price" class="pill-price">--</span>
+          <span id="pill-countdown" class="pill-countdown">--:--</span>
+        </div>
+        <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Price Line">+</button>
+        <div id="chart-container" class="chart-container"></div>
+      </main>
+    </div>
+
+    <div id="fyers-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fyers-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="fyers-modal-title">FYERS Candles &amp; Live Feed</h2>
+          <button type="button" class="icon-close" id="fyers-close" aria-label="Close">✕</button>
+        </div>
+
+        <form id="fyers-form" class="modal-body">
+          <div id="fyers-presets" class="preset-row">
+            <span class="preset-label">Presets:</span>
+          </div>
+
+          <div class="field-row">
+            <label for="fyers-appid">App ID (optional if token already has APP_ID:TOKEN)</label>
+            <input id="fyers-appid" type="text" class="input-control" placeholder="e.g. XXXXXXXX-100" autocomplete="off" />
+          </div>
+
+          <div class="field-row">
+            <label for="fyers-token">FYERS Access Token (or APP_ID:TOKEN)</label>
+            <input id="fyers-token" type="password" class="input-control" placeholder="Paste your FYERS token (or set FYERS_TOKEN in .env)" autocomplete="off" />
+          </div>
+
+          <div class="field-row">
+            <label for="fyers-symbol">Symbol</label>
+            <input id="fyers-symbol" type="text" class="input-control" value="NSE:NIFTY50-INDEX" />
+          </div>
+
+          <p id="fyers-status-msg" class="status-banner neutral">Disconnected · Set FYERS_TOKEN in .env or enter above</p>
+
+          <div class="modal-actions">
+            <button type="button" class="action-btn" id="fyers-disconnect">Disconnect</button>
+            <button type="submit" class="primary-btn">Load &amp; Stream</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
