@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import { fyersDataSocket } from 'fyers-api-v3';
+import WebSocket from 'ws';
 
 function buildFyersAuth(appId, token) {
   const cleanToken = (token || '').trim();
@@ -18,6 +19,13 @@ export default defineConfig(({ mode }) => {
     .trim()
     .replace(/\/+$/, '');
   const envSymbol = (env.FYERS_SYMBOL || env.VITE_FYERS_SYMBOL || 'MCX:CRUDEOIL27JANFUT').trim();
+
+  const neoToken = (env.NEO_TOKEN || env.VITE_NEO_TOKEN || '').trim();
+  const neoSid = (env.NEO_SID || env.VITE_NEO_SID || '').trim();
+  const neoBaseUrl = (env.NEO_BASE_URL || env.VITE_NEO_BASE_URL || 'https://cis.kotaksecurities.com')
+    .trim()
+    .replace(/\/+$/, '');
+  const kotakOrderApiKey = (env.KOTAK_ORDER_API_KEY || 'SKB9178').trim();
 
   let activeSocket = null;
   let activeAuth = '';
@@ -66,11 +74,13 @@ export default defineConfig(({ mode }) => {
               const exchange = symbol.split(':')[0] || '';
               const description = (cols[1] || symbol).trim();
               const shortName = (cols[13] || symbol.split(':')[1] || symbol).trim();
+              const lotSize = Math.max(1, parseInt(cols[3], 10) || 1);
               all.push({
                 symbol,
                 shortName,
                 description,
                 exchange,
+                lotSize,
                 category: classifySymbol(symbol, exchange),
               });
             }
@@ -192,11 +202,138 @@ export default defineConfig(({ mode }) => {
     }
   }
 
+  let neoSocket = null;
+  let neoCredsKey = '';
+  let neoConnected = false;
+  const neoClients = new Set();
+
+  function broadcastNeo(event, payload) {
+    const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const res of neoClients) {
+      res.write(frame);
+    }
+  }
+
+  function ensureKotakOrderSocket(token, sid, baseUrl, targetRes) {
+    const key = `${baseUrl}|${sid}|${token}`;
+    if (neoSocket && neoCredsKey === key) {
+      sendSse(targetRes, 'status', {
+        status: neoConnected ? 'connected' : 'connecting',
+        message: neoConnected ? 'Kotak Order WS connected' : 'Connecting Kotak Order WS...',
+      });
+      return;
+    }
+
+    if (neoSocket) {
+      try {
+        neoSocket.close(1000, 'Reconnect');
+      } catch {
+        // ignore
+      }
+      neoSocket = null;
+    }
+
+    neoCredsKey = key;
+    neoConnected = false;
+
+    let wsUrl;
+    try {
+      const u = new URL(baseUrl);
+      u.protocol = u.protocol === 'http:' ? 'ws:' : 'wss:';
+      u.pathname = '/realtime';
+      u.search = '';
+      u.hash = '';
+      wsUrl = u.toString();
+    } catch (err) {
+      sendSse(targetRes, 'kotak_error', { message: err?.message || 'Invalid Kotak Base URL' });
+      return;
+    }
+
+    const skt = new WebSocket(wsUrl);
+    neoSocket = skt;
+
+    skt.on('open', () => {
+      skt.send(`{type:cn,Authorization:${token},Sid:${sid},src:WEB}`);
+      broadcastNeo('status', { status: 'connecting', message: 'Kotak WS handshake sent...' });
+    });
+
+    skt.on('message', (raw) => {
+      const text = raw.toString();
+      let msg;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        broadcastNeo('activity', { kind: 'raw', text });
+        return;
+      }
+      if (msg?.type === 'cn' || msg?.ak === 'ok') {
+        neoConnected = true;
+        broadcastNeo('status', { status: 'connected', message: 'Kotak Order WS connected' });
+        broadcastNeo('activity', { kind: 'connection', data: msg });
+      } else if (msg?.type === 'order') {
+        broadcastNeo('order', msg.data || msg);
+      } else if (msg?.type === 'position') {
+        broadcastNeo('position', msg.data || msg);
+      } else {
+        broadcastNeo('activity', { kind: msg?.type || 'other', data: msg });
+      }
+    });
+
+    skt.on('error', () => {
+      neoConnected = false;
+      broadcastNeo('kotak_error', { message: 'Kotak Order WebSocket error (check token/SID)' });
+    });
+
+    skt.on('close', (code) => {
+      neoConnected = false;
+      broadcastNeo('status', { status: 'disconnected', message: `Kotak WS closed (${code})` });
+    });
+  }
+
   return {
     plugins: [
       {
         name: 'fyers-env-and-stream',
         configureServer(server) {
+          server.middlewares.use('/kotak-order-config', (_req, res) => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(
+              JSON.stringify({
+                configured: Boolean(neoToken && neoSid),
+                baseUrl: neoBaseUrl,
+              }),
+            );
+          });
+
+          server.middlewares.use('/kotak-order-stream', (req, res) => {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const token = (url.searchParams.get('token') || neoToken).trim();
+            const sid = (url.searchParams.get('sid') || neoSid).trim();
+            const baseUrl = (url.searchParams.get('baseUrl') || neoBaseUrl).trim().replace(/\/+$/, '');
+
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream',
+              'Cache-Control': 'no-cache',
+              Connection: 'keep-alive',
+            });
+            res.write(':ok\n\n');
+
+            if (!token || !sid) {
+              sendSse(res, 'kotak_error', {
+                message: 'Set NEO_TOKEN & NEO_SID in .env or connect in Kotak Neo modal',
+              });
+              res.end();
+              return;
+            }
+
+            neoClients.add(res);
+            ensureKotakOrderSocket(token, sid, baseUrl, res);
+
+            req.on('close', () => {
+              neoClients.delete(res);
+            });
+          });
+
           server.middlewares.use('/fyers-config', (_req, res) => {
             res.setHeader('Content-Type', 'application/json');
             res.end(
@@ -204,6 +341,20 @@ export default defineConfig(({ mode }) => {
                 configured: Boolean(envAuth),
                 symbol: envSymbol,
                 baseUrl: envBaseUrl,
+              }),
+            );
+          });
+
+          server.middlewares.use('/fyers-symbol-info', async (req, res) => {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const symbol = (url.searchParams.get('symbol') || '').trim().toUpperCase();
+            const all = await loadFyersSymbols();
+            const found = all.find((item) => item.symbol.toUpperCase() === symbol);
+            res.setHeader('Content-Type', 'application/json');
+            res.end(
+              JSON.stringify({
+                symbol,
+                lotSize: found?.lotSize || 1,
               }),
             );
           });
@@ -261,14 +412,13 @@ export default defineConfig(({ mode }) => {
               return;
             }
 
+            const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
             const filtered = [];
             for (const item of all) {
               if (category !== 'All' && item.category !== category) continue;
-              if (q) {
-                const symUp = item.symbol.toUpperCase();
-                const descUp = item.description.toUpperCase();
-                const shortUp = item.shortName.toUpperCase();
-                if (!symUp.includes(q) && !descUp.includes(q) && !shortUp.includes(q)) continue;
+              if (tokens.length > 0) {
+                const haystack = `${item.symbol} ${item.description} ${item.shortName}`.toUpperCase();
+                if (!tokens.every((tok) => haystack.includes(tok))) continue;
               }
               filtered.push(item);
               if (filtered.length >= 250) break;
@@ -319,6 +469,42 @@ export default defineConfig(({ mode }) => {
     ],
     server: {
       proxy: {
+        '/brinto-api': {
+          target: 'https://trade.brinto.in',
+          changeOrigin: true,
+          secure: true,
+          rewrite: (path) => path.replace(/^\/brinto-api/, ''),
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq) => {
+              proxyReq.setHeader('x-api-key', kotakOrderApiKey);
+              proxyReq.setHeader('accept', 'application/json');
+            });
+          },
+        },
+        '/kotak-trade': {
+          target: neoBaseUrl,
+          changeOrigin: true,
+          secure: true,
+          rewrite: (path) => path.replace(/^\/kotak-trade/, ''),
+          router: (req) => {
+            const custom = req.headers['x-kotak-base-url'];
+            if (typeof custom === 'string' && /^https?:\/\//i.test(custom)) {
+              return custom;
+            }
+            return neoBaseUrl;
+          },
+          configure: (proxy) => {
+            proxy.on('proxyReq', (proxyReq, req) => {
+              if (!req.headers.auth && neoToken) {
+                proxyReq.setHeader('Auth', neoToken);
+              }
+              if (!req.headers.sid && neoSid) {
+                proxyReq.setHeader('Sid', neoSid);
+              }
+              proxyReq.setHeader('neo-fin-key', 'neotradeapi');
+            });
+          },
+        },
         '/fyers-api': {
           target: envBaseUrl,
           changeOrigin: true,

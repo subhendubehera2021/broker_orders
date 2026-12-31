@@ -26,6 +26,15 @@ import {
   fetchFyersOptionChain,
   startFyersFeed,
 } from './fyers-feed.js';
+import {
+  cancelKotakOrder,
+  fetchKotakOrders,
+  fetchKotakPositions,
+  placeBrintoKotakOrder,
+  placeKotakOrder,
+  startKotakOrderStream,
+} from './kotak-orders.js';
+import { TradeOverlaysPrimitive } from './trade-overlays.js';
 
 const THEMES = {
   dark: {
@@ -48,8 +57,8 @@ const state = {
   timeframe: '15m',
   chartType: 'candlestick',
   theme: 'dark',
-  showVolume: true,
-  showSma: true,
+  showVolume: false,
+  showSma: false,
   showEma: false,
   showBb: false,
   showVwap: false,
@@ -63,6 +72,7 @@ const state = {
   priceLines: [],
   isLive: true,
   symbol: 'MCX:CRUDEOIL27JANFUT',
+  lotSize: 1,
   auth: '',
   envConfigured: false,
   stopFeed: null,
@@ -138,8 +148,38 @@ const keepDrawingBtn = document.getElementById('keep-drawing-btn');
 const lockDrawingsBtn = document.getElementById('lock-drawings-btn');
 const hideDrawingsBtn = document.getElementById('hide-drawings-btn');
 const clearDrawingsBtn = document.getElementById('clear-drawings-btn');
+const brokerPanel = document.getElementById('broker-panel');
+const brokerToggleBtn = document.getElementById('broker-toggle-btn');
+const brokerChevron = document.getElementById('broker-chevron');
+const brokerBody = document.getElementById('broker-body');
+const kotakDot = document.getElementById('kotak-dot');
+const kotakStatusLabel = document.getElementById('kotak-status-label');
+const brokerUnrealizedEl = document.getElementById('broker-unrealized');
+const brokerRealizedEl = document.getElementById('broker-realized');
+const kotakConnectBtn = document.getElementById('kotak-connect-btn');
+const kotakRefreshBtn = document.getElementById('kotak-refresh-btn');
+const posCountEl = document.getElementById('pos-count');
+const ordCountEl = document.getElementById('ord-count');
+const positionsTbody = document.getElementById('positions-tbody');
+const ordersTbody = document.getElementById('orders-tbody');
+const kotakActivityLog = document.getElementById('kotak-activity-log');
+const kotakModal = document.getElementById('kotak-modal');
+const kotakClose = document.getElementById('kotak-close');
+const kotakForm = document.getElementById('kotak-form');
+const kotakTokenEl = document.getElementById('kotak-token');
+const kotakSidEl = document.getElementById('kotak-sid');
+const kotakBaseUrlEl = document.getElementById('kotak-baseurl');
+const kotakModalStatus = document.getElementById('kotak-modal-status');
+const kotakDisconnectBtn = document.getElementById('kotak-disconnect-btn');
 const drawingActionBar = document.getElementById('drawing-action-bar');
-const drawingActionLabel = document.getElementById('drawing-action-label');
+const dabColorInput = document.getElementById('dab-color-input');
+const dabColorBar = document.getElementById('dab-color-bar');
+const dabWidthBtn = document.getElementById('dab-width-btn');
+const dabWidthLabel = document.getElementById('dab-width-label');
+const dabStyleBtn = document.getElementById('dab-style-btn');
+const dabStyleLabel = document.getElementById('dab-style-label');
+const dabAlertBtn = document.getElementById('dab-alert-btn');
+const dabLockBtn = document.getElementById('dab-lock-btn');
 const dabHideBtn = document.getElementById('dab-hide-btn');
 const dabDeleteBtn = document.getElementById('dab-delete-btn');
 const linesToolBtn = document.getElementById('lines-tool-btn');
@@ -403,6 +443,7 @@ class CountdownAxisPrimitive {
 }
 
 const countdownPrimitive = new CountdownAxisPrimitive();
+const tradeOverlaysPrimitive = new TradeOverlaysPrimitive();
 
 function getDrawingStorageKey() {
   return `tv_drawings_${state.symbol}`;
@@ -426,6 +467,7 @@ function createMainSeries() {
   }
   if (mainSeries) {
     mainSeries.detachPrimitive(countdownPrimitive);
+    mainSeries.detachPrimitive(tradeOverlaysPrimitive);
     chart.removeSeries(mainSeries);
   }
 
@@ -459,6 +501,7 @@ function createMainSeries() {
   countdownPrimitive.chartType = state.chartType;
   countdownPrimitive.bars = state.bars;
   mainSeries.attachPrimitive(countdownPrimitive);
+  mainSeries.attachPrimitive(tradeOverlaysPrimitive);
 
   drawingManager = new DrawingManager(chart, mainSeries, {
     bars: () => state.bars,
@@ -504,8 +547,10 @@ function createMainSeries() {
   });
 
   state.priceLines = [];
+  state.brokerPriceLines = [];
   renderObjectsPanel();
   updateDrawingActionBar();
+  syncChartTradeOverlays();
 }
 
 function updateDrawingActionBar() {
@@ -518,14 +563,77 @@ function updateDrawingActionBar() {
     drawingActionBar.classList.add('hidden');
     return;
   }
-  if (selectedIds.length === 1) {
-    const item = drawingManager.get(selectedIds[0]);
-    drawingActionLabel.textContent = item ? item.kind : 'Selected';
-  } else {
-    drawingActionLabel.textContent = `${selectedIds.length} selected`;
+  const first = drawingManager.get(selectedIds[0]);
+  if (first) {
+    const color = first.style?.color || '#2962ff';
+    const width = first.style?.lineWidth || 1;
+    const style = first.style?.lineStyle ?? 0;
+    dabColorInput.value = color;
+    dabColorBar.style.background = color;
+    dabWidthLabel.textContent = `— ${width}px`;
+    dabStyleLabel.textContent = style === 2 ? '---' : style === 1 ? '···' : '───';
+    dabLockBtn.classList.toggle('active', Boolean(first.locked));
   }
   drawingActionBar.classList.remove('hidden');
 }
+
+function updateSelectedDrawings(mutator) {
+  if (!drawingManager) return;
+  for (const id of drawingManager.selection()) {
+    const item = drawingManager.get(id);
+    if (!item) continue;
+    drawingManager.update(mutator(item));
+  }
+  updateDrawingActionBar();
+}
+
+dabColorInput.addEventListener('input', (e) => {
+  const color = e.target.value;
+  updateSelectedDrawings((item) => ({
+    ...item,
+    style: { ...(item.style || {}), color },
+  }));
+});
+
+dabWidthBtn.addEventListener('click', () => {
+  const widths = [1, 2, 3, 4];
+  updateSelectedDrawings((item) => {
+    const cur = item.style?.lineWidth || 1;
+    const next = widths[(widths.indexOf(cur) + 1) % widths.length];
+    return { ...item, style: { ...(item.style || {}), lineWidth: next } };
+  });
+});
+
+dabStyleBtn.addEventListener('click', () => {
+  const styles = [0, 2, 1];
+  updateSelectedDrawings((item) => {
+    const cur = item.style?.lineStyle ?? 0;
+    const next = styles[(styles.indexOf(cur) + 1) % styles.length];
+    return { ...item, style: { ...(item.style || {}), lineStyle: next } };
+  });
+});
+
+dabAlertBtn.addEventListener('click', () => {
+  if (!drawingManager) return;
+  const ids = drawingManager.selection();
+  const first = ids.length ? drawingManager.get(ids[0]) : null;
+  const price = first?.points?.[0]?.price;
+  if (Number.isFinite(price)) {
+    addChartPriceLine({
+      price,
+      color: '#f59e0b',
+      lineStyle: LineStyle.Dashed,
+      title: `Alert ${price.toFixed(2)}`,
+    });
+  }
+});
+
+dabLockBtn.addEventListener('click', () => {
+  updateSelectedDrawings((item) => ({
+    ...item,
+    locked: !item.locked,
+  }));
+});
 
 function syncSeriesData() {
   if (!mainSeries) return;
@@ -637,6 +745,7 @@ function pushLiveBarToChart(bar) {
   updateLegend(bar);
   countdownPrimitive.bars = state.bars;
   countdownPrimitive.refresh();
+  updateChartPositionPnls(bar.close);
 }
 
 function setFyersStatus(status, message) {
@@ -683,6 +792,7 @@ function startFyersConnection({ auth = '', symbol }) {
     onHistory: (bars) => {
       state.bars = bars;
       syncSeriesData();
+      syncChartTradeOverlays();
       chart.timeScale().fitContent();
     },
     onTick: (tick) => {
@@ -945,11 +1055,33 @@ function updateSymbolPillLabel(sym) {
   symbolPillLabel.textContent = short;
 }
 
-function switchChartSymbol(nextSymbol) {
+async function syncLotSizeForSymbol(symbol, hintLotSize = null) {
+  let lot = Number(hintLotSize);
+  if (!Number.isFinite(lot) || lot < 1) {
+    lot = 1;
+    try {
+      const res = await fetch(`/fyers-symbol-info?symbol=${encodeURIComponent(symbol)}`);
+      if (res.ok) {
+        const info = await res.json();
+        if (Number(info?.lotSize) >= 1) lot = Number(info.lotSize);
+      }
+    } catch {
+      // keep default lot 1
+    }
+  }
+  state.lotSize = lot;
+  orderQtyEl.min = String(lot);
+  orderQtyEl.step = String(lot);
+  orderQtyEl.value = String(lot);
+  orderQtyEl.title = `Quantity (Lot size: ${lot})`;
+}
+
+function switchChartSymbol(nextSymbol, hintLotSize = null) {
   state.symbol = nextSymbol;
   fyersSymbolEl.value = nextSymbol;
   updateSymbolPillLabel(nextSymbol);
   renderWatchlistPanel();
+  void syncLotSizeForSymbol(nextSymbol, hintLotSize);
   if (state.auth || state.envConfigured) {
     startFyersConnection({
       auth: state.auth,
@@ -957,6 +1089,61 @@ function switchChartSymbol(nextSymbol) {
     });
   } else {
     resetChartSeries();
+  }
+}
+
+function getKotakTradingSymbol() {
+  if (kotakState.activeTradingSymbol) return kotakState.activeTradingSymbol;
+  return state.symbol.includes(':') ? state.symbol.split(':')[1] : state.symbol;
+}
+
+async function submitChartOrder({
+  transactionType,
+  orderType,
+  price = 0,
+  triggerPrice = 0,
+  color = '#2962ff',
+  title = 'Order',
+}) {
+  const lot = Math.max(1, state.lotSize || 1);
+  let qty = Math.max(lot, Number(orderQtyEl.value) || lot);
+  if (qty % lot !== 0) {
+    qty = Math.ceil(qty / lot) * lot;
+    orderQtyEl.value = String(qty);
+  }
+  const tradingSymbol = getKotakTradingSymbol();
+  const displayPrice =
+    price > 0 ? price : state.bars.length > 0 ? state.bars[state.bars.length - 1].close : 0;
+
+  if (displayPrice > 0) {
+    addChartPriceLine({
+      price: displayPrice,
+      color,
+      lineStyle: LineStyle.Dashed,
+      title: `${title} (${qty})`,
+    });
+  }
+
+  appendKotakActivity(
+    `Placing ${transactionType === 'B' ? 'BUY' : 'SELL'} ${qty} ${tradingSymbol} (${orderType}${price > 0 ? ` @ ${price.toFixed(2)}` : ''})...`,
+  );
+
+  try {
+    const res = await placeBrintoKotakOrder({
+      tradingSymbol,
+      transactionType,
+      quantity: String(qty),
+      product: 'NRML',
+      orderType,
+      price: orderType === 'MKT' ? '0' : String(Number(price).toFixed(2)),
+      triggerPrice: triggerPrice > 0 ? String(Number(triggerPrice).toFixed(2)) : '0',
+      validity: 'DAY',
+      amo: 'NO',
+    });
+    appendKotakActivity(`Order placed: ${JSON.stringify(res).slice(0, 120)}`);
+    void refreshKotakData();
+  } catch (err) {
+    appendKotakActivity(`Order failed: ${err.message}`);
   }
 }
 
@@ -988,10 +1175,11 @@ function openPlusMenu(price, btnRect) {
           label: `Sell 1 ${sym} @ ${priceStr} limit`,
           shortcut: '⌥ ⇧ S',
           action: () =>
-            addChartPriceLine({
+            void submitChartOrder({
+              transactionType: 'S',
+              orderType: 'L',
               price,
-              color: '#ef5350',
-              lineStyle: LineStyle.Dashed,
+              color: '#f23645',
               title: 'Sell Limit',
             }),
         }
@@ -1000,10 +1188,11 @@ function openPlusMenu(price, btnRect) {
           label: `Buy 1 ${sym} @ ${priceStr} limit`,
           shortcut: '⌥ ⇧ B',
           action: () =>
-            addChartPriceLine({
+            void submitChartOrder({
+              transactionType: 'B',
+              orderType: 'L',
               price,
-              color: '#26a69a',
-              lineStyle: LineStyle.Dashed,
+              color: '#089981',
               title: 'Buy Limit',
             }),
         },
@@ -1013,10 +1202,12 @@ function openPlusMenu(price, btnRect) {
           label: `Buy 1 ${sym} @ ${priceStr} stop`,
           shortcut: '',
           action: () =>
-            addChartPriceLine({
-              price,
-              color: '#26a69a',
-              lineStyle: LineStyle.Dashed,
+            void submitChartOrder({
+              transactionType: 'B',
+              orderType: 'SL-M',
+              price: 0,
+              triggerPrice: price,
+              color: '#089981',
               title: 'Buy Stop',
             }),
         }
@@ -1025,10 +1216,12 @@ function openPlusMenu(price, btnRect) {
           label: `Sell 1 ${sym} @ ${priceStr} stop`,
           shortcut: '',
           action: () =>
-            addChartPriceLine({
-              price,
-              color: '#ef5350',
-              lineStyle: LineStyle.Dashed,
+            void submitChartOrder({
+              transactionType: 'S',
+              orderType: 'SL-M',
+              price: 0,
+              triggerPrice: price,
+              color: '#f23645',
               title: 'Sell Stop',
             }),
         },
@@ -1037,11 +1230,12 @@ function openPlusMenu(price, btnRect) {
       label: `Add order on ${sym} at ${priceStr}...`,
       shortcut: '⇧ T',
       action: () =>
-        addChartPriceLine({
+        void submitChartOrder({
+          transactionType: isAbove ? 'S' : 'B',
+          orderType: 'L',
           price,
           color: '#2962ff',
-          lineStyle: LineStyle.Dashed,
-          title: `Order ${priceStr}`,
+          title: `Limit ${priceStr}`,
         }),
     },
     { divider: true },
@@ -1049,13 +1243,28 @@ function openPlusMenu(price, btnRect) {
       icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2.5"/></svg>`,
       label: `Draw horizontal line at ${priceStr}`,
       shortcut: '⌥ H',
-      action: () =>
-        addChartPriceLine({
-          price,
-          color: '#2962ff',
-          lineStyle: LineStyle.Solid,
-          title: '',
-        }),
+      action: () => {
+        const lastTime =
+          state.bars.length > 0 ? state.bars[state.bars.length - 1].time : Math.floor(Date.now() / 1000);
+        if (drawingManager) {
+          const created = drawingManager.add({
+            kind: 'horizontal-line',
+            points: [{ time: lastTime, price: Number(price.toFixed(2)) }],
+            style: { color: '#2962ff', lineWidth: 1, lineStyle: 0 },
+          });
+          if (created?.id) {
+            drawingManager.select([created.id]);
+            updateDrawingActionBar();
+          }
+        } else {
+          addChartPriceLine({
+            price,
+            color: '#2962ff',
+            lineStyle: LineStyle.Solid,
+            title: '',
+          });
+        }
+      },
     },
   ];
 
@@ -1277,26 +1486,22 @@ quickAlertBtn.addEventListener('click', () => {
 });
 
 quickSellBtn.addEventListener('click', () => {
-  if (state.bars.length === 0) return;
-  const lastClose = state.bars[state.bars.length - 1].close;
-  const qty = Math.max(1, Number(orderQtyEl.value) || 1);
-  addChartPriceLine({
-    price: lastClose,
-    color: '#ef5350',
-    lineStyle: LineStyle.Dashed,
-    title: `SELL ${qty}`,
+  void submitChartOrder({
+    transactionType: 'S',
+    orderType: 'MKT',
+    price: 0,
+    color: '#f23645',
+    title: 'SELL MKT',
   });
 });
 
 quickBuyBtn.addEventListener('click', () => {
-  if (state.bars.length === 0) return;
-  const lastClose = state.bars[state.bars.length - 1].close;
-  const qty = Math.max(1, Number(orderQtyEl.value) || 1);
-  addChartPriceLine({
-    price: lastClose,
+  void submitChartOrder({
+    transactionType: 'B',
+    orderType: 'MKT',
+    price: 0,
     color: '#2962ff',
-    lineStyle: LineStyle.Dashed,
-    title: `BUY ${qty}`,
+    title: 'BUY MKT',
   });
 });
 
@@ -1376,6 +1581,21 @@ chartStage.addEventListener('mousemove', (e) => {
     hoverPlusBtn.classList.toggle('is-hovered', overBtn);
     chartStage.classList.toggle('plus-cursor', overBtn);
   }
+
+  const rect = chartContainer.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const hitClose = tradeOverlaysPrimitive.hitTestClose(x, y);
+  let hoverChanged = false;
+  for (const item of tradeOverlaysPrimitive.items) {
+    const nextHover = item === hitClose;
+    if (item.hoveredClose !== nextHover) {
+      item.hoveredClose = nextHover;
+      hoverChanged = true;
+    }
+  }
+  if (hoverChanged) tradeOverlaysPrimitive.refresh();
+  chartStage.classList.toggle('plus-cursor', overBtn || Boolean(hitClose));
 });
 
 chartStage.addEventListener('mouseleave', () => {
@@ -1387,6 +1607,12 @@ chartStage.addEventListener('mouseleave', () => {
 });
 
 chartStage.addEventListener('click', (e) => {
+  const rect = chartContainer.getBoundingClientRect();
+  const closeHit = tradeOverlaysPrimitive.hitTestClose(e.clientX - rect.left, e.clientY - rect.top);
+  if (closeHit?.onClose) {
+    void closeHit.onClose();
+    return;
+  }
   if (!isPointInPlusBtn(e.clientX, e.clientY)) return;
   if (!mainSeries || hoveredPrice === null || !Number.isFinite(hoveredPrice)) return;
   if (!plusMenuEl.classList.contains('hidden') && menuOpenPrice !== null) {
@@ -1914,6 +2140,538 @@ function updateBarCountdown() {
 updateBarCountdown();
 setInterval(updateBarCountdown, 1000);
 
+const kotakState = {
+  token: '',
+  sid: '',
+  baseUrl: 'https://cis.kotaksecurities.com',
+  envConfigured: false,
+  stopStream: null,
+  positions: [],
+  orders: [],
+  activity: [],
+};
+
+function setKotakOrderStatus(status, message) {
+  kotakDot.classList.remove('connected', 'connecting', 'error');
+  kotakModalStatus.classList.remove('connected', 'error', 'neutral');
+  if (status === 'connected') {
+    kotakDot.classList.add('connected');
+    kotakModalStatus.classList.add('connected');
+    kotakStatusLabel.textContent = 'Kotak Neo · Live';
+  } else if (status === 'connecting') {
+    kotakDot.classList.add('connecting');
+    kotakModalStatus.classList.add('neutral');
+    kotakStatusLabel.textContent = 'Kotak Neo · Connecting';
+  } else if (status === 'error') {
+    kotakDot.classList.add('error');
+    kotakModalStatus.classList.add('error');
+    kotakStatusLabel.textContent = 'Kotak Neo · Error';
+  } else {
+    kotakModalStatus.classList.add('neutral');
+    kotakStatusLabel.textContent = 'Kotak Neo';
+  }
+  kotakModalStatus.textContent = message;
+}
+
+function appendKotakActivity(text) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  kotakState.activity.unshift(`[${ts}] ${text}`);
+  if (kotakState.activity.length > 50) kotakState.activity.length = 50;
+  kotakActivityLog.innerHTML = kotakState.activity
+    .map((line) => `<div class="activity-row">${line}</div>`)
+    .join('');
+}
+
+function normalizePositionQty(pos) {
+  const buyQty = Number(pos.flBuyQty ?? pos.cfBuyQty ?? 0);
+  const sellQty = Number(pos.flSellQty ?? pos.cfSellQty ?? 0);
+  const net = Number(pos.netQty ?? buyQty - sellQty);
+  return net;
+}
+
+function kotakExchangeToFyers(exSeg = '') {
+  const s = String(exSeg).toLowerCase();
+  if (s.includes('mcx')) return 'MCX';
+  if (s.includes('bse')) return 'BSE';
+  return 'NSE';
+}
+
+async function openChartForKotakSymbol(record) {
+  const trdSym = record?.trdSym || record?.sym || '';
+  if (!trdSym || trdSym === '--') return;
+  const exch = kotakExchangeToFyers(record?.exSeg);
+  let targetSymbol = `${exch}:${trdSym}`;
+
+  const trySearch = async (query, category = 'All') => {
+    const res = await fetch(
+      `/fyers-search?q=${encodeURIComponent(query)}&category=${encodeURIComponent(category)}`,
+    );
+    if (!res.ok) return [];
+    const { items = [] } = await res.json();
+    return items;
+  };
+
+  try {
+    const upper = trdSym.toUpperCase();
+    let items = await trySearch(trdSym);
+    let match =
+      items.find((i) => i.exchange === exch && i.symbol.toUpperCase().endsWith(`:${upper}`)) ||
+      items.find((i) => i.exchange === exch && i.symbol.toUpperCase().includes(upper));
+
+    if (!match) {
+      const base = (record?.sym || trdSym.match(/^[A-Z]+/i)?.[0] || '').toUpperCase();
+      const optMatch = upper.match(/(CE|PE)$/);
+      const optType = record?.optTp === 'CE' || record?.optTp === 'PE' ? record.optTp : optMatch?.[1];
+      const strikeNum = Number(record?.stkPrc);
+      const strikeStr =
+        Number.isFinite(strikeNum) && strikeNum > 0
+          ? String(Math.round(strikeNum) === strikeNum ? Math.round(strikeNum) : strikeNum)
+          : upper.match(/(\d+)(?:CE|PE)$/)?.[1] || '';
+
+      if (base && optType && strikeStr) {
+        items = await trySearch(`${base} ${strikeStr} ${optType}`, 'All');
+        const expDay = record?.expDt ? String(record.expDt).match(/\b(\d{1,2})\b/)?.[1] : '';
+        match =
+          (expDay &&
+            items.find(
+              (i) => i.exchange === exch && i.description.includes(expDay),
+            )) ||
+          items.find((i) => i.exchange === exch) ||
+          items[0];
+      } else if (base && upper.endsWith('FUT')) {
+        items = await trySearch(`${base} FUT`, 'Futures');
+        match = items.find((i) => i.exchange === exch) || items[0];
+      } else if (base) {
+        items = await trySearch(base, 'All');
+        match = items.find((i) => i.exchange === exch) || items[0];
+      }
+    }
+
+    if (match?.symbol) {
+      targetSymbol = match.symbol;
+    }
+  } catch {
+    // fallback to constructed symbol
+  }
+
+  kotakState.activeTradingSymbol = trdSym;
+  const hintLot = Number(record?.lotSz) >= 1 ? Number(record.lotSz) : null;
+  switchChartSymbol(targetSymbol, hintLot);
+}
+
+function renderKotakPositions() {
+  const active = kotakState.positions.filter((p) => normalizePositionQty(p) !== 0);
+  posCountEl.textContent = String(active.length);
+
+  let totalUnrealized = 0;
+  let totalRealized = 0;
+
+  for (const p of kotakState.positions) {
+    totalRealized += Number(p.realisedPnl ?? p.rpnl ?? 0) || 0;
+  }
+
+  if (active.length === 0) {
+    positionsTbody.innerHTML =
+      '<tr><td colspan="8" class="table-empty">No open Kotak Neo positions.</td></tr>';
+  } else {
+    positionsTbody.innerHTML = '';
+    for (const pos of active) {
+      const qty = normalizePositionQty(pos);
+      const isLong = qty > 0;
+      const absQty = Math.abs(qty);
+      const sym = pos.trdSym || pos.sym || '--';
+      const avg = Number(pos.buyAvg ?? pos.sellAvg ?? pos.avgPrc ?? 0) || 0;
+      const ltp =
+        Number(pos.ltp ?? 0) ||
+        (state.bars.length > 0 ? state.bars[state.bars.length - 1].close : avg);
+      const pnl = Number(pos.urPnl ?? pos.mtm ?? (ltp - avg) * qty) || 0;
+      totalUnrealized += pnl;
+
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${sym}</td>
+        <td class="${isLong ? 'side-long' : 'side-short'}">${isLong ? 'Long' : 'Short'}</td>
+        <td>${absQty}</td>
+        <td>${avg.toFixed(2)}</td>
+        <td>${ltp.toFixed(2)}</td>
+        <td class="${pnl >= 0 ? 'pnl-pos' : 'pnl-neg'}">${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}</td>
+        <td>${pos.prod || 'NRML'}</td>
+        <td><button type="button" class="object-remove" title="Close Position">✕</button></td>
+      `;
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('.object-remove')) return;
+        void openChartForKotakSymbol(pos);
+      });
+      tr.querySelector('.object-remove').addEventListener('click', async () => {
+        try {
+          await placeKotakOrder(kotakState, {
+            am: 'NO',
+            dq: '0',
+            es: pos.exSeg || 'nse_fo',
+            mp: '0',
+            pc: pos.prod || 'NRML',
+            pf: 'N',
+            pr: '0',
+            pt: 'MKT',
+            qt: String(absQty),
+            rt: 'DAY',
+            tp: '0',
+            ts: sym,
+            tt: isLong ? 'S' : 'B',
+          });
+          appendKotakActivity(`Close order submitted for ${sym} (${absQty})`);
+          void refreshKotakData();
+        } catch (err) {
+          appendKotakActivity(`Close failed: ${err.message}`);
+        }
+      });
+      positionsTbody.appendChild(tr);
+    }
+  }
+
+  brokerUnrealizedEl.textContent = `${totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}`;
+  brokerUnrealizedEl.className = totalUnrealized >= 0 ? 'up' : 'down';
+  brokerRealizedEl.textContent = `${totalRealized >= 0 ? '+' : ''}${totalRealized.toFixed(2)}`;
+  brokerRealizedEl.className = totalRealized >= 0 ? 'up' : 'down';
+}
+
+function isOpenOrderStatus(status = '') {
+  const s = String(status).toLowerCase().trim();
+  if (!s) return false;
+  if (s === 'cancelled' || s === 'rejected' || s === 'complete' || s === 'traded') return false;
+  return (
+    s.includes('open') ||
+    s.includes('pending') ||
+    s.includes('req received') ||
+    s.includes('after market')
+  );
+}
+
+function renderKotakOrders() {
+  ordCountEl.textContent = String(kotakState.orders.length);
+  if (kotakState.orders.length === 0) {
+    ordersTbody.innerHTML =
+      '<tr><td colspan="8" class="table-empty">No Kotak Neo orders today.</td></tr>';
+    return;
+  }
+
+  ordersTbody.innerHTML = '';
+  for (const ord of kotakState.orders) {
+    const sym = ord.trdSym || ord.sym || '--';
+    const side = ord.trnsTp === 'B' ? 'Buy' : 'Sell';
+    const qty = ord.qty ?? ord.fldQty ?? '--';
+    const type = ord.prcTp || '--';
+    const price = Number(ord.prc ?? ord.avgPrc ?? 0).toFixed(2);
+    const status = ord.ordSt || ord.stat || '--';
+    const orderId = ord.nOrdNo || ord.ordNo || '';
+    const isOpen = isOpenOrderStatus(status);
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${sym}</td>
+      <td class="${side === 'Buy' ? 'side-long' : 'side-short'}">${side}</td>
+      <td>${qty}</td>
+      <td>${type}</td>
+      <td>${price}</td>
+      <td>${status}</td>
+      <td>${orderId}</td>
+      <td>${isOpen && orderId ? '<button type="button" class="object-remove" title="Cancel Order">✕</button>' : '--'}</td>
+    `;
+    tr.addEventListener('click', (e) => {
+      if (e.target.closest('.object-remove')) return;
+      void openChartForKotakSymbol(ord);
+    });
+    const cancelBtn = tr.querySelector('.object-remove');
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', async () => {
+        try {
+          await cancelKotakOrder(kotakState, orderId);
+          appendKotakActivity(`Cancelled order ${orderId}`);
+          void refreshKotakData();
+        } catch (err) {
+          appendKotakActivity(`Cancel failed: ${err.message}`);
+        }
+      });
+    }
+    ordersTbody.appendChild(tr);
+  }
+}
+
+function isSameChartSymbol(record) {
+  const trdSym = typeof record === 'string' ? record : record?.trdSym || record?.sym || '';
+  if (!trdSym) return false;
+  const activeShort = (state.symbol.includes(':') ? state.symbol.split(':')[1] : state.symbol).toUpperCase();
+  const kotakShort = getKotakTradingSymbol().toUpperCase();
+  const candidate = trdSym.toUpperCase();
+  if (candidate === activeShort || candidate === kotakShort) return true;
+
+  if (record && typeof record === 'object') {
+    const base = String(record.sym || '').toUpperCase();
+    const opt = String(record.optTp || '').toUpperCase();
+    const strikeNum = Number(record.stkPrc);
+    const strikeStr =
+      Number.isFinite(strikeNum) && strikeNum > 0
+        ? String(Math.round(strikeNum) === strikeNum ? Math.round(strikeNum) : strikeNum)
+        : '';
+    if (base && opt && strikeStr) {
+      return activeShort.startsWith(base) && activeShort.endsWith(`${strikeStr}${opt}`);
+    }
+  }
+  return false;
+}
+
+function updateChartPositionPnls(ltp) {
+  if (!Number.isFinite(ltp)) return;
+  let changed = false;
+  for (const item of tradeOverlaysPrimitive.items) {
+    if (item.kind !== 'position') continue;
+    const pnl = (ltp - item.price) * item.qty;
+    item.infoLabel = `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`;
+    item.infoColor = pnl >= 0 ? '#089981' : '#f23645';
+    changed = true;
+  }
+  if (changed) {
+    tradeOverlaysPrimitive.refresh();
+  }
+}
+
+function syncChartTradeOverlays() {
+  if (Array.isArray(state.brokerPriceLines)) {
+    for (const line of state.brokerPriceLines) {
+      try {
+        mainSeries?.removePriceLine(line);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  state.brokerPriceLines = [];
+
+  if (!mainSeries) {
+    tradeOverlaysPrimitive.setItems([]);
+    return;
+  }
+
+  const lastClose = state.bars.length > 0 ? state.bars[state.bars.length - 1].close : null;
+  const items = [];
+
+  // Active positions on current symbol
+  for (const pos of kotakState.positions) {
+    const qty = normalizePositionQty(pos);
+    if (qty === 0) continue;
+    const sym = pos.trdSym || pos.sym || '';
+    if (!isSameChartSymbol(pos)) continue;
+
+    const avg = Number(pos.buyAvg ?? pos.sellAvg ?? pos.avgPrc ?? 0) || 0;
+    if (avg <= 0) continue;
+
+    const isLong = qty > 0;
+    const color = isLong ? '#2962ff' : '#f23645';
+    const line = mainSeries.createPriceLine({
+      price: avg,
+      color,
+      lineWidth: 1,
+      lineStyle: LineStyle.Solid,
+      axisLabelVisible: true,
+      priceLineVisible: false,
+      title: '',
+    });
+    state.brokerPriceLines.push(line);
+
+    const ltp = Number(pos.ltp ?? 0) || lastClose || avg;
+    const pnl = Number(pos.urPnl ?? pos.mtm ?? (ltp - avg) * qty) || 0;
+
+    items.push({
+      kind: 'position',
+      price: avg,
+      qty,
+      isBuy: isLong,
+      qtyLabel: `${qty > 0 ? '+' : ''}${qty}`,
+      infoLabel: `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`,
+      infoColor: pnl >= 0 ? '#089981' : '#f23645',
+      hoveredClose: false,
+      onClose: async () => {
+        try {
+          await placeKotakOrder(kotakState, {
+            am: 'NO',
+            dq: '0',
+            es: pos.exSeg || 'nse_fo',
+            mp: '0',
+            pc: pos.prod || 'NRML',
+            pf: 'N',
+            pr: '0',
+            pt: 'MKT',
+            qt: String(Math.abs(qty)),
+            rt: 'DAY',
+            tp: '0',
+            ts: sym,
+            tt: isLong ? 'S' : 'B',
+          });
+          appendKotakActivity(`Close order submitted for ${sym}`);
+          void refreshKotakData();
+        } catch (err) {
+          appendKotakActivity(`Close failed: ${err.message}`);
+        }
+      },
+    });
+  }
+
+  // Open pending orders on current symbol
+  for (const ord of kotakState.orders) {
+    if (!isSameChartSymbol(ord)) continue;
+    const status = String(ord.ordSt || ord.stat || '').toLowerCase();
+    if (!isOpenOrderStatus(status)) continue;
+
+    const price = Number(ord.prc ?? ord.trgPrc ?? 0) || 0;
+    if (price <= 0) continue;
+
+    const isBuy = ord.trnsTp === 'B';
+    const qty = ord.qty ?? ord.fldQty ?? '';
+    const orderId = ord.nOrdNo || ord.ordNo || '';
+    const color = isBuy ? '#2962ff' : '#f23645';
+
+    const line = mainSeries.createPriceLine({
+      price,
+      color,
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: true,
+      priceLineVisible: false,
+      title: '',
+    });
+    state.brokerPriceLines.push(line);
+
+    items.push({
+      kind: 'order',
+      price,
+      qty: Number(qty) || 0,
+      isBuy,
+      qtyLabel: `${isBuy ? 'BUY' : 'SELL'} ${qty}`,
+      infoLabel: `${ord.prcTp || 'LMT'} @ ${price.toFixed(2)}`,
+      infoColor: '#d1d4dc',
+      hoveredClose: false,
+      onClose: async () => {
+        if (!orderId) return;
+        try {
+          await cancelKotakOrder(kotakState, orderId);
+          appendKotakActivity(`Cancelled order ${orderId}`);
+          void refreshKotakData();
+        } catch (err) {
+          appendKotakActivity(`Cancel failed: ${err.message}`);
+        }
+      },
+    });
+  }
+
+  tradeOverlaysPrimitive.setItems(items);
+}
+
+async function refreshKotakData() {
+  if (!kotakState.envConfigured && (!kotakState.token || !kotakState.sid)) return;
+  try {
+    const [positions, orders] = await Promise.all([
+      fetchKotakPositions(kotakState),
+      fetchKotakOrders(kotakState),
+    ]);
+    kotakState.positions = positions;
+    kotakState.orders = orders;
+    renderKotakPositions();
+    renderKotakOrders();
+    syncChartTradeOverlays();
+  } catch (err) {
+    appendKotakActivity(`Sync error: ${err.message}`);
+  }
+}
+
+function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotaksecurities.com' }) {
+  kotakState.stopStream?.();
+  kotakState.token = token;
+  kotakState.sid = sid;
+  kotakState.baseUrl = baseUrl;
+
+  kotakState.stopStream = startKotakOrderStream({
+    token,
+    sid,
+    baseUrl,
+    onStatus: (status, message) => {
+      setKotakOrderStatus(status, message);
+      appendKotakActivity(message);
+    },
+    onOrder: (order) => {
+      appendKotakActivity(`Order update: ${order.trdSym || order.nOrdNo || ''} ${order.ordSt || ''}`);
+      void refreshKotakData();
+    },
+    onPosition: (pos) => {
+      appendKotakActivity(`Position update: ${pos.trdSym || ''}`);
+      void refreshKotakData();
+    },
+    onActivity: (ev) => {
+      appendKotakActivity(`${ev.kind}: ${JSON.stringify(ev.data || ev.text).slice(0, 90)}`);
+    },
+    onError: (msg) => {
+      setKotakOrderStatus('error', msg);
+      appendKotakActivity(`Error: ${msg}`);
+    },
+  });
+
+  void refreshKotakData();
+}
+
+brokerToggleBtn.addEventListener('click', () => {
+  const isHidden = brokerBody.classList.toggle('hidden');
+  brokerChevron.textContent = isHidden ? '⌃' : '⌄';
+});
+
+document.querySelectorAll('[data-broker-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.brokerTab;
+    document.querySelectorAll('[data-broker-tab]').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+    });
+    document.getElementById('broker-tab-positions').classList.toggle('hidden', target !== 'positions');
+    document.getElementById('broker-tab-orders').classList.toggle('hidden', target !== 'orders');
+    document.getElementById('broker-tab-activity').classList.toggle('hidden', target !== 'activity');
+  });
+});
+
+kotakConnectBtn.addEventListener('click', () => {
+  kotakModal.classList.remove('hidden');
+});
+
+kotakClose.addEventListener('click', () => {
+  kotakModal.classList.add('hidden');
+});
+
+kotakModal.addEventListener('click', (e) => {
+  if (e.target === kotakModal) kotakModal.classList.add('hidden');
+});
+
+kotakRefreshBtn.addEventListener('click', () => {
+  void refreshKotakData();
+});
+
+kotakDisconnectBtn.addEventListener('click', () => {
+  kotakState.stopStream?.();
+  kotakState.stopStream = null;
+  setKotakOrderStatus('disconnected', 'Disconnected');
+  kotakModal.classList.add('hidden');
+});
+
+kotakForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const token = kotakTokenEl.value.trim();
+  const sid = kotakSidEl.value.trim();
+  const baseUrl = kotakBaseUrlEl.value.trim() || 'https://cis.kotaksecurities.com';
+  if (!token || !sid) {
+    setKotakOrderStatus('error', 'Both NEO_TOKEN and NEO_SID are required.');
+    return;
+  }
+  connectKotakOrders({ token, sid, baseUrl });
+  kotakModal.classList.add('hidden');
+  brokerBody.classList.remove('hidden');
+  brokerChevron.textContent = '⌄';
+});
+
 async function initApp() {
   const savedTheme = localStorage.getItem('tv_theme');
   if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -1929,20 +2687,34 @@ async function initApp() {
         fyersSymbolEl.value = cfg.symbol;
         state.symbol = cfg.symbol;
         updateSymbolPillLabel(cfg.symbol);
+        void syncLotSizeForSymbol(cfg.symbol);
       }
       if (cfg.configured) {
         startFyersConnection({
           auth: '',
           symbol: state.symbol,
         });
-        return;
+      } else {
+        setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
       }
     }
   } catch {
-    // /fyers-config unavailable
+    setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
   }
 
-  setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
+  try {
+    const kRes = await fetch('/kotak-order-config');
+    if (kRes.ok) {
+      const kCfg = await kRes.json();
+      kotakState.envConfigured = Boolean(kCfg.configured);
+      if (kCfg.baseUrl) kotakBaseUrlEl.value = kCfg.baseUrl;
+      if (kCfg.configured) {
+        connectKotakOrders({ baseUrl: kCfg.baseUrl });
+      }
+    }
+  } catch {
+    // /kotak-order-config unavailable
+  }
 }
 
 void initApp();

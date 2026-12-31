@@ -91,8 +91,8 @@
               <span>Indicators</span>
             </button>
             <div id="indicators-menu" class="dropdown-menu hidden">
-              <button type="button" class="dropdown-item active" id="toggle-volume"><span>Volume</span><span class="check">✓</span></button>
-              <button type="button" class="dropdown-item active" id="toggle-sma"><span>SMA 20</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" id="toggle-volume"><span>Volume</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" id="toggle-sma"><span>SMA 20</span><span class="check">✓</span></button>
               <button type="button" class="dropdown-item" id="toggle-ema"><span>EMA 50</span><span class="check">✓</span></button>
               <button type="button" class="dropdown-item" id="toggle-bb"><span>Bollinger Bands (20, 2)</span><span class="check">✓</span></button>
               <button type="button" class="dropdown-item" id="toggle-vwap"><span>VWAP</span><span class="check">✓</span></button>
@@ -139,59 +139,56 @@
         <!-- Left Drawing Toolbar -->
         <aside class="left-toolbar" id="drawing-toolbar" aria-label="Drawing Tools">
           <button type="button" class="tool-btn active" data-tool="crosshair" title="Crosshair (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v5m0 8v5M3 12h5m8 0h5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v5.5m0 7V21M3 12h5.5m7 0H21"/></svg>
           </button>
           <div class="tool-flyout-wrap">
             <button type="button" class="tool-btn" id="lines-tool-btn" data-tool="trend-line" title="Lines, Channels &amp; Pitchforks">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M6.5 16.5 17.5 7.5"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="18.5" r="2"/><circle cx="18.5" cy="5.5" r="2"/><path d="M7 17 17 7"/></svg>
               <span class="tool-caret">▸</span>
             </button>
             <div id="lines-popover" class="lines-popover hidden" role="menu"></div>
           </div>
           <button type="button" class="tool-btn" data-tool="fib-retracement" title="Fib Retracement">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M3 10h14m4 0h-2M3 14h18M3 18h18"/><circle cx="18" cy="10" r="1.5"/><circle cx="6" cy="18" r="1.5"/></svg>
-          </button>
-          <button type="button" class="tool-btn" data-tool="horizontal-line" title="Horizontal Line">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 10h12m4 0h-1M4 14h16M4 18h16"/><circle cx="17.5" cy="10" r="1.5"/><circle cx="6.5" cy="18" r="1.5"/></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="long-position" title="Long Position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h16M4 19h16M12 10v4m-2-2h4"/><circle cx="6" cy="5" r="1.5"/><circle cx="6" cy="19" r="1.5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M5 5h14v7H5zM5 12h14v6H5z"/><path d="m9 9.5 3-2.5 3 2.5"/></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="short-position" title="Short Position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h16M4 19h16M10 10l4 4m0-4-4 4"/><circle cx="6" cy="5" r="1.5"/><circle cx="6" cy="19" r="1.5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M5 6h14v6H5zM5 12h14v7H5z"/><path d="m9 14.5 3 2.5 3-2.5"/></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="rectangle" title="Rectangle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6.5" width="16" height="11" rx="1.5"/><circle cx="4" cy="6.5" r="1.2" fill="currentColor"/><circle cx="20" cy="17.5" r="1.2" fill="currentColor"/></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="text" title="Text">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5V5h14v1.5M12 5v14M9.5 19h5"/></svg>
           </button>
 
           <div class="tool-divider"></div>
 
           <button type="button" class="tool-btn" data-tool="price-range" title="Price Range Measure">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m16.5 3.5 4 4L7.5 20.5l-4-4zM13.5 6.5l2 2m-4.5.5 2 2m-4.5.5 2 2"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m16.5 3.5 4 4L7.5 20.5l-4-4zM13.5 6.5l2 2M10.5 9.5l2 2M7.5 12.5l2 2"/></svg>
           </button>
           <button type="button" class="tool-btn" id="zoom-in-btn" title="Zoom In">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2M11 8.5v5M8.5 11h5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6"/><path d="m19.5 19.5-4.3-4.3M10.5 8v5M8 10.5h5"/></svg>
           </button>
 
           <div class="tool-divider"></div>
 
           <button type="button" class="tool-btn" id="magnet-btn" title="Weak Magnet (Snap to OHLC)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 5v6a6 6 0 0 0 12 0V5h-3v6a3 3 0 0 1-6 0V5zM6 8h3m6 0h3"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 5v6.5a5.5 5.5 0 0 0 11 0V5h-3v6.5a2.5 2.5 0 0 1-5 0V5zM6.5 8h3m5 0h3"/></svg>
           </button>
           <button type="button" class="tool-btn" id="keep-drawing-btn" title="Stay in Drawing Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 17 9.5-9.5 3 3L7 20H4zM15 6l3 3"/><rect x="14" y="14" width="6" height="5" rx="1"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4 17 8.5-8.5 3 3L7 20H4zM13.5 7.5l2-2 3 3-2 2"/><path d="M16 14.5h4v4h-4z"/></svg>
           </button>
-          <button type="button" class="tool-btn" id="lock-drawings-btn" title="Lock All Drawing Tools">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg>
+          <button type="button" class="tool-btn" id="lock-drawings-btn" title="Lock All Drawings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="11" width="12" height="8.5" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg>
           </button>
           <button type="button" class="tool-btn" id="hide-drawings-btn" title="Hide All Drawings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.5-5.5 9.5-5.5S21.5 12 21.5 12s-3.5 5.5-9.5 5.5S2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>
           </button>
           <button type="button" class="tool-btn" id="clear-drawings-btn" title="Remove All Drawings &amp; Lines">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M7.5 7l.8 12.5h7.4L16.5 7"/></svg>
           </button>
         </aside>
 
@@ -224,11 +221,29 @@
 
             <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Alert, Order or Line">+</button>
             <div id="drawing-action-bar" class="drawing-action-bar hidden">
-              <span id="drawing-action-label" class="drawing-action-label">Selected</span>
-              <button type="button" class="dab-btn" id="dab-hide-btn" title="Hide Selected">Hide</button>
+              <span class="dab-grip" aria-hidden="true">⋮⋮</span>
+              <label class="dab-btn dab-color-wrap" title="Line Color">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 17 9.5-9.5 3 3L7 20H4zM15 6l3 3"/></svg>
+                <span id="dab-color-bar" class="dab-color-bar"></span>
+                <input type="color" id="dab-color-input" class="sr-only" value="#f59e0b" />
+              </label>
+              <button type="button" class="dab-btn" id="dab-width-btn" title="Line Width">
+                <span id="dab-width-label">— 1px</span>
+              </button>
+              <button type="button" class="dab-btn" id="dab-style-btn" title="Line Style (Solid / Dashed / Dotted)">
+                <span id="dab-style-label">---</span>
+              </button>
+              <button type="button" class="dab-btn" id="dab-alert-btn" title="Add Alert at Price">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 1.5M5 4 3 6M19 4l2 2"/></svg>
+              </button>
+              <button type="button" class="dab-btn" id="dab-lock-btn" title="Lock / Unlock Drawing">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg>
+              </button>
+              <button type="button" class="dab-btn" id="dab-hide-btn" title="Hide Selected">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+              </button>
               <button type="button" class="dab-btn danger" id="dab-delete-btn" title="Delete Selected (Del)">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
-                <span>Delete</span>
               </button>
             </div>
             <div id="plus-menu" class="plus-menu hidden" role="menu"></div>
@@ -250,6 +265,81 @@
               <button type="button" class="range-btn active" id="fit-btn" title="Auto Fit Chart">auto</button>
             </div>
           </footer>
+
+          <!-- Bottom Kotak Neo Trading & Positions Panel -->
+          <section class="broker-panel" id="broker-panel">
+            <div class="broker-header">
+              <div class="broker-header-left">
+                <button type="button" class="broker-toggle-btn" id="broker-toggle-btn" title="Expand / Collapse Trading Panel">
+                  <span class="kotak-dot" id="kotak-dot"></span>
+                  <span id="kotak-status-label">Kotak Neo</span>
+                  <span class="broker-chevron" id="broker-chevron">⌃</span>
+                </button>
+                <div class="broker-summary" id="broker-summary">
+                  <span>Unrealized PnL <strong id="broker-unrealized" class="neutral">--</strong></span>
+                  <span>Realized PnL <strong id="broker-realized" class="neutral">--</strong></span>
+                </div>
+              </div>
+              <div class="broker-header-actions">
+                <button type="button" class="range-btn" id="kotak-connect-btn">Connect</button>
+                <button type="button" class="range-btn" id="kotak-refresh-btn">Refresh</button>
+              </div>
+            </div>
+
+            <div class="broker-body hidden" id="broker-body">
+              <div class="broker-tabs">
+                <button type="button" class="broker-tab active" data-broker-tab="positions">Positions <span class="tab-count" id="pos-count">0</span></button>
+                <button type="button" class="broker-tab" data-broker-tab="orders">Orders <span class="tab-count" id="ord-count">0</span></button>
+                <button type="button" class="broker-tab" data-broker-tab="activity">Activity log</button>
+              </div>
+
+              <div class="broker-table-wrap" id="broker-tab-positions">
+                <table class="broker-table">
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th>Quantity</th>
+                      <th>Avg price</th>
+                      <th>Last price</th>
+                      <th>Unrealized PnL</th>
+                      <th>Product</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="positions-tbody">
+                    <tr><td colspan="8" class="table-empty">Connect Kotak Neo to view live positions.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="broker-table-wrap hidden" id="broker-tab-orders">
+                <table class="broker-table">
+                  <thead>
+                    <tr>
+                      <th>Symbol</th>
+                      <th>Side</th>
+                      <th>Qty</th>
+                      <th>Type</th>
+                      <th>Price</th>
+                      <th>Status</th>
+                      <th>Order ID</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="orders-tbody">
+                    <tr><td colspan="8" class="table-empty">Connect Kotak Neo to view live orders.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <div class="broker-table-wrap hidden" id="broker-tab-activity">
+                <div id="kotak-activity-log" class="activity-log">
+                  <div class="table-empty">Waiting for Kotak Neo WebSocket events...</div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
 
         <!-- Collapsible Right Drawer -->
@@ -329,6 +419,35 @@
           </div>
           <div id="oc-rows" class="oc-rows"></div>
         </div>
+      </div>
+    </div>
+
+    <!-- Kotak Neo Order WebSocket Modal -->
+    <div id="kotak-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kotak-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="kotak-modal-title">Kotak Neo Order &amp; Position WebSocket</h2>
+          <button type="button" class="icon-close" id="kotak-close" aria-label="Close">✕</button>
+        </div>
+        <form id="kotak-form" class="modal-body">
+          <div class="field-row">
+            <label for="kotak-token">NEO_TOKEN (Authorization)</label>
+            <input id="kotak-token" type="password" class="input-control" placeholder="Paste Kotak Neo token (or set NEO_TOKEN in .env)" autocomplete="off" />
+          </div>
+          <div class="field-row">
+            <label for="kotak-sid">NEO_SID (Session ID)</label>
+            <input id="kotak-sid" type="text" class="input-control" placeholder="Paste Kotak Neo SID (or set NEO_SID in .env)" autocomplete="off" />
+          </div>
+          <div class="field-row">
+            <label for="kotak-baseurl">Base URL</label>
+            <input id="kotak-baseurl" type="text" class="input-control" value="https://cis.kotaksecurities.com" />
+          </div>
+          <p id="kotak-modal-status" class="status-banner neutral">Disconnected · Set NEO_TOKEN &amp; NEO_SID in .env or enter above</p>
+          <div class="modal-actions">
+            <button type="button" class="action-btn" id="kotak-disconnect-btn">Disconnect</button>
+            <button type="submit" class="primary-btn">Connect Order WS</button>
+          </div>
+        </form>
       </div>
     </div>
 
