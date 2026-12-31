@@ -30,10 +30,17 @@ import {
   cancelKotakOrder,
   fetchKotakOrders,
   fetchKotakPositions,
+  modifyBrintoKotakOrder,
   placeBrintoKotakOrder,
   placeKotakOrder,
   startKotakOrderStream,
 } from './kotak-orders.js';
+import {
+  DEFAULT_LS_CONFIG,
+  LiquiditySwingsPrimitive,
+  computeLiquiditySwings,
+} from './liquidity-swings.js';
+import { DEFAULT_SMC_CONFIG, SmartMoneyConceptsPrimitive } from './smart-money-concepts.js';
 import { TradeOverlaysPrimitive } from './trade-overlays.js';
 
 const THEMES = {
@@ -62,6 +69,9 @@ const state = {
   showEma: false,
   showBb: false,
   showVwap: false,
+  showLiquiditySwings: true,
+  showSmartMoneyConcepts: true,
+  autoLiquiditySwingOrder: false,
   scaleMode: 'normal',
   activeTool: 'crosshair',
   magnetMode: false,
@@ -104,6 +114,17 @@ const legendCEl = document.getElementById('legend-c');
 const legendVEl = document.getElementById('legend-v');
 const hoverPlusBtn = document.getElementById('hover-plus-btn');
 const plusMenuEl = document.getElementById('plus-menu');
+const toastContainer = document.getElementById('toast-container');
+const orderSizePopover = document.getElementById('order-size-popover');
+const ospCloseBtn = document.getElementById('osp-close-btn');
+const ospLotHint = document.getElementById('osp-lot-hint');
+const ospQtyInput = document.getElementById('osp-qty-input');
+const ospValueReadout = document.getElementById('osp-value-readout');
+const ospMinusLotBtn = document.getElementById('osp-minus-lot');
+const ospPlusLotBtn = document.getElementById('osp-plus-lot');
+const ospLotsCount = document.getElementById('osp-lots-count');
+const ospMarginVal = document.getElementById('osp-margin-val');
+const ospApplyBtn = document.getElementById('osp-apply-btn');
 
 const sellPriceEl = document.getElementById('sell-price');
 const buyPriceEl = document.getElementById('buy-price');
@@ -119,16 +140,31 @@ const tfPopover = document.getElementById('tf-popover');
 const tfSearchInput = document.getElementById('tf-search-input');
 const tfSectionsEl = document.getElementById('tf-sections');
 const indicatorsBtn = document.getElementById('indicators-btn');
-const indicatorsMenu = document.getElementById('indicators-menu');
+const indicatorsModal = document.getElementById('indicators-modal');
+const indicatorsCloseBtn = document.getElementById('indicators-close-btn');
+const indSearchInput = document.getElementById('ind-search-input');
+const indSidebar = document.getElementById('ind-sidebar');
+const indScriptList = document.getElementById('ind-script-list');
+const activeIndicatorsStrip = document.getElementById('active-indicators-strip');
+const lsConfigModal = document.getElementById('ls-config-modal');
+const lsCloseBtn = document.getElementById('ls-close-btn');
+const lsCancelBtn = document.getElementById('ls-cancel-btn');
+const lsConfigForm = document.getElementById('ls-config-form');
+const lsResetBtn = document.getElementById('ls-reset-btn');
+const lsLengthEl = document.getElementById('ls-length');
+const lsAreaEl = document.getElementById('ls-area');
+const lsFilterByEl = document.getElementById('ls-filter-by');
+const lsFilterValEl = document.getElementById('ls-filter-val');
+const lsShowTopEl = document.getElementById('ls-show-top');
+const lsTopCssEl = document.getElementById('ls-top-css');
+const lsShowBtmEl = document.getElementById('ls-show-btm');
+const lsBtmCssEl = document.getElementById('ls-btm-css');
+const lsLabelSizeEl = document.getElementById('ls-label-size');
 const quickAlertBtn = document.getElementById('quick-alert-btn');
+const autoLsOrderBtn = document.getElementById('auto-ls-order-btn');
 const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
 
-const toggleVolBtn = document.getElementById('toggle-volume');
-const toggleSmaBtn = document.getElementById('toggle-sma');
-const toggleEmaBtn = document.getElementById('toggle-ema');
-const toggleBbBtn = document.getElementById('toggle-bb');
-const toggleVwapBtn = document.getElementById('toggle-vwap');
 const toggleLogBtn = document.getElementById('toggle-log');
 const togglePctBtn = document.getElementById('toggle-pct');
 const toggleLiveBtn = document.getElementById('toggle-live');
@@ -152,6 +188,8 @@ const brokerPanel = document.getElementById('broker-panel');
 const brokerToggleBtn = document.getElementById('broker-toggle-btn');
 const brokerChevron = document.getElementById('broker-chevron');
 const brokerBody = document.getElementById('broker-body');
+const brokerMaximizeBtn = document.getElementById('broker-maximize-btn');
+const brokerRightToggleBtn = document.getElementById('broker-right-toggle-btn');
 const kotakDot = document.getElementById('kotak-dot');
 const kotakStatusLabel = document.getElementById('kotak-status-label');
 const brokerUnrealizedEl = document.getElementById('broker-unrealized');
@@ -442,8 +480,30 @@ class CountdownAxisPrimitive {
   }
 }
 
+function loadLsConfig() {
+  try {
+    const raw = localStorage.getItem('tv_ls_config');
+    return raw ? { ...DEFAULT_LS_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_LS_CONFIG };
+  } catch {
+    return { ...DEFAULT_LS_CONFIG };
+  }
+}
+
+function loadSmcConfig() {
+  try {
+    const raw = localStorage.getItem('tv_smc_config');
+    return raw ? { ...DEFAULT_SMC_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_SMC_CONFIG };
+  } catch {
+    return { ...DEFAULT_SMC_CONFIG };
+  }
+}
+
+let lsConfig = loadLsConfig();
+let smcConfig = loadSmcConfig();
 const countdownPrimitive = new CountdownAxisPrimitive();
 const tradeOverlaysPrimitive = new TradeOverlaysPrimitive();
+const liquiditySwingsPrimitive = new LiquiditySwingsPrimitive(lsConfig);
+const smartMoneyConceptsPrimitive = new SmartMoneyConceptsPrimitive(smcConfig);
 
 function getDrawingStorageKey() {
   return `tv_drawings_${state.symbol}`;
@@ -468,6 +528,8 @@ function createMainSeries() {
   if (mainSeries) {
     mainSeries.detachPrimitive(countdownPrimitive);
     mainSeries.detachPrimitive(tradeOverlaysPrimitive);
+    mainSeries.detachPrimitive(liquiditySwingsPrimitive);
+    mainSeries.detachPrimitive(smartMoneyConceptsPrimitive);
     chart.removeSeries(mainSeries);
   }
 
@@ -502,6 +564,10 @@ function createMainSeries() {
   countdownPrimitive.bars = state.bars;
   mainSeries.attachPrimitive(countdownPrimitive);
   mainSeries.attachPrimitive(tradeOverlaysPrimitive);
+  liquiditySwingsPrimitive.visible = state.showLiquiditySwings;
+  mainSeries.attachPrimitive(liquiditySwingsPrimitive);
+  smartMoneyConceptsPrimitive.visible = state.showSmartMoneyConcepts;
+  mainSeries.attachPrimitive(smartMoneyConceptsPrimitive);
 
   drawingManager = new DrawingManager(chart, mainSeries, {
     bars: () => state.bars,
@@ -683,6 +749,9 @@ function syncSeriesData() {
   vwapSeries.setData(calculateVWAP(state.bars));
   vwapSeries.applyOptions({ visible: state.showVwap });
 
+  liquiditySwingsPrimitive.setBars(state.bars);
+  smartMoneyConceptsPrimitive.setBars(state.bars);
+
   if (state.bars.length > 0) {
     updateHeaderTicker();
     updateLegend(state.bars[state.bars.length - 1]);
@@ -740,12 +809,22 @@ function pushLiveBarToChart(bar) {
     const vwap = calculateVWAP(state.bars);
     if (vwap.length > 0) vwapSeries.update(vwap[vwap.length - 1]);
   }
+  if (state.showLiquiditySwings) {
+    liquiditySwingsPrimitive.setBars(state.bars);
+  }
+  if (state.showSmartMoneyConcepts) {
+    smartMoneyConceptsPrimitive.setBars(state.bars);
+  }
+  if (state.autoLiquiditySwingOrder) {
+    void maybePlaceAutoLiquiditySwingOrder(false);
+  }
 
   updateHeaderTicker();
   updateLegend(bar);
   countdownPrimitive.bars = state.bars;
   countdownPrimitive.refresh();
   updateChartPositionPnls(bar.close);
+  evaluateLocalBracketsOnTick(bar.close);
 }
 
 function setFyersStatus(status, message) {
@@ -1092,6 +1171,116 @@ function switchChartSymbol(nextSymbol, hintLotSize = null) {
   }
 }
 
+let toastsExpanded = false;
+const toastItems = [];
+
+const toastControlsEl = document.createElement('div');
+toastControlsEl.className = 'toast-controls hidden';
+toastControlsEl.innerHTML = `
+  <button type="button" class="toast-ctrl-pill" id="toast-toggle-btn">
+    <span id="toast-toggle-label">Show more</span>
+    <span id="toast-count-badge" class="toast-count-badge">0</span>
+  </button>
+  <button type="button" class="toast-ctrl-pill toast-clear-btn" id="toast-clear-btn" title="Clear all notifications">✕</button>
+`;
+const toastListEl = document.createElement('div');
+toastListEl.className = 'toast-list collapsed';
+toastContainer.appendChild(toastControlsEl);
+toastContainer.appendChild(toastListEl);
+
+const toastToggleBtn = toastControlsEl.querySelector('#toast-toggle-btn');
+const toastToggleLabel = toastControlsEl.querySelector('#toast-toggle-label');
+const toastCountBadge = toastControlsEl.querySelector('#toast-count-badge');
+const toastClearBtn = toastControlsEl.querySelector('#toast-clear-btn');
+
+function syncToastControls() {
+  const count = toastItems.length;
+  if (count <= 1) {
+    toastsExpanded = false;
+    toastControlsEl.classList.add('hidden');
+  } else {
+    toastControlsEl.classList.remove('hidden');
+    toastCountBadge.textContent = String(count);
+    toastToggleLabel.textContent = toastsExpanded ? 'Show less' : 'Show more';
+  }
+  toastListEl.classList.toggle('collapsed', !toastsExpanded && count > 1);
+}
+
+toastToggleBtn.addEventListener('click', () => {
+  toastsExpanded = !toastsExpanded;
+  syncToastControls();
+});
+
+toastClearBtn.addEventListener('click', () => {
+  toastItems.length = 0;
+  toastListEl.innerHTML = '';
+  toastsExpanded = false;
+  syncToastControls();
+});
+
+function toastIconSvg(type) {
+  if (type === 'success') {
+    return '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm-1.2 14.2-3.5-3.5 1.4-1.4 2.1 2.1 4.9-4.9 1.4 1.4Z"/></svg>';
+  }
+  if (type === 'cancelled') {
+    return '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm4.3 12.9-1.4 1.4L12 13.4l-2.9 2.9-1.4-1.4 2.9-2.9-2.9-2.9 1.4-1.4 2.9 2.9 2.9-2.9 1.4 1.4-2.9 2.9Z"/></svg>';
+  }
+  if (type === 'sell' || type === 'error') {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+  }
+  return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg>';
+}
+
+function showToast({ title, symbol = '', side = '', sideLabel = '', priceText = '', message = '', type = 'info', duration = 6000 }) {
+  const toast = document.createElement('div');
+  toast.className = `tv-toast ${type}`;
+
+  const metaParts = [];
+  if (symbol) metaParts.push(`<span class="tv-toast-sym">${symbol}</span>`);
+  if (sideLabel) metaParts.push(`<span class="tv-toast-side ${side}">${sideLabel}</span>`);
+  if (priceText) metaParts.push(`<span>${priceText}</span>`);
+  if (!symbol && !sideLabel && message) metaParts.push(`<span>${message}</span>`);
+
+  toast.innerHTML = `
+    <div class="tv-toast-aside">${toastIconSvg(type)}</div>
+    <div class="tv-toast-main">
+      <div class="tv-toast-top">
+        <div class="tv-toast-title">${title}</div>
+        <button type="button" class="tv-toast-close" aria-label="Dismiss">✕</button>
+      </div>
+      ${metaParts.length ? `<div class="tv-toast-meta">${metaParts.join('')}</div>` : ''}
+    </div>
+  `;
+
+  const remove = () => {
+    const idx = toastItems.indexOf(toast);
+    if (idx === -1) return;
+    toast.classList.add('leaving');
+    setTimeout(() => {
+      const curIdx = toastItems.indexOf(toast);
+      if (curIdx !== -1) toastItems.splice(curIdx, 1);
+      toast.remove();
+      syncToastControls();
+    }, 180);
+  };
+
+  toast.querySelector('.tv-toast-close').addEventListener('click', remove);
+  toastItems.unshift(toast);
+  toastListEl.prepend(toast);
+
+  while (toastItems.length > 12) {
+    const oldest = toastItems.pop();
+    oldest?.remove();
+  }
+  syncToastControls();
+
+  if (duration > 0) {
+    setTimeout(() => {
+      if (!toastsExpanded) remove();
+    }, duration);
+  }
+}
+
 function getKotakTradingSymbol() {
   if (kotakState.activeTradingSymbol) return kotakState.activeTradingSymbol;
   return state.symbol.includes(':') ? state.symbol.split(':')[1] : state.symbol;
@@ -1102,8 +1291,6 @@ async function submitChartOrder({
   orderType,
   price = 0,
   triggerPrice = 0,
-  color = '#2962ff',
-  title = 'Order',
 }) {
   const lot = Math.max(1, state.lotSize || 1);
   let qty = Math.max(lot, Number(orderQtyEl.value) || lot);
@@ -1112,17 +1299,6 @@ async function submitChartOrder({
     orderQtyEl.value = String(qty);
   }
   const tradingSymbol = getKotakTradingSymbol();
-  const displayPrice =
-    price > 0 ? price : state.bars.length > 0 ? state.bars[state.bars.length - 1].close : 0;
-
-  if (displayPrice > 0) {
-    addChartPriceLine({
-      price: displayPrice,
-      color,
-      lineStyle: LineStyle.Dashed,
-      title: `${title} (${qty})`,
-    });
-  }
 
   appendKotakActivity(
     `Placing ${transactionType === 'B' ? 'BUY' : 'SELL'} ${qty} ${tradingSymbol} (${orderType}${price > 0 ? ` @ ${price.toFixed(2)}` : ''})...`,
@@ -1138,13 +1314,157 @@ async function submitChartOrder({
       price: orderType === 'MKT' ? '0' : String(Number(price).toFixed(2)),
       triggerPrice: triggerPrice > 0 ? String(Number(triggerPrice).toFixed(2)) : '0',
       validity: 'DAY',
-      amo: 'NO',
     });
     appendKotakActivity(`Order placed: ${JSON.stringify(res).slice(0, 120)}`);
+    showToast({
+      title: `${orderType === 'SL' ? 'Stop Loss' : orderType === 'MKT' ? 'Market' : 'Limit'} order placed on`,
+      symbol: state.symbol,
+      side: transactionType === 'B' ? 'buy' : 'sell',
+      sideLabel: `${transactionType === 'B' ? 'Buy' : 'Sell'} ${qty}`,
+      priceText: price > 0 ? `at ${price.toFixed(2)}` : 'at Market',
+      type: transactionType === 'B' ? 'buy' : 'sell',
+    });
     void refreshKotakData();
   } catch (err) {
     appendKotakActivity(`Order failed: ${err.message}`);
+    showToast({ title: 'Order Rejected', message: err.message, type: 'error', duration: 5000 });
+    return null;
   }
+}
+
+let autoLsOrderInFlight = false;
+const autoLsPlacedKeys = new Set();
+
+function pickActiveLiquiditySwingTarget() {
+  if (!state.bars || state.bars.length === 0) return null;
+  const lastClose = state.bars[state.bars.length - 1].close;
+  if (!Number.isFinite(lastClose)) return null;
+
+  const swings =
+    state.showLiquiditySwings && liquiditySwingsPrimitive.swings
+      ? liquiditySwingsPrimitive.swings
+      : computeLiquiditySwings(state.bars, lsConfig);
+
+  const filterVal = Number(lsConfig.filterValue) || 0;
+  const candidates = [];
+
+  for (const sw of [...(swings.highs || []), ...(swings.lows || [])]) {
+    if (sw.crossed) continue;
+    const metric = lsConfig.filterOptions === 'Volume' ? sw.vol : sw.count;
+    if (metric <= filterVal) continue;
+
+    if (sw.kind === 'high' && sw.top > lastClose) {
+      candidates.push({
+        sw,
+        transactionType: 'B',
+        triggerPrice: Number(sw.top.toFixed(2)),
+        price: Number((sw.top + 0.6).toFixed(2)),
+      });
+    } else if (sw.kind === 'low' && sw.btm < lastClose) {
+      candidates.push({
+        sw,
+        transactionType: 'S',
+        triggerPrice: Number(sw.btm.toFixed(2)),
+        price: Number(Math.max(0.05, sw.btm - 0.6).toFixed(2)),
+      });
+    }
+  }
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.sw.x1Idx - a.sw.x1Idx);
+  return candidates[0];
+}
+
+async function maybePlaceAutoLiquiditySwingOrder(notifyIfSkipped = false) {
+  if (!state.autoLiquiditySwingOrder || autoLsOrderInFlight) return;
+
+  const hasOpenOrder = kotakState.orders.some((ord) => {
+    if (!isSameChartSymbol(ord)) return false;
+    const status = String(ord.ordSt || ord.stat || '').toLowerCase();
+    return isOpenOrderStatus(status);
+  });
+  if (hasOpenOrder) {
+    if (notifyIfSkipped) {
+      showToast({
+        title: 'Auto Order Skipped',
+        message: 'An open order already exists on this symbol.',
+        type: 'info',
+        duration: 3500,
+      });
+    }
+    return;
+  }
+
+  const hasOpenPosition = kotakState.positions.some(
+    (pos) => isSameChartSymbol(pos) && normalizePositionQty(pos) !== 0,
+  );
+  if (hasOpenPosition) {
+    if (notifyIfSkipped) {
+      showToast({
+        title: 'Auto Order Skipped',
+        message: 'An open position already exists on this symbol.',
+        type: 'info',
+        duration: 3500,
+      });
+    }
+    return;
+  }
+
+  const target = pickActiveLiquiditySwingTarget();
+  if (!target) {
+    if (notifyIfSkipped) {
+      showToast({
+        title: 'Auto Order Waiting',
+        message: 'No active uncrossed Liquidity Swing level found.',
+        type: 'info',
+        duration: 3500,
+      });
+    }
+    return;
+  }
+
+  const levelKey = `${getKotakTradingSymbol()}|${target.sw.kind}|${target.sw.x1Time}|${target.triggerPrice.toFixed(2)}`;
+  if (autoLsPlacedKeys.has(levelKey)) {
+    if (notifyIfSkipped) {
+      showToast({
+        title: 'Auto Order Skipped',
+        message: `Order already placed for Liquidity Swing @ ${target.triggerPrice.toFixed(2)}.`,
+        type: 'info',
+        duration: 3500,
+      });
+    }
+    return;
+  }
+
+  autoLsOrderInFlight = true;
+  autoLsPlacedKeys.add(levelKey);
+  try {
+    await submitChartOrder({
+      transactionType: target.transactionType,
+      orderType: 'SL',
+      price: target.price,
+      triggerPrice: target.triggerPrice,
+    });
+  } finally {
+    autoLsOrderInFlight = false;
+  }
+}
+
+if (autoLsOrderBtn) {
+  autoLsOrderBtn.addEventListener('click', () => {
+    state.autoLiquiditySwingOrder = !state.autoLiquiditySwingOrder;
+    autoLsOrderBtn.classList.toggle('live-active', state.autoLiquiditySwingOrder);
+    if (state.autoLiquiditySwingOrder) {
+      void maybePlaceAutoLiquiditySwingOrder(true);
+    } else {
+      showToast({
+        title: 'Auto Liquidity Swing Disabled',
+        message: 'Automatic order placement paused.',
+        type: 'info',
+        duration: 2500,
+      });
+    }
+  });
 }
 
 function openPlusMenu(price, btnRect) {
@@ -1204,11 +1524,9 @@ function openPlusMenu(price, btnRect) {
           action: () =>
             void submitChartOrder({
               transactionType: 'B',
-              orderType: 'SL-M',
-              price: 0,
+              orderType: 'SL',
+              price: Number((price + 0.6).toFixed(2)),
               triggerPrice: price,
-              color: '#089981',
-              title: 'Buy Stop',
             }),
         }
       : {
@@ -1218,11 +1536,9 @@ function openPlusMenu(price, btnRect) {
           action: () =>
             void submitChartOrder({
               transactionType: 'S',
-              orderType: 'SL-M',
-              price: 0,
+              orderType: 'SL',
+              price: Number(Math.max(0.05, price - 0.6).toFixed(2)),
               triggerPrice: price,
-              color: '#f23645',
-              title: 'Sell Stop',
             }),
         },
     {
@@ -1314,12 +1630,6 @@ document.addEventListener('click', (e) => {
       closePlusMenu();
     }
   }
-  if (!indicatorsMenu.classList.contains('hidden')) {
-    if (!indicatorsMenu.contains(e.target) && !indicatorsBtn.contains(e.target)) {
-      indicatorsMenu.classList.add('hidden');
-      indicatorsBtn.classList.remove('active');
-    }
-  }
   if (!chartTypeMenu.classList.contains('hidden')) {
     if (!chartTypeMenu.contains(e.target) && !chartTypeBtn.contains(e.target)) {
       chartTypeMenu.classList.add('hidden');
@@ -1335,6 +1645,11 @@ document.addEventListener('click', (e) => {
   if (!linesPopover.classList.contains('hidden')) {
     if (!linesPopover.contains(e.target) && !linesToolBtn.contains(e.target)) {
       linesPopover.classList.add('hidden');
+    }
+  }
+  if (!orderSizePopover.classList.contains('hidden') && !justOpenedOsp) {
+    if (!orderSizePopover.contains(e.target) && !orderQtyEl.contains(e.target)) {
+      closeOrderSizePopover();
     }
   }
 });
@@ -1405,7 +1720,6 @@ function renderTfPopover(filter = '') {
 tfDropdownBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   chartTypeMenu.classList.add('hidden');
-  indicatorsMenu.classList.add('hidden');
   const isHidden = tfPopover.classList.toggle('hidden');
   tfDropdownBtn.classList.toggle('active', !isHidden);
   if (!isHidden) {
@@ -1427,18 +1741,489 @@ tfSearchInput.addEventListener('keydown', (e) => {
 
 chartTypeBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  indicatorsMenu.classList.add('hidden');
-  indicatorsBtn.classList.remove('active');
   const isHidden = chartTypeMenu.classList.toggle('hidden');
   chartTypeBtn.classList.toggle('active', !isHidden);
 });
 
-indicatorsBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
+let indActiveCat = 'technicals';
+let indFavs = new Set(JSON.parse(localStorage.getItem('tv_fav_indicators') || '["sma","volume"]'));
+
+const INDICATORS_CATALOG = [
+  {
+    id: 'volume',
+    name: 'Volume',
+    isActive: () => state.showVolume,
+    toggle: () => {
+      state.showVolume = !state.showVolume;
+      volumeSeries.applyOptions({ visible: state.showVolume });
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'sma',
+    name: 'Simple Moving Average (SMA 20)',
+    isActive: () => state.showSma,
+    toggle: () => {
+      state.showSma = !state.showSma;
+      smaSeries.applyOptions({ visible: state.showSma });
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'ema',
+    name: 'Exponential Moving Average (EMA 50)',
+    isActive: () => state.showEma,
+    toggle: () => {
+      state.showEma = !state.showEma;
+      emaSeries.applyOptions({ visible: state.showEma });
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'bb',
+    name: 'Bollinger Bands (20, 2)',
+    isActive: () => state.showBb,
+    toggle: () => {
+      state.showBb = !state.showBb;
+      bbUpperSeries.applyOptions({ visible: state.showBb });
+      bbBasisSeries.applyOptions({ visible: state.showBb });
+      bbLowerSeries.applyOptions({ visible: state.showBb });
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'vwap',
+    name: 'Volume Weighted Average Price (VWAP)',
+    isActive: () => state.showVwap,
+    toggle: () => {
+      state.showVwap = !state.showVwap;
+      vwapSeries.applyOptions({ visible: state.showVwap });
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'liquidity-swings',
+    name: 'Liquidity Swings [LuxAlgo]',
+    hasSettings: true,
+    onSettings: () => openLsConfigModal(),
+    isActive: () => state.showLiquiditySwings,
+    toggle: () => {
+      state.showLiquiditySwings = !state.showLiquiditySwings;
+      liquiditySwingsPrimitive.setVisible(state.showLiquiditySwings);
+      renderActiveIndicatorsStrip();
+    },
+  },
+  {
+    id: 'smart-money-concepts',
+    name: 'Smart Money Concepts [LuxAlgo]',
+    hasSettings: true,
+    onSettings: () => openSmcConfigModal(),
+    isActive: () => state.showSmartMoneyConcepts,
+    toggle: () => {
+      state.showSmartMoneyConcepts = !state.showSmartMoneyConcepts;
+      smartMoneyConceptsPrimitive.setVisible(state.showSmartMoneyConcepts);
+      renderActiveIndicatorsStrip();
+    },
+  },
+];
+
+function openLsConfigModal() {
+  lsLengthEl.value = String(lsConfig.length);
+  lsAreaEl.value = lsConfig.area;
+  lsFilterByEl.value = lsConfig.filterOptions;
+  lsFilterValEl.value = String(lsConfig.filterValue);
+  lsShowTopEl.checked = Boolean(lsConfig.showTop);
+  lsTopCssEl.value = lsConfig.topCss;
+  lsShowBtmEl.checked = Boolean(lsConfig.showBtm);
+  lsBtmCssEl.value = lsConfig.btmCss;
+  lsLabelSizeEl.value = lsConfig.labelSize;
+  lsConfigModal.classList.remove('hidden');
+}
+
+let indicatorsLegendCollapsed = false;
+
+function getIndicatorLegendParts(ind) {
+  if (ind.id === 'liquidity-swings') {
+    const tf = lsConfig.intrabarTf || '1';
+    return {
+      title: 'Liquidity Swings [LuxAlgo]',
+      params: `${lsConfig.length} ${lsConfig.area} ${tf} ${lsConfig.filterOptions} ${lsConfig.filterValue} ${lsConfig.labelSize}`,
+    };
+  }
+  if (ind.id === 'smart-money-concepts') {
+    return {
+      title: 'LuxAlgo - Smart Money Concepts',
+      params: `${smcConfig.mode} ${smcConfig.style} ${smcConfig.showInternalBull} ${smcConfig.showInternalBear} ${smcConfig.internalStructureSize} ${smcConfig.showSwingBull} ${smcConfig.showSwingBear} ${smcConfig.swingStructureSize} ${smcConfig.swingsLength} ${smcConfig.internalOrderBlocksSize} ${smcConfig.swingOrderBlocksSize} ${smcConfig.orderBlockFilter} ${smcConfig.orderBlockMitigation} ${smcConfig.equalHighsLowsLength} ${smcConfig.equalHighsLowsThreshold} ${smcConfig.equalHighsLowsSize} ${smcConfig.fairValueGapsExtend}`,
+    };
+  }
+  if (ind.id === 'sma') return { title: 'SMA', params: '20 close 0' };
+  if (ind.id === 'ema') return { title: 'EMA', params: '50 close 0' };
+  if (ind.id === 'bb') return { title: 'BB', params: '20 2' };
+  if (ind.id === 'vwap') return { title: 'VWAP', params: 'Session' };
+  if (ind.id === 'volume') return { title: 'Vol', params: '' };
+  return { title: ind.name, params: '' };
+}
+
+function renderActiveIndicatorsStrip() {
+  activeIndicatorsStrip.innerHTML = '';
+  const activeInds = INDICATORS_CATALOG.filter((ind) => ind.isActive());
+  if (!activeInds.length) return;
+
+  const list = document.createElement('div');
+  list.className = 'ind-legend-list' + (indicatorsLegendCollapsed ? ' hidden' : '');
+
+  for (const ind of activeInds) {
+    const row = document.createElement('div');
+    row.className = 'ind-legend-row';
+    const { title, params } = getIndicatorLegendParts(ind);
+    row.innerHTML = `
+      <span class="ind-legend-title">${title}</span>
+      ${params ? `<span class="ind-legend-params">${params}</span>` : ''}
+      <span class="ind-legend-actions">
+        ${ind.hasSettings ? '<button type="button" class="ind-legend-btn gear" title="Settings"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2.3"/><path d="M8 1.8v1.6M8 12.6v1.6M2.8 4.9l1.4.8M11.8 10.3l1.4.8M13.2 4.9l-1.4.8M4.2 10.3l-1.4.8"/></svg></button>' : ''}
+        <button type="button" class="ind-legend-btn remove" title="Remove"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+      </span>
+    `;
+    const gear = row.querySelector('.gear');
+    if (gear) {
+      gear.addEventListener('click', (e) => {
+        e.stopPropagation();
+        ind.onSettings();
+      });
+    }
+    if (ind.hasSettings) {
+      row.addEventListener('dblclick', () => ind.onSettings());
+    }
+    row.querySelector('.remove').addEventListener('click', (e) => {
+      e.stopPropagation();
+      ind.toggle();
+      renderIndicatorsList();
+    });
+    list.appendChild(row);
+  }
+  activeIndicatorsStrip.appendChild(list);
+
+  const toggleBtn = document.createElement('button');
+  toggleBtn.type = 'button';
+  toggleBtn.className = 'ind-legend-toggle';
+  toggleBtn.title = indicatorsLegendCollapsed
+    ? `Show indicators (${activeInds.length})`
+    : 'Hide indicators';
+  toggleBtn.innerHTML = indicatorsLegendCollapsed
+    ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>'
+    : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 9.5L8 6l3.5 3.5"/></svg>';
+  toggleBtn.addEventListener('click', () => {
+    indicatorsLegendCollapsed = !indicatorsLegendCollapsed;
+    renderActiveIndicatorsStrip();
+  });
+  activeIndicatorsStrip.appendChild(toggleBtn);
+}
+
+lsCloseBtn.addEventListener('click', () => lsConfigModal.classList.add('hidden'));
+lsCancelBtn.addEventListener('click', () => lsConfigModal.classList.add('hidden'));
+
+document.querySelectorAll('[data-ls-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.lsTab;
+    document.querySelectorAll('[data-ls-tab]').forEach((t) => {
+      t.classList.toggle('active', t === tab);
+    });
+    document.getElementById('ls-pane-inputs').classList.toggle('hidden', target !== 'inputs');
+    document.getElementById('ls-pane-style').classList.toggle('hidden', target !== 'style');
+    document.getElementById('ls-pane-visibility').classList.toggle('hidden', target !== 'visibility');
+  });
+});
+lsConfigModal.addEventListener('click', (e) => {
+  if (e.target === lsConfigModal) lsConfigModal.classList.add('hidden');
+});
+
+lsResetBtn.addEventListener('click', () => {
+  lsConfig = { ...DEFAULT_LS_CONFIG };
+  localStorage.setItem('tv_ls_config', JSON.stringify(lsConfig));
+  liquiditySwingsPrimitive.setConfig(lsConfig);
+  openLsConfigModal();
+  renderActiveIndicatorsStrip();
+});
+
+lsConfigForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  lsConfig = {
+    length: Math.max(2, Number(lsLengthEl.value) || 14),
+    area: lsAreaEl.value,
+    filterOptions: lsFilterByEl.value,
+    filterValue: Math.max(0, Number(lsFilterValEl.value) || 0),
+    showTop: lsShowTopEl.checked,
+    topCss: lsTopCssEl.value,
+    showBtm: lsShowBtmEl.checked,
+    btmCss: lsBtmCssEl.value,
+    labelSize: lsLabelSizeEl.value,
+  };
+  localStorage.setItem('tv_ls_config', JSON.stringify(lsConfig));
+  if (!state.showLiquiditySwings) {
+    state.showLiquiditySwings = true;
+    liquiditySwingsPrimitive.setVisible(true);
+  }
+  liquiditySwingsPrimitive.setConfig(lsConfig);
+  lsConfigModal.classList.add('hidden');
+  renderIndicatorsList();
+  renderActiveIndicatorsStrip();
+});
+
+renderActiveIndicatorsStrip();
+
+const smcConfigModal = document.getElementById('smc-config-modal');
+const smcConfigForm = document.getElementById('smc-config-form');
+const smcCloseBtn = document.getElementById('smc-close-btn');
+const smcCancelBtn = document.getElementById('smc-cancel-btn');
+const smcResetBtn = document.getElementById('smc-reset-btn');
+
+function openSmcConfigModal() {
+  document.getElementById('smc-mode').value = smcConfig.mode;
+  document.getElementById('smc-style').value = smcConfig.style;
+  document.getElementById('smc-show-trend').checked = Boolean(smcConfig.showTrend);
+
+  document.getElementById('smc-show-internals').checked = Boolean(smcConfig.showInternals);
+  document.getElementById('smc-internal-bull').value = smcConfig.showInternalBull;
+  document.getElementById('smc-internal-bull-color').value = smcConfig.internalBullColor;
+  document.getElementById('smc-internal-bear').value = smcConfig.showInternalBear;
+  document.getElementById('smc-internal-bear-color').value = smcConfig.internalBearColor;
+  document.getElementById('smc-internal-confluence').checked = Boolean(smcConfig.internalFilterConfluence);
+  document.getElementById('smc-internal-size').value = smcConfig.internalStructureSize;
+
+  document.getElementById('smc-show-structure').checked = Boolean(smcConfig.showStructure);
+  document.getElementById('smc-swing-bull').value = smcConfig.showSwingBull;
+  document.getElementById('smc-swing-bull-color').value = smcConfig.swingBullColor;
+  document.getElementById('smc-swing-bear').value = smcConfig.showSwingBear;
+  document.getElementById('smc-swing-bear-color').value = smcConfig.swingBearColor;
+  document.getElementById('smc-swing-size').value = smcConfig.swingStructureSize;
+  document.getElementById('smc-show-swings').checked = Boolean(smcConfig.showSwings);
+  document.getElementById('smc-swings-length').value = String(smcConfig.swingsLength);
+  document.getElementById('smc-show-hl-swings').checked = Boolean(smcConfig.showHighLowSwings);
+
+  document.getElementById('smc-show-iob').checked = Boolean(smcConfig.showInternalOrderBlocks);
+  document.getElementById('smc-iob-size').value = String(smcConfig.internalOrderBlocksSize);
+  document.getElementById('smc-show-ob').checked = Boolean(smcConfig.showSwingOrderBlocks);
+  document.getElementById('smc-ob-size').value = String(smcConfig.swingOrderBlocksSize);
+  document.getElementById('smc-ob-filter').value = smcConfig.orderBlockFilter;
+  document.getElementById('smc-ob-mitigation').value = smcConfig.orderBlockMitigation;
+  document.getElementById('smc-iob-bull-color').value = smcConfig.internalBullishOrderBlockColor;
+  document.getElementById('smc-iob-bear-color').value = smcConfig.internalBearishOrderBlockColor;
+  document.getElementById('smc-ob-bull-color').value = smcConfig.swingBullishOrderBlockColor;
+  document.getElementById('smc-ob-bear-color').value = smcConfig.swingBearishOrderBlockColor;
+
+  document.getElementById('smc-show-eq').checked = Boolean(smcConfig.showEqualHighsLows);
+  document.getElementById('smc-eq-length').value = String(smcConfig.equalHighsLowsLength);
+  document.getElementById('smc-eq-threshold').value = String(smcConfig.equalHighsLowsThreshold);
+  document.getElementById('smc-eq-size').value = smcConfig.equalHighsLowsSize;
+
+  document.getElementById('smc-show-fvg').checked = Boolean(smcConfig.showFairValueGaps);
+  document.getElementById('smc-fvg-threshold').checked = Boolean(smcConfig.fairValueGapsThreshold);
+  document.getElementById('smc-fvg-bull-color').value = smcConfig.fairValueGapsBullColor;
+  document.getElementById('smc-fvg-bear-color').value = smcConfig.fairValueGapsBearColor;
+  document.getElementById('smc-fvg-extend').value = String(smcConfig.fairValueGapsExtend);
+
+  document.getElementById('smc-show-daily').checked = Boolean(smcConfig.showDailyLevels);
+  document.getElementById('smc-daily-style').value = smcConfig.dailyLevelsStyle;
+  document.getElementById('smc-daily-color').value = smcConfig.dailyLevelsColor;
+  document.getElementById('smc-show-weekly').checked = Boolean(smcConfig.showWeeklyLevels);
+  document.getElementById('smc-weekly-style').value = smcConfig.weeklyLevelsStyle;
+  document.getElementById('smc-weekly-color').value = smcConfig.weeklyLevelsColor;
+  document.getElementById('smc-show-monthly').checked = Boolean(smcConfig.showMonthlyLevels);
+  document.getElementById('smc-monthly-style').value = smcConfig.monthlyLevelsStyle;
+  document.getElementById('smc-monthly-color').value = smcConfig.monthlyLevelsColor;
+
+  document.getElementById('smc-show-zones').checked = Boolean(smcConfig.showPremiumDiscountZones);
+  document.getElementById('smc-premium-color').value = smcConfig.premiumZoneColor;
+  document.getElementById('smc-eq-zone-color').value = smcConfig.equilibriumZoneColor;
+  document.getElementById('smc-discount-color').value = smcConfig.discountZoneColor;
+
+  smcConfigModal.classList.remove('hidden');
+}
+
+smcCloseBtn.addEventListener('click', () => smcConfigModal.classList.add('hidden'));
+smcCancelBtn.addEventListener('click', () => smcConfigModal.classList.add('hidden'));
+
+document.querySelectorAll('[data-smc-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.smcTab;
+    document.querySelectorAll('[data-smc-tab]').forEach((t) => t.classList.toggle('active', t === tab));
+    document.getElementById('smc-pane-inputs').classList.toggle('hidden', target !== 'inputs');
+    document.getElementById('smc-pane-style').classList.toggle('hidden', target !== 'style');
+    document.getElementById('smc-pane-visibility').classList.toggle('hidden', target !== 'visibility');
+  });
+});
+
+smcConfigModal.addEventListener('click', (e) => {
+  if (e.target === smcConfigModal) smcConfigModal.classList.add('hidden');
+});
+
+smcResetBtn.addEventListener('click', () => {
+  smcConfig = { ...DEFAULT_SMC_CONFIG };
+  localStorage.setItem('tv_smc_config', JSON.stringify(smcConfig));
+  smartMoneyConceptsPrimitive.setConfig(smcConfig);
+  openSmcConfigModal();
+  renderActiveIndicatorsStrip();
+});
+
+smcConfigForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  smcConfig = {
+    mode: document.getElementById('smc-mode').value,
+    style: document.getElementById('smc-style').value,
+    showTrend: document.getElementById('smc-show-trend').checked,
+
+    showInternals: document.getElementById('smc-show-internals').checked,
+    showInternalBull: document.getElementById('smc-internal-bull').value,
+    internalBullColor: document.getElementById('smc-internal-bull-color').value,
+    showInternalBear: document.getElementById('smc-internal-bear').value,
+    internalBearColor: document.getElementById('smc-internal-bear-color').value,
+    internalFilterConfluence: document.getElementById('smc-internal-confluence').checked,
+    internalStructureSize: document.getElementById('smc-internal-size').value,
+
+    showStructure: document.getElementById('smc-show-structure').checked,
+    showSwingBull: document.getElementById('smc-swing-bull').value,
+    swingBullColor: document.getElementById('smc-swing-bull-color').value,
+    showSwingBear: document.getElementById('smc-swing-bear').value,
+    swingBearColor: document.getElementById('smc-swing-bear-color').value,
+    swingStructureSize: document.getElementById('smc-swing-size').value,
+    showSwings: document.getElementById('smc-show-swings').checked,
+    swingsLength: Math.max(10, Number(document.getElementById('smc-swings-length').value) || 50),
+    showHighLowSwings: document.getElementById('smc-show-hl-swings').checked,
+
+    showInternalOrderBlocks: document.getElementById('smc-show-iob').checked,
+    internalOrderBlocksSize: Math.min(20, Math.max(1, Number(document.getElementById('smc-iob-size').value) || 5)),
+    showSwingOrderBlocks: document.getElementById('smc-show-ob').checked,
+    swingOrderBlocksSize: Math.min(20, Math.max(1, Number(document.getElementById('smc-ob-size').value) || 5)),
+    orderBlockFilter: document.getElementById('smc-ob-filter').value,
+    orderBlockMitigation: document.getElementById('smc-ob-mitigation').value,
+    internalBullishOrderBlockColor: document.getElementById('smc-iob-bull-color').value,
+    internalBearishOrderBlockColor: document.getElementById('smc-iob-bear-color').value,
+    swingBullishOrderBlockColor: document.getElementById('smc-ob-bull-color').value,
+    swingBearishOrderBlockColor: document.getElementById('smc-ob-bear-color').value,
+
+    showEqualHighsLows: document.getElementById('smc-show-eq').checked,
+    equalHighsLowsLength: Math.max(1, Number(document.getElementById('smc-eq-length').value) || 3),
+    equalHighsLowsThreshold: Math.min(0.5, Math.max(0, Number(document.getElementById('smc-eq-threshold').value) || 0.1)),
+    equalHighsLowsSize: document.getElementById('smc-eq-size').value,
+
+    showFairValueGaps: document.getElementById('smc-show-fvg').checked,
+    fairValueGapsThreshold: document.getElementById('smc-fvg-threshold').checked,
+    fairValueGapsBullColor: document.getElementById('smc-fvg-bull-color').value,
+    fairValueGapsBearColor: document.getElementById('smc-fvg-bear-color').value,
+    fairValueGapsExtend: Math.max(0, Number(document.getElementById('smc-fvg-extend').value) || 0),
+
+    showDailyLevels: document.getElementById('smc-show-daily').checked,
+    dailyLevelsStyle: document.getElementById('smc-daily-style').value,
+    dailyLevelsColor: document.getElementById('smc-daily-color').value,
+    showWeeklyLevels: document.getElementById('smc-show-weekly').checked,
+    weeklyLevelsStyle: document.getElementById('smc-weekly-style').value,
+    weeklyLevelsColor: document.getElementById('smc-weekly-color').value,
+    showMonthlyLevels: document.getElementById('smc-show-monthly').checked,
+    monthlyLevelsStyle: document.getElementById('smc-monthly-style').value,
+    monthlyLevelsColor: document.getElementById('smc-monthly-color').value,
+
+    showPremiumDiscountZones: document.getElementById('smc-show-zones').checked,
+    premiumZoneColor: document.getElementById('smc-premium-color').value,
+    equilibriumZoneColor: document.getElementById('smc-eq-zone-color').value,
+    discountZoneColor: document.getElementById('smc-discount-color').value,
+  };
+  localStorage.setItem('tv_smc_config', JSON.stringify(smcConfig));
+  if (!state.showSmartMoneyConcepts) {
+    state.showSmartMoneyConcepts = true;
+    smartMoneyConceptsPrimitive.setVisible(true);
+  }
+  smartMoneyConceptsPrimitive.setConfig(smcConfig);
+  smcConfigModal.classList.add('hidden');
+  renderIndicatorsList();
+  renderActiveIndicatorsStrip();
+});
+
+renderActiveIndicatorsStrip();
+
+function renderIndicatorsList() {
+  const q = indSearchInput.value.trim().toLowerCase();
+  const filtered = INDICATORS_CATALOG.filter((ind) => {
+    if (indActiveCat === 'favorites' && !indFavs.has(ind.id)) return false;
+    if (q && !ind.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    indScriptList.innerHTML = '<div class="panel-empty">No matching indicators.</div>';
+    return;
+  }
+
+  indScriptList.innerHTML = '';
+  for (const ind of filtered) {
+    const row = document.createElement('div');
+    row.className = 'ind-script-row';
+    const isFav = indFavs.has(ind.id);
+    const active = ind.isActive();
+
+    row.innerHTML = `
+      <span class="ind-script-left">
+        <button type="button" class="ind-star-btn${isFav ? ' fav' : ''}" title="Favorite">${isFav ? '★' : '☆'}</button>
+        <span>${ind.name}</span>
+      </span>
+      <span class="ind-row-actions">
+        ${ind.hasSettings ? '<button type="button" class="ind-gear-btn" title="Settings">⚙</button>' : ''}
+        ${active ? '<span class="ind-active-check">✓</span>' : ''}
+      </span>
+    `;
+
+    const gearBtn = row.querySelector('.ind-gear-btn');
+    if (gearBtn) {
+      gearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        indicatorsModal.classList.add('hidden');
+        ind.onSettings();
+      });
+    }
+
+    row.querySelector('.ind-star-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (indFavs.has(ind.id)) indFavs.delete(ind.id);
+      else indFavs.add(ind.id);
+      localStorage.setItem('tv_fav_indicators', JSON.stringify([...indFavs]));
+      renderIndicatorsList();
+    });
+
+    row.addEventListener('click', () => {
+      ind.toggle();
+      renderIndicatorsList();
+      renderActiveIndicatorsStrip();
+    });
+
+    indScriptList.appendChild(row);
+  }
+}
+
+indicatorsBtn.addEventListener('click', () => {
   chartTypeMenu.classList.add('hidden');
-  chartTypeBtn.classList.remove('active');
-  const isHidden = indicatorsMenu.classList.toggle('hidden');
-  indicatorsBtn.classList.toggle('active', !isHidden);
+  indicatorsModal.classList.remove('hidden');
+  indSearchInput.focus();
+  indSearchInput.select();
+  renderIndicatorsList();
+});
+
+indicatorsCloseBtn.addEventListener('click', () => {
+  indicatorsModal.classList.add('hidden');
+});
+
+indicatorsModal.addEventListener('click', (e) => {
+  if (e.target === indicatorsModal) indicatorsModal.classList.add('hidden');
+});
+
+indSearchInput.addEventListener('input', renderIndicatorsList);
+
+indSidebar.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-ind-cat]');
+  if (!btn) return;
+  indActiveCat = btn.dataset.indCat;
+  indSidebar.querySelectorAll('.ind-cat-btn').forEach((el) => {
+    el.classList.toggle('active', el === btn);
+  });
+  renderIndicatorsList();
 });
 
 const redoStack = [];
@@ -1530,6 +2315,14 @@ setInterval(updateUtcClock, 1000);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (!lsConfigModal.classList.contains('hidden')) {
+      lsConfigModal.classList.add('hidden');
+      return;
+    }
+    if (!indicatorsModal.classList.contains('hidden')) {
+      indicatorsModal.classList.add('hidden');
+      return;
+    }
     if (!linesPopover.classList.contains('hidden')) {
       linesPopover.classList.add('hidden');
       return;
@@ -1574,7 +2367,253 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+let ospContext = null;
+let justOpenedOsp = false;
+
+function updateOrderSizeSummary() {
+  if (!ospContext) return;
+  const lot = Math.max(1, ospContext.lotSize || 1);
+  const qty = Math.max(lot, Number(ospQtyInput.value) || lot);
+  const refPrice = ospContext.price > 0
+    ? ospContext.price
+    : state.bars.length > 0
+      ? state.bars[state.bars.length - 1].close
+      : 0;
+  const value = qty * refPrice;
+  const lots = (qty / lot).toFixed(qty % lot === 0 ? 0 : 2);
+  ospValueReadout.textContent = `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR`;
+  ospMarginVal.textContent = `${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} INR`;
+  ospLotsCount.textContent = lots;
+}
+
+function closeOrderSizePopover() {
+  orderSizePopover.classList.add('hidden');
+  ospContext = null;
+  let cleared = false;
+  for (const item of tradeOverlaysPrimitive.items) {
+    if (item.pressedQty) {
+      item.pressedQty = false;
+      cleared = true;
+    }
+  }
+  if (cleared) tradeOverlaysPrimitive.refresh();
+}
+
+function openOrderSizePopover({
+  anchorRect,
+  preferLeft = false,
+  initialQty,
+  lotSize,
+  price,
+  onApply,
+  buttonLabel = 'Apply',
+}) {
+  ospContext = {
+    lotSize: Math.max(1, lotSize || 1),
+    price: Number(price) || 0,
+    onApply,
+  };
+  ospLotHint.textContent = `Lot: ${ospContext.lotSize}`;
+  ospQtyInput.min = String(ospContext.lotSize);
+  ospQtyInput.step = String(ospContext.lotSize);
+  ospQtyInput.value = String(initialQty || ospContext.lotSize);
+  ospApplyBtn.textContent = buttonLabel;
+  updateOrderSizeSummary();
+
+  orderSizePopover.classList.remove('hidden');
+  const stageRect = chartStage.getBoundingClientRect();
+  const popRect = orderSizePopover.getBoundingClientRect();
+  const preferredLeft = preferLeft
+    ? anchorRect.left - stageRect.left - popRect.width - 12
+    : anchorRect.left - stageRect.left;
+  const left = Math.max(
+    12,
+    Math.min(preferredLeft, stageRect.width - popRect.width - 12),
+  );
+  const preferredTop = preferLeft
+    ? anchorRect.top - stageRect.top - popRect.height / 2
+    : anchorRect.bottom - stageRect.top + 8;
+  const top = Math.max(
+    12,
+    Math.min(preferredTop, stageRect.height - popRect.height - 12),
+  );
+
+  orderSizePopover.style.left = `${Math.round(left)}px`;
+  orderSizePopover.style.top = `${Math.round(top)}px`;
+  justOpenedOsp = true;
+  requestAnimationFrame(() => {
+    justOpenedOsp = false;
+  });
+  ospQtyInput.focus();
+  ospQtyInput.select();
+}
+
+ospCloseBtn.addEventListener('click', closeOrderSizePopover);
+ospQtyInput.addEventListener('input', updateOrderSizeSummary);
+
+ospMinusLotBtn.addEventListener('click', () => {
+  if (!ospContext) return;
+  const lot = ospContext.lotSize;
+  const cur = Number(ospQtyInput.value) || lot;
+  ospQtyInput.value = String(Math.max(lot, cur - lot));
+  updateOrderSizeSummary();
+});
+
+ospPlusLotBtn.addEventListener('click', () => {
+  if (!ospContext) return;
+  const lot = ospContext.lotSize;
+  const cur = Number(ospQtyInput.value) || lot;
+  ospQtyInput.value = String(cur + lot);
+  updateOrderSizeSummary();
+});
+
+ospApplyBtn.addEventListener('click', () => {
+  if (!ospContext) return;
+  const lot = ospContext.lotSize;
+  let qty = Math.max(lot, Number(ospQtyInput.value) || lot);
+  if (qty % lot !== 0) {
+    qty = Math.ceil(qty / lot) * lot;
+  }
+  const cb = ospContext.onApply;
+  closeOrderSizePopover();
+  cb?.(qty);
+});
+
+let draggingOrderItem = null;
+let draggingBracket = null;
+
+chartStage.addEventListener('mousedown', (e) => {
+  if (!mainSeries) return;
+  const rect = chartContainer.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  if (tradeOverlaysPrimitive.hitTestClose(x, y)) return;
+
+  const bracketHit = tradeOverlaysPrimitive.hitTestBracket(x, y);
+  if (bracketHit) {
+    draggingBracket = {
+      item: bracketHit.item,
+      kind: bracketHit.kind,
+      origPrice: bracketHit.item.price,
+      price: bracketHit.item.price,
+    };
+    tradeOverlaysPrimitive.setBracketPreview({
+      price: bracketHit.item.price,
+      originPrice: bracketHit.item.price,
+      qty: bracketHit.item.qty,
+      kind: bracketHit.kind,
+      isBuy: bracketHit.item.isBuy,
+    });
+    chart.applyOptions({ handleScroll: false, handleScale: false });
+    e.preventDefault();
+    return;
+  }
+
+  const orderHit = tradeOverlaysPrimitive.hitTestOrderPill(x, y);
+  if (!orderHit) return;
+
+  const isQtyPress = Boolean(tradeOverlaysPrimitive.hitTestOrderQty(x, y));
+  if (isQtyPress) {
+    orderHit.pressedQty = true;
+    tradeOverlaysPrimitive.refresh();
+  }
+
+  draggingOrderItem = {
+    item: orderHit,
+    origPrice: orderHit.price,
+    startY: e.clientY,
+    moved: false,
+  };
+  chart.applyOptions({ handleScroll: false, handleScale: false });
+  e.preventDefault();
+});
+
+window.addEventListener('mousemove', (e) => {
+  if (draggingBracket && mainSeries) {
+    const rect = chartContainer.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    const rawPrice = mainSeries.coordinateToPrice(y);
+    if (rawPrice === null || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
+    const snapped = Number((Math.round(rawPrice * 20) / 20).toFixed(2));
+    draggingBracket.price = snapped;
+    tradeOverlaysPrimitive.setBracketPreview({
+      price: snapped,
+      originPrice: draggingBracket.origPrice,
+      qty: draggingBracket.item.qty,
+      kind: draggingBracket.kind,
+      isBuy: draggingBracket.item.isBuy,
+    });
+    return;
+  }
+  if (!draggingOrderItem || !mainSeries) return;
+  if (Math.abs(e.clientY - draggingOrderItem.startY) >= 3) {
+    draggingOrderItem.moved = true;
+  }
+  if (!draggingOrderItem.moved) return;
+  const rect = chartContainer.getBoundingClientRect();
+  const y = e.clientY - rect.top;
+  const rawPrice = mainSeries.coordinateToPrice(y);
+  if (rawPrice === null || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
+
+  const snapped = Number((Math.round(rawPrice * 20) / 20).toFixed(2));
+  const { item } = draggingOrderItem;
+  item.price = snapped;
+  item.infoLabel = `${item.pillTag || item.orderType || 'L'} @ ${snapped.toFixed(2)}`;
+  tradeOverlaysPrimitive.refresh();
+});
+
+window.addEventListener('mouseup', (e) => {
+  if (draggingBracket) {
+    const { item, kind, origPrice, price } = draggingBracket;
+    draggingBracket = null;
+    tradeOverlaysPrimitive.setBracketPreview(null);
+    chart.applyOptions({ handleScroll: true, handleScale: true });
+    if (price !== origPrice && price > 0) {
+      upsertLocalBracket({ item, kind, price });
+    }
+    return;
+  }
+  if (!draggingOrderItem) return;
+  const { item, origPrice, moved } = draggingOrderItem;
+  draggingOrderItem = null;
+  chart.applyOptions({ handleScroll: true, handleScale: true });
+  if (moved && item.price !== origPrice && item.onModify) {
+    item.pressedQty = false;
+    tradeOverlaysPrimitive.refresh();
+    void item.onModify(item.price);
+  } else if (!moved && item.onModifyQty) {
+    const rect = chartContainer.getBoundingClientRect();
+    const qtyHit = tradeOverlaysPrimitive.hitTestOrderQty(e.clientX - rect.left, e.clientY - rect.top);
+    if (!qtyHit) {
+      item.pressedQty = false;
+      tradeOverlaysPrimitive.refresh();
+      return;
+    }
+    item.pressedQty = true;
+    tradeOverlaysPrimitive.refresh();
+    const fakeRect = {
+      left: e.clientX,
+      right: e.clientX,
+      top: e.clientY,
+      bottom: e.clientY,
+    };
+    openOrderSizePopover({
+      anchorRect: fakeRect,
+      preferLeft: true,
+      initialQty: item.qty || state.lotSize,
+      lotSize: item.lotSize || state.lotSize,
+      price: item.price,
+      buttonLabel: 'Update Order Qty',
+      onApply: (newQty) => void item.onModifyQty(newQty),
+    });
+  }
+});
+
 chartStage.addEventListener('mousemove', (e) => {
+  if (draggingOrderItem) {
+    chartContainer.style.cursor = 'ns-resize';
+    return;
+  }
   const overBtn = isPointInPlusBtn(e.clientX, e.clientY);
   if (overBtn !== isHoveringPlusBtn) {
     isHoveringPlusBtn = overBtn;
@@ -1586,15 +2625,26 @@ chartStage.addEventListener('mousemove', (e) => {
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
   const hitClose = tradeOverlaysPrimitive.hitTestClose(x, y);
+  const hitBracket = !hitClose ? tradeOverlaysPrimitive.hitTestBracket(x, y) : null;
+  const hitZone = tradeOverlaysPrimitive.hitTestHoverZone(x, y);
   let hoverChanged = false;
   for (const item of tradeOverlaysPrimitive.items) {
-    const nextHover = item === hitClose;
-    if (item.hoveredClose !== nextHover) {
-      item.hoveredClose = nextHover;
+    const nextClose = item === hitClose;
+    const nextPill = item === hitZone || (hitBracket && hitBracket.item === item);
+    const nextBracket = hitBracket && hitBracket.item === item ? hitBracket.kind : null;
+    if (
+      item.hoveredClose !== nextClose ||
+      item.hoveredPill !== nextPill ||
+      item.hoveredBracket !== nextBracket
+    ) {
+      item.hoveredClose = nextClose;
+      item.hoveredPill = nextPill;
+      item.hoveredBracket = nextBracket;
       hoverChanged = true;
     }
   }
   if (hoverChanged) tradeOverlaysPrimitive.refresh();
+  chartContainer.style.cursor = '';
   chartStage.classList.toggle('plus-cursor', overBtn || Boolean(hitClose));
 });
 
@@ -1604,6 +2654,15 @@ chartStage.addEventListener('mouseleave', () => {
   hoverPlusBtn.classList.remove('hidden', 'is-hovered');
   hoverPlusBtn.classList.add('hidden');
   chartStage.classList.remove('plus-cursor');
+  let cleared = false;
+  for (const item of tradeOverlaysPrimitive.items) {
+    if (item.hoveredClose || item.hoveredPill) {
+      item.hoveredClose = false;
+      item.hoveredPill = false;
+      cleared = true;
+    }
+  }
+  if (cleared) tradeOverlaysPrimitive.refresh();
 });
 
 chartStage.addEventListener('click', (e) => {
@@ -1910,38 +2969,6 @@ chartTypeMenu.addEventListener('click', (e) => {
   syncSeriesData();
 });
 
-toggleVolBtn.addEventListener('click', () => {
-  state.showVolume = !state.showVolume;
-  toggleVolBtn.classList.toggle('active', state.showVolume);
-  volumeSeries.applyOptions({ visible: state.showVolume });
-});
-
-toggleSmaBtn.addEventListener('click', () => {
-  state.showSma = !state.showSma;
-  toggleSmaBtn.classList.toggle('active', state.showSma);
-  smaSeries.applyOptions({ visible: state.showSma });
-});
-
-toggleEmaBtn.addEventListener('click', () => {
-  state.showEma = !state.showEma;
-  toggleEmaBtn.classList.toggle('active', state.showEma);
-  emaSeries.applyOptions({ visible: state.showEma });
-});
-
-toggleBbBtn.addEventListener('click', () => {
-  state.showBb = !state.showBb;
-  toggleBbBtn.classList.toggle('active', state.showBb);
-  bbUpperSeries.applyOptions({ visible: state.showBb });
-  bbBasisSeries.applyOptions({ visible: state.showBb });
-  bbLowerSeries.applyOptions({ visible: state.showBb });
-});
-
-toggleVwapBtn.addEventListener('click', () => {
-  state.showVwap = !state.showVwap;
-  toggleVwapBtn.classList.toggle('active', state.showVwap);
-  vwapSeries.applyOptions({ visible: state.showVwap });
-});
-
 function setScaleMode(mode) {
   state.scaleMode = mode;
   toggleLogBtn.classList.toggle('active', mode === 'log');
@@ -2149,7 +3176,27 @@ const kotakState = {
   positions: [],
   orders: [],
   activity: [],
+  activeTradingSymbol: '',
+  localBrackets: loadLocalBrackets(),
 };
+
+function loadLocalBrackets() {
+  try {
+    const raw = localStorage.getItem('tv_local_brackets');
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalBrackets() {
+  try {
+    localStorage.setItem('tv_local_brackets', JSON.stringify(kotakState.localBrackets));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function setKotakOrderStatus(status, message) {
   kotakDot.classList.remove('connected', 'connecting', 'error');
@@ -2338,7 +3385,14 @@ function renderKotakPositions() {
 function isOpenOrderStatus(status = '') {
   const s = String(status).toLowerCase().trim();
   if (!s) return false;
-  if (s === 'cancelled' || s === 'rejected' || s === 'complete' || s === 'traded') return false;
+  if (
+    s.includes('cancel') ||
+    s.includes('reject') ||
+    s.includes('complete') ||
+    s.includes('traded')
+  ) {
+    return false;
+  }
   return (
     s.includes('open') ||
     s.includes('pending') ||
@@ -2347,22 +3401,33 @@ function isOpenOrderStatus(status = '') {
   );
 }
 
+function getOrderSortTime(ord) {
+  const boe = Number(ord.boeSec ?? ord.uSec ?? 0);
+  if (Number.isFinite(boe) && boe > 0) return boe;
+  const parsed = Date.parse(ord.ordDtTm || ord.ordEntTm || '');
+  return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
+}
+
 function renderKotakOrders() {
-  ordCountEl.textContent = String(kotakState.orders.length);
-  if (kotakState.orders.length === 0) {
+  const sortedOrders = [...kotakState.orders].sort(
+    (a, b) => getOrderSortTime(b) - getOrderSortTime(a),
+  );
+  ordCountEl.textContent = String(sortedOrders.length);
+  if (sortedOrders.length === 0) {
     ordersTbody.innerHTML =
-      '<tr><td colspan="8" class="table-empty">No Kotak Neo orders today.</td></tr>';
+      '<tr><td colspan="9" class="table-empty">No Kotak Neo orders today.</td></tr>';
     return;
   }
 
   ordersTbody.innerHTML = '';
-  for (const ord of kotakState.orders) {
+  for (const ord of sortedOrders) {
     const sym = ord.trdSym || ord.sym || '--';
     const side = ord.trnsTp === 'B' ? 'Buy' : 'Sell';
     const qty = ord.qty ?? ord.fldQty ?? '--';
     const type = ord.prcTp || '--';
     const price = Number(ord.prc ?? ord.avgPrc ?? 0).toFixed(2);
     const status = ord.ordSt || ord.stat || '--';
+    const timeStr = ord.ordDtTm || ord.ordEntTm || '--';
     const orderId = ord.nOrdNo || ord.ordNo || '';
     const isOpen = isOpenOrderStatus(status);
 
@@ -2374,18 +3439,68 @@ function renderKotakOrders() {
       <td>${type}</td>
       <td>${price}</td>
       <td>${status}</td>
+      <td>${timeStr}</td>
       <td>${orderId}</td>
-      <td>${isOpen && orderId ? '<button type="button" class="object-remove" title="Cancel Order">✕</button>' : '--'}</td>
+      <td>${isOpen && orderId ? '<button type="button" class="object-remove modify-btn" title="Modify Price">✎</button><button type="button" class="object-remove cancel-btn" title="Cancel Order">✕</button>' : '--'}</td>
     `;
     tr.addEventListener('click', (e) => {
       if (e.target.closest('.object-remove')) return;
       void openChartForKotakSymbol(ord);
     });
-    const cancelBtn = tr.querySelector('.object-remove');
+    const modifyBtn = tr.querySelector('.modify-btn');
+    if (modifyBtn) {
+      modifyBtn.addEventListener('click', async () => {
+        const current = Number(ord.trgPrc) > 0 ? Number(ord.trgPrc) : Number(ord.prc || 0);
+        const input = window.prompt(`Modify ${sym} price:`, current.toFixed(2));
+        const nextPrice = Number(input);
+        if (!Number.isFinite(nextPrice) || nextPrice <= 0) return;
+        const isSl = String(ord.prcTp || '').toUpperCase() === 'SL';
+        const isBuyOrd = ord.trnsTp === 'B';
+        const limitPrc = isSl
+          ? isBuyOrd
+            ? Number((nextPrice + 0.6).toFixed(2))
+            : Number(Math.max(0.05, nextPrice - 0.6).toFixed(2))
+          : nextPrice;
+        try {
+          await modifyBrintoKotakOrder({
+            orderNumber: orderId,
+            exchangeSegment: ord.exSeg || 'nse_fo',
+            tradingSymbol: sym,
+            transactionType: ord.trnsTp || 'B',
+            quantity: String(qty),
+            product: ord.prod || 'NRML',
+            orderType: ord.prcTp || 'L',
+            price: String(limitPrc),
+            validity: ord.vldt || 'DAY',
+            instrumentToken: ord.tok || '',
+            filledQuantity: String(ord.fldQty ?? 0),
+            disclosedQuantity: String(ord.dscQty ?? 0),
+            marketProtection: '0',
+            dateDays: 'NA',
+            triggerPrice: isSl ? String(nextPrice) : '0',
+            amo: isOpenOrderStatus(ord.ordSt) && String(ord.ordGenTp || '').toUpperCase() === 'AMO' ? 'YES' : undefined,
+          });
+          appendKotakActivity(`Modified order ${orderId} → ${nextPrice.toFixed(2)}`);
+          void refreshKotakData();
+        } catch (err) {
+          appendKotakActivity(`Modify failed: ${err.message}`);
+        }
+      });
+    }
+    const cancelBtn = tr.querySelector('.cancel-btn');
     if (cancelBtn) {
+      const isAmo =
+        String(ord.ordGenTp || '').toUpperCase() === 'AMO' ||
+        String(status).toLowerCase().includes('after market')
+          ? 'YES'
+          : 'NO';
       cancelBtn.addEventListener('click', async () => {
         try {
-          await cancelKotakOrder(kotakState, orderId);
+          await cancelKotakOrder({
+            orderNumber: orderId,
+            amo: isAmo,
+            tradingSymbol: sym,
+          });
           appendKotakActivity(`Cancelled order ${orderId}`);
           void refreshKotakData();
         } catch (err) {
@@ -2435,6 +3550,199 @@ function updateChartPositionPnls(ltp) {
   }
 }
 
+function findLocalBracketForOrder(orderId, sym) {
+  return kotakState.localBrackets.find(
+    (b) => (orderId && b.parentId === orderId) || (!orderId && b.tradingSymbol === sym),
+  );
+}
+
+function upsertLocalBracket({ item, kind, price }) {
+  const parentId = item.parentId || item.tradingSymbol || getKotakTradingSymbol();
+  const tradingSymbol = item.tradingSymbol || getKotakTradingSymbol();
+  let bracket = kotakState.localBrackets.find((b) => b.parentId === parentId);
+  if (!bracket) {
+    bracket = {
+      parentId,
+      tradingSymbol,
+      isBuy: item.isBuy,
+      qty: Math.abs(item.qty) || state.lotSize || 1,
+      parentFilled: item.kind === 'position',
+      tpPrice: null,
+      slPrice: null,
+      executed: false,
+    };
+    kotakState.localBrackets.push(bracket);
+  }
+  if (kind === 'tp') bracket.tpPrice = price;
+  else bracket.slPrice = price;
+
+  saveLocalBrackets();
+  showToast({
+    title: `Local ${kind.toUpperCase()} set on`,
+    symbol: state.symbol,
+    side: bracket.isBuy ? 'buy' : 'sell',
+    sideLabel: `${bracket.isBuy ? 'Buy' : 'Sell'} ${bracket.qty}`,
+    priceText: `at ${price.toFixed(2)}`,
+    type: kind === 'tp' ? 'success' : 'info',
+  });
+
+  if (bracket.parentFilled) {
+    void processFilledBracket(bracket);
+  }
+  syncChartTradeOverlays();
+}
+
+async function processFilledBracket(bracket) {
+  if (!bracket || bracket.executed) return;
+  const hasTp = Number.isFinite(bracket.tpPrice) && bracket.tpPrice > 0;
+  const hasSl = Number.isFinite(bracket.slPrice) && bracket.slPrice > 0;
+  if (!hasTp && !hasSl) return;
+
+  const oppSide = bracket.isBuy ? 'S' : 'B';
+  const qtyStr = String(bracket.qty);
+
+  // If BOTH TP and SL are set, keep both in local OCO monitoring (trigger MKT when hit)
+  if (hasTp && hasSl) {
+    appendKotakActivity(
+      `Local OCO active for ${bracket.tradingSymbol}: TP ${bracket.tpPrice.toFixed(2)} / SL ${bracket.slPrice.toFixed(2)}`,
+    );
+    return;
+  }
+
+  // Only SL set -> place SL-M order via API once parent order filled
+  if (hasSl && !hasTp) {
+    bracket.executed = true;
+    saveLocalBrackets();
+    try {
+      await placeBrintoKotakOrder({
+        tradingSymbol: bracket.tradingSymbol,
+        transactionType: oppSide,
+        quantity: qtyStr,
+        product: 'NRML',
+        orderType: 'SL-M',
+        price: '0',
+        triggerPrice: String(bracket.slPrice.toFixed(2)),
+        validity: 'DAY',
+      });
+      appendKotakActivity(`SL-M placed @ ${bracket.slPrice.toFixed(2)} for ${bracket.tradingSymbol}`);
+      showToast({
+        title: 'SL-M order placed on',
+        symbol: state.symbol,
+        side: oppSide === 'B' ? 'buy' : 'sell',
+        sideLabel: `${oppSide === 'B' ? 'Buy' : 'Sell'} ${qtyStr}`,
+        priceText: `at ${bracket.slPrice.toFixed(2)}`,
+        type: oppSide === 'B' ? 'buy' : 'sell',
+      });
+      void refreshKotakData();
+    } catch (err) {
+      bracket.executed = false;
+      saveLocalBrackets();
+      appendKotakActivity(`SL-M failed: ${err.message}`);
+      showToast({ title: 'SL-M Failed', message: err.message, type: 'error', duration: 5000 });
+    }
+    return;
+  }
+
+  // Only TP set -> place Limit order via API once parent order filled
+  if (hasTp && !hasSl) {
+    bracket.executed = true;
+    saveLocalBrackets();
+    try {
+      await placeBrintoKotakOrder({
+        tradingSymbol: bracket.tradingSymbol,
+        transactionType: oppSide,
+        quantity: qtyStr,
+        product: 'NRML',
+        orderType: 'L',
+        price: String(bracket.tpPrice.toFixed(2)),
+        triggerPrice: '0',
+        validity: 'DAY',
+      });
+      appendKotakActivity(`TP Limit placed @ ${bracket.tpPrice.toFixed(2)} for ${bracket.tradingSymbol}`);
+      showToast({
+        title: 'Take Profit order placed on',
+        symbol: state.symbol,
+        side: oppSide === 'B' ? 'buy' : 'sell',
+        sideLabel: `${oppSide === 'B' ? 'Buy' : 'Sell'} ${qtyStr}`,
+        priceText: `at ${bracket.tpPrice.toFixed(2)}`,
+        type: 'success',
+      });
+      void refreshKotakData();
+    } catch (err) {
+      bracket.executed = false;
+      saveLocalBrackets();
+      appendKotakActivity(`TP Limit failed: ${err.message}`);
+      showToast({ title: 'TP Order Failed', message: err.message, type: 'error', duration: 5000 });
+    }
+  }
+}
+
+function evaluateLocalBracketsOnTick(ltp) {
+  if (!Number.isFinite(ltp) || kotakState.localBrackets.length === 0) return;
+
+  for (const bracket of kotakState.localBrackets) {
+    if (!bracket.parentFilled || bracket.executed) continue;
+    if (!isSameChartSymbol(bracket.tradingSymbol)) continue;
+
+    const hasTp = Number.isFinite(bracket.tpPrice) && bracket.tpPrice > 0;
+    const hasSl = Number.isFinite(bracket.slPrice) && bracket.slPrice > 0;
+    if (!hasTp || !hasSl) continue; // Single-leg brackets are already placed via API
+
+    const hitTp = bracket.isBuy ? ltp >= bracket.tpPrice : ltp <= bracket.tpPrice;
+    const hitSl = bracket.isBuy ? ltp <= bracket.slPrice : ltp >= bracket.slPrice;
+    if (!hitTp && !hitSl) continue;
+
+    bracket.executed = true;
+    saveLocalBrackets();
+    const oppSide = bracket.isBuy ? 'S' : 'B';
+    const reason = hitSl ? 'SL' : 'TP';
+
+    void placeBrintoKotakOrder({
+      tradingSymbol: bracket.tradingSymbol,
+      transactionType: oppSide,
+      quantity: String(bracket.qty),
+      product: 'NRML',
+      orderType: 'MKT',
+      price: '0',
+      triggerPrice: '0',
+      validity: 'DAY',
+    })
+      .then(() => {
+        appendKotakActivity(`Local OCO ${reason} triggered MKT exit @ ${ltp.toFixed(2)}`);
+        showToast({
+          title: `${reason} Triggered (Market)`,
+          symbol: state.symbol,
+          side: oppSide === 'B' ? 'buy' : 'sell',
+          sideLabel: `${oppSide === 'B' ? 'Buy' : 'Sell'} ${bracket.qty}`,
+          priceText: `at ${ltp.toFixed(2)}`,
+          type: hitTp ? 'success' : 'error',
+        });
+        void refreshKotakData();
+      })
+      .catch((err) => {
+        appendKotakActivity(`OCO MKT exit failed: ${err.message}`);
+        showToast({ title: 'OCO Exit Failed', message: err.message, type: 'error', duration: 5000 });
+      });
+  }
+}
+
+function checkFilledParentOrders() {
+  let changed = false;
+  for (const ord of kotakState.orders) {
+    const st = String(ord.ordSt || ord.stat || '').toLowerCase();
+    if (st !== 'complete' && st !== 'traded') continue;
+    const orderId = ord.nOrdNo || ord.ordNo || '';
+    const sym = ord.trdSym || ord.sym || '';
+    const bracket = findLocalBracketForOrder(orderId, sym);
+    if (bracket && !bracket.parentFilled) {
+      bracket.parentFilled = true;
+      changed = true;
+      void processFilledBracket(bracket);
+    }
+  }
+  if (changed) saveLocalBrackets();
+}
+
 function syncChartTradeOverlays() {
   if (Array.isArray(state.brokerPriceLines)) {
     for (const line of state.brokerPriceLines) {
@@ -2481,8 +3789,13 @@ function syncChartTradeOverlays() {
     const ltp = Number(pos.ltp ?? 0) || lastClose || avg;
     const pnl = Number(pos.urPnl ?? pos.mtm ?? (ltp - avg) * qty) || 0;
 
+    const posBracket = findLocalBracketForOrder(sym, sym);
     items.push({
       kind: 'position',
+      parentId: sym,
+      tradingSymbol: sym,
+      hasTp: Boolean(posBracket && !posBracket.executed && Number(posBracket.tpPrice) > 0),
+      hasSl: Boolean(posBracket && !posBracket.executed && Number(posBracket.slPrice) > 0),
       price: avg,
       qty,
       isBuy: isLong,
@@ -2508,9 +3821,11 @@ function syncChartTradeOverlays() {
             tt: isLong ? 'S' : 'B',
           });
           appendKotakActivity(`Close order submitted for ${sym}`);
+          showToast({ title: `Closing ${sym}`, message: `Market order (${Math.abs(qty)})`, type: 'info' });
           void refreshKotakData();
         } catch (err) {
           appendKotakActivity(`Close failed: ${err.message}`);
+          showToast({ title: 'Close Failed', message: err.message, type: 'error', duration: 5000 });
         }
       },
     });
@@ -2522,45 +3837,220 @@ function syncChartTradeOverlays() {
     const status = String(ord.ordSt || ord.stat || '').toLowerCase();
     if (!isOpenOrderStatus(status)) continue;
 
-    const price = Number(ord.prc ?? ord.trgPrc ?? 0) || 0;
-    if (price <= 0) continue;
+    const prc = Number(ord.prc ?? 0) || 0;
+    const trgPrc = Number(ord.trgPrc ?? 0) || 0;
+    const displayPrice = trgPrc > 0 ? trgPrc : prc;
+    if (displayPrice <= 0) continue;
 
     const isBuy = ord.trnsTp === 'B';
     const qty = ord.qty ?? ord.fldQty ?? '';
     const orderId = ord.nOrdNo || ord.ordNo || '';
     const color = isBuy ? '#2962ff' : '#f23645';
 
-    const line = mainSeries.createPriceLine({
-      price,
-      color,
-      lineWidth: 1,
-      lineStyle: LineStyle.Dashed,
-      axisLabelVisible: true,
-      priceLineVisible: false,
-      title: '',
-    });
-    state.brokerPriceLines.push(line);
+    if (prc > 0) {
+      const prcLine = mainSeries.createPriceLine({
+        price: prc,
+        color,
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        priceLineVisible: trgPrc > 0 && trgPrc !== prc,
+        title: '',
+      });
+      state.brokerPriceLines.push(prcLine);
+    }
 
-    items.push({
-      kind: 'order',
-      price,
-      qty: Number(qty) || 0,
-      isBuy,
-      qtyLabel: `${isBuy ? 'BUY' : 'SELL'} ${qty}`,
-      infoLabel: `${ord.prcTp || 'LMT'} @ ${price.toFixed(2)}`,
-      infoColor: '#d1d4dc',
-      hoveredClose: false,
-      onClose: async () => {
-        if (!orderId) return;
-        try {
-          await cancelKotakOrder(kotakState, orderId);
-          appendKotakActivity(`Cancelled order ${orderId}`);
-          void refreshKotakData();
-        } catch (err) {
-          appendKotakActivity(`Cancel failed: ${err.message}`);
-        }
-      },
-    });
+    if (trgPrc > 0) {
+      const trgLine = mainSeries.createPriceLine({
+        price: trgPrc,
+        color: '#f59e0b',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        axisLabelVisible: true,
+        priceLineVisible: false,
+        title: 'TRG',
+      });
+      state.brokerPriceLines.push(trgLine);
+    }
+
+    const isAmo =
+      String(ord.ordGenTp || '').toUpperCase() === 'AMO' ||
+      String(ord.ordSt || ord.stat || '').toLowerCase().includes('after market')
+        ? 'YES'
+        : 'NO';
+    const sym = ord.trdSym || ord.sym || '';
+
+    const cancelOrderAction = async () => {
+      if (!orderId) return;
+      try {
+        await cancelKotakOrder({
+          orderNumber: orderId,
+          amo: isAmo,
+          tradingSymbol: sym,
+        });
+        appendKotakActivity(`Cancelled order ${orderId}`);
+        showToast({
+          title: 'Order cancelled on',
+          symbol: state.symbol,
+          side: ord.trnsTp === 'B' ? 'buy' : 'sell',
+          sideLabel: `${ord.trnsTp === 'B' ? 'Buy' : 'Sell'} ${qty}`,
+          priceText: `at ${Number(ord.prc || ord.trgPrc || 0).toFixed(2)}`,
+          type: 'cancelled',
+        });
+        void refreshKotakData();
+      } catch (err) {
+        appendKotakActivity(`Cancel failed: ${err.message}`);
+        showToast({ title: 'Cancel Failed', message: err.message, type: 'error', duration: 5000 });
+      }
+    };
+
+    const submitModify = async (nextPrc, nextTrg, nextQty = qty) => {
+      if (!orderId) return;
+      try {
+        appendKotakActivity(
+          `Modifying ${orderId} → Qty ${nextQty} · LMT ${nextPrc.toFixed(2)}${nextTrg > 0 ? ` / TRG ${nextTrg.toFixed(2)}` : ''}...`,
+        );
+        await modifyBrintoKotakOrder({
+          orderNumber: orderId,
+          exchangeSegment: ord.exSeg || 'nse_fo',
+          tradingSymbol: sym,
+          transactionType: ord.trnsTp || 'B',
+          quantity: String(nextQty),
+          product: ord.prod || 'NRML',
+          orderType: ord.prcTp || 'L',
+          price: String(nextPrc.toFixed(2)),
+          validity: ord.vldt || 'DAY',
+          instrumentToken: ord.tok || '',
+          filledQuantity: String(ord.fldQty ?? 0),
+          disclosedQuantity: String(ord.dscQty ?? 0),
+          marketProtection: '0',
+          dateDays: 'NA',
+          triggerPrice: nextTrg > 0 ? String(nextTrg.toFixed(2)) : '0',
+          amo: isAmo,
+        });
+        appendKotakActivity(`Modified order ${orderId}`);
+        showToast({
+          title: 'Order modified on',
+          symbol: state.symbol,
+          side: ord.trnsTp === 'B' ? 'buy' : 'sell',
+          sideLabel: `${ord.trnsTp === 'B' ? 'Buy' : 'Sell'} ${nextQty}`,
+          priceText: `at ${(nextTrg > 0 ? nextTrg : nextPrc).toFixed(2)}`,
+          type: 'success',
+        });
+        void refreshKotakData();
+      } catch (err) {
+        appendKotakActivity(`Modify failed: ${err.message}`);
+        showToast({ title: 'Modify Failed', message: err.message, type: 'error', duration: 5000 });
+        void refreshKotakData();
+      }
+    };
+
+    const ordLotSize = Math.max(1, Number(ord.lotSz ?? ord.brdLtQty ?? state.lotSize) || 1);
+
+    const ordBracket = findLocalBracketForOrder(orderId || sym, sym);
+    const ordHasTp = Boolean(ordBracket && !ordBracket.executed && Number(ordBracket.tpPrice) > 0);
+    const ordHasSl = Boolean(ordBracket && !ordBracket.executed && Number(ordBracket.slPrice) > 0);
+
+    if (prc > 0) {
+      items.push({
+        kind: 'order',
+        parentId: orderId || sym,
+        tradingSymbol: sym,
+        hasTp: ordHasTp,
+        hasSl: ordHasSl,
+        orderType: ord.prcTp || 'L',
+        pillTag: trgPrc > 0 ? 'LMT' : ord.prcTp || 'LMT',
+        price: prc,
+        qty: Number(qty) || 0,
+        lotSize: ordLotSize,
+        isBuy,
+        qtyLabel: `${isBuy ? 'BUY' : 'SELL'} ${qty}`,
+        infoLabel: `${trgPrc > 0 ? 'LMT' : ord.prcTp || 'LMT'} @ ${prc.toFixed(2)}`,
+        infoColor: '#d1d4dc',
+        hoveredClose: false,
+        onModify: (newLimitPrice) => submitModify(newLimitPrice, trgPrc, qty),
+        onModifyQty: (newQty) => submitModify(prc, trgPrc, newQty),
+        onClose: cancelOrderAction,
+      });
+    }
+
+    if (trgPrc > 0) {
+      items.push({
+        kind: 'order',
+        parentId: orderId || sym,
+        tradingSymbol: sym,
+        hasTp: ordHasTp,
+        hasSl: ordHasSl,
+        orderType: ord.prcTp || 'SL',
+        pillTag: 'TRG',
+        lineColor: '#f59e0b',
+        price: trgPrc,
+        qty: Number(qty) || 0,
+        lotSize: ordLotSize,
+        isBuy,
+        qtyLabel: `${isBuy ? 'BUY' : 'SELL'} ${qty}`,
+        infoLabel: `TRG @ ${trgPrc.toFixed(2)}`,
+        infoColor: '#f59e0b',
+        hoveredClose: false,
+        onModify: (newTriggerPrice) => submitModify(prc > 0 ? prc : newTriggerPrice, newTriggerPrice, qty),
+        onModifyQty: (newQty) => submitModify(prc > 0 ? prc : trgPrc, trgPrc, newQty),
+        onClose: cancelOrderAction,
+      });
+    }
+  }
+
+  // Render local TP / SL bracket lines for active symbol
+  for (const bracket of kotakState.localBrackets) {
+    if (bracket.executed) continue;
+    if (!isSameChartSymbol(bracket.tradingSymbol)) continue;
+
+    for (const [bKind, bPrice, bColor, bTag] of [
+      ['tp', bracket.tpPrice, '#089981', 'TP (Local)'],
+      ['sl', bracket.slPrice, '#f59e0b', 'SL (Local)'],
+    ]) {
+      if (!Number.isFinite(bPrice) || bPrice <= 0) continue;
+      items.push({
+        kind: 'bracket',
+        allowBrackets: false,
+        parentId: bracket.parentId,
+        tradingSymbol: bracket.tradingSymbol,
+        orderType: bKind.toUpperCase(),
+        pillTag: bTag,
+        lineColor: bColor,
+        price: bPrice,
+        qty: bracket.qty,
+        isBuy: bracket.isBuy,
+        qtyLabel: `${bKind.toUpperCase()} ${bracket.qty}`,
+        infoLabel: `${bTag} @ ${bPrice.toFixed(2)}`,
+        infoColor: bColor,
+        hoveredClose: false,
+        onModify: (newPrice) => {
+          if (bKind === 'tp') bracket.tpPrice = newPrice;
+          else bracket.slPrice = newPrice;
+          saveLocalBrackets();
+          showToast({
+            title: `Local ${bKind.toUpperCase()} updated on`,
+            symbol: state.symbol,
+            side: bracket.isBuy ? 'buy' : 'sell',
+            sideLabel: `${bracket.isBuy ? 'Buy' : 'Sell'} ${bracket.qty}`,
+            priceText: `at ${newPrice.toFixed(2)}`,
+            type: bKind === 'tp' ? 'success' : 'info',
+          });
+          syncChartTradeOverlays();
+        },
+        onClose: () => {
+          if (bKind === 'tp') bracket.tpPrice = null;
+          else bracket.slPrice = null;
+          if (!bracket.tpPrice && !bracket.slPrice) {
+            kotakState.localBrackets = kotakState.localBrackets.filter(
+              (b) => b.parentId !== bracket.parentId,
+            );
+          }
+          saveLocalBrackets();
+          syncChartTradeOverlays();
+        },
+      });
+    }
   }
 
   tradeOverlaysPrimitive.setItems(items);
@@ -2575,6 +4065,7 @@ async function refreshKotakData() {
     ]);
     kotakState.positions = positions;
     kotakState.orders = orders;
+    checkFilledParentOrders();
     renderKotakPositions();
     renderKotakOrders();
     syncChartTradeOverlays();
@@ -2617,9 +4108,34 @@ function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotak
   void refreshKotakData();
 }
 
+const centerColumn = document.querySelector('.center-column');
+
+function toggleBrokerPanel(forceOpen = null) {
+  const shouldOpen = forceOpen !== null ? forceOpen : brokerBody.classList.contains('hidden');
+  brokerBody.classList.toggle('hidden', !shouldOpen);
+  if (!shouldOpen) {
+    centerColumn.classList.remove('broker-maximized');
+    brokerMaximizeBtn.classList.remove('active');
+  }
+  const arrow = shouldOpen ? '⌄' : '⌃';
+  brokerChevron.textContent = arrow;
+  brokerRightToggleBtn.textContent = arrow;
+}
+
 brokerToggleBtn.addEventListener('click', () => {
-  const isHidden = brokerBody.classList.toggle('hidden');
-  brokerChevron.textContent = isHidden ? '⌃' : '⌄';
+  toggleBrokerPanel();
+});
+
+brokerRightToggleBtn.addEventListener('click', () => {
+  toggleBrokerPanel();
+});
+
+brokerMaximizeBtn.addEventListener('click', () => {
+  if (brokerBody.classList.contains('hidden')) {
+    toggleBrokerPanel(true);
+  }
+  const isMax = centerColumn.classList.toggle('broker-maximized');
+  brokerMaximizeBtn.classList.toggle('active', isMax);
 });
 
 document.querySelectorAll('[data-broker-tab]').forEach((tab) => {

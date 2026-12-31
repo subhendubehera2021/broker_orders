@@ -85,23 +85,19 @@
 
           <div class="divider"></div>
 
-          <div class="dropdown-wrap">
-            <button type="button" class="top-icon-btn" id="indicators-btn" title="Indicators">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-6 4 4 7-8"/></svg>
-              <span>Indicators</span>
-            </button>
-            <div id="indicators-menu" class="dropdown-menu hidden">
-              <button type="button" class="dropdown-item" id="toggle-volume"><span>Volume</span><span class="check">✓</span></button>
-              <button type="button" class="dropdown-item" id="toggle-sma"><span>SMA 20</span><span class="check">✓</span></button>
-              <button type="button" class="dropdown-item" id="toggle-ema"><span>EMA 50</span><span class="check">✓</span></button>
-              <button type="button" class="dropdown-item" id="toggle-bb"><span>Bollinger Bands (20, 2)</span><span class="check">✓</span></button>
-              <button type="button" class="dropdown-item" id="toggle-vwap"><span>VWAP</span><span class="check">✓</span></button>
-            </div>
-          </div>
+          <button type="button" class="top-icon-btn" id="indicators-btn" title="Indicators">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-6 4 4 7-8"/></svg>
+            <span>Indicators</span>
+          </button>
 
           <button type="button" class="top-icon-btn" id="quick-alert-btn" title="Add Alert at Last Price (Alt+A)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3"/></svg>
             <span>Alert</span>
+          </button>
+
+          <button type="button" class="pill-action-btn" id="auto-ls-order-btn" title="Auto-place 1 order on active Liquidity Swing level (no duplicates)">
+            <span class="live-indicator"></span>
+            <span>Auto</span>
           </button>
 
           <div class="divider"></div>
@@ -217,6 +213,7 @@
                   <span class="order-side">BUY</span>
                 </button>
               </div>
+              <div id="active-indicators-strip" class="active-indicators-strip"></div>
             </div>
 
             <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Alert, Order or Line">+</button>
@@ -247,6 +244,37 @@
               </button>
             </div>
             <div id="plus-menu" class="plus-menu hidden" role="menu"></div>
+            <div id="toast-container" class="toast-container" aria-live="polite"></div>
+            <div id="order-size-popover" class="order-size-popover hidden" role="dialog" aria-label="Order size">
+              <div class="osp-head">
+                <span>Order size</span>
+                <button type="button" class="icon-close" id="osp-close-btn" aria-label="Close">✕</button>
+              </div>
+              <div class="osp-subhead">
+                <span>Units</span>
+                <span id="osp-lot-hint" class="osp-lot-hint">Lot: 1</span>
+              </div>
+              <div class="osp-input-box">
+                <input type="number" id="osp-qty-input" class="osp-qty-input" min="1" step="1" />
+                <span class="osp-swap">⇄</span>
+                <span id="osp-value-readout" class="osp-value-readout">0.00 INR</span>
+              </div>
+              <div class="osp-lot-actions">
+                <button type="button" class="osp-step-btn" id="osp-minus-lot">-1 Lot</button>
+                <button type="button" class="osp-step-btn" id="osp-plus-lot">+1 Lot</button>
+              </div>
+              <div class="osp-summary">
+                <div class="osp-summary-row">
+                  <span>Lots</span>
+                  <strong id="osp-lots-count">1</strong>
+                </div>
+                <div class="osp-summary-row">
+                  <span>Order value</span>
+                  <strong id="osp-margin-val">0.00 INR</strong>
+                </div>
+              </div>
+              <button type="button" class="primary-btn osp-apply-btn" id="osp-apply-btn">Apply</button>
+            </div>
             <div id="chart-container" class="chart-container"></div>
           </main>
 
@@ -283,6 +311,8 @@
               <div class="broker-header-actions">
                 <button type="button" class="range-btn" id="kotak-connect-btn">Connect</button>
                 <button type="button" class="range-btn" id="kotak-refresh-btn">Refresh</button>
+                <button type="button" class="range-btn" id="broker-maximize-btn" title="Maximize / Restore Panel">⤢</button>
+                <button type="button" class="range-btn" id="broker-right-toggle-btn" title="Open / Close Panel">⌃</button>
               </div>
             </div>
 
@@ -323,12 +353,13 @@
                       <th>Type</th>
                       <th>Price</th>
                       <th>Status</th>
+                      <th>Time</th>
                       <th>Order ID</th>
                       <th>Action</th>
                     </tr>
                   </thead>
                   <tbody id="orders-tbody">
-                    <tr><td colspan="8" class="table-empty">Connect Kotak Neo to view live orders.</td></tr>
+                    <tr><td colspan="9" class="table-empty">Connect Kotak Neo to view live orders.</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -419,6 +450,452 @@
           </div>
           <div id="oc-rows" class="oc-rows"></div>
         </div>
+      </div>
+    </div>
+
+    <!-- Indicators Modal -->
+    <div id="indicators-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="indicators-modal-title">
+      <div class="ind-modal-card">
+        <div class="modal-header">
+          <h2 id="indicators-modal-title">Indicators, metrics, and strategies</h2>
+          <button type="button" class="icon-close" id="indicators-close-btn" aria-label="Close">✕</button>
+        </div>
+        <div class="search-input-bar">
+          <svg class="search-glass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="ind-search-input" type="text" class="search-input" placeholder="Search" autocomplete="off" />
+        </div>
+        <div class="ind-modal-body">
+          <aside class="ind-sidebar" id="ind-sidebar">
+            <div class="ind-group-label">PERSONAL</div>
+            <button type="button" class="ind-cat-btn" data-ind-cat="favorites">★ Favorites</button>
+            <div class="ind-group-label">BUILT-IN</div>
+            <button type="button" class="ind-cat-btn active" data-ind-cat="technicals">Technicals</button>
+          </aside>
+          <div class="ind-list-pane">
+            <div class="ind-list-head">SCRIPT NAME</div>
+            <div id="ind-script-list" class="ind-script-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Liquidity Swings Config Modal -->
+    <div id="ls-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ls-modal-title">
+      <div class="ls-modal-card">
+        <div class="modal-header">
+          <h2 id="ls-modal-title">Liquidity Swings [LuxAlgo]</h2>
+          <button type="button" class="icon-close" id="ls-close-btn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="ls-tabs">
+          <button type="button" class="ls-tab active" data-ls-tab="inputs">Inputs</button>
+          <button type="button" class="ls-tab" data-ls-tab="style">Style</button>
+          <button type="button" class="ls-tab" data-ls-tab="visibility">Visibility</button>
+        </div>
+
+        <form id="ls-config-form" class="ls-modal-body">
+          <div id="ls-pane-inputs" class="ls-pane">
+            <div class="ls-row">
+              <label for="ls-length">Pivot Lookback</label>
+              <input id="ls-length" type="number" min="2" max="100" class="ls-input" value="14" />
+            </div>
+
+            <div class="ls-row">
+              <label for="ls-area">Swing Area</label>
+              <select id="ls-area" class="ls-input">
+                <option value="Wick Extremity">Wick Extremity</option>
+                <option value="Full Range">Full Range</option>
+              </select>
+            </div>
+
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="ls-intra" type="checkbox" />
+                <span>Intrabar Precision</span>
+              </label>
+              <select id="ls-intra-tf" class="ls-input">
+                <option value="1">1 minute</option>
+                <option value="5">5 minutes</option>
+                <option value="15">15 minutes</option>
+              </select>
+            </div>
+
+            <div class="ls-row">
+              <label for="ls-filter-by">Filter Areas By</label>
+              <div class="ls-inline-pair">
+                <select id="ls-filter-by" class="ls-input">
+                  <option value="Count">Count</option>
+                  <option value="Volume">Volume</option>
+                </select>
+                <input id="ls-filter-val" type="number" min="0" step="1" class="ls-input ls-num-sm" value="0" />
+              </div>
+            </div>
+
+            <div class="ls-section-title">STYLE</div>
+
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="ls-show-top" type="checkbox" checked />
+                <span>Swing High</span>
+              </label>
+              <div class="ls-color-pair">
+                <input id="ls-top-css" type="color" class="ls-color-box" value="#f23645" />
+                <span class="ls-area-lbl">Area</span>
+                <input id="ls-top-area-css" type="color" class="ls-color-box" value="#f23645" />
+              </div>
+            </div>
+
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="ls-show-btm" type="checkbox" checked />
+                <span>Swing Low</span>
+              </label>
+              <div class="ls-color-pair">
+                <input id="ls-btm-css" type="color" class="ls-color-box" value="#089981" />
+                <span class="ls-area-lbl">Area</span>
+                <input id="ls-btm-area-css" type="color" class="ls-color-box" value="#089981" />
+              </div>
+            </div>
+
+            <div class="ls-row">
+              <label for="ls-label-size">Labels Size</label>
+              <select id="ls-label-size" class="ls-input">
+                <option value="Tiny">Tiny</option>
+                <option value="Small">Small</option>
+                <option value="Normal">Normal</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="ls-pane-style" class="ls-pane hidden">
+            <div class="panel-empty">Swing colors, area fill, and label sizes are configured in the Style section of Inputs.</div>
+          </div>
+
+          <div id="ls-pane-visibility" class="ls-pane hidden">
+            <div class="panel-empty">Visible on all timeframes (1m – 1M).</div>
+          </div>
+
+          <div class="ls-footer">
+            <button type="button" class="ls-btn-outline" id="ls-reset-btn">Defaults ▾</button>
+            <div class="ls-footer-right">
+              <button type="button" class="ls-btn-outline" id="ls-cancel-btn">Cancel</button>
+              <button type="submit" class="ls-btn-ok">Ok</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Smart Money Concepts [LuxAlgo] Config Modal -->
+    <div id="smc-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="smc-modal-title">
+      <div class="ls-modal-card">
+        <div class="modal-header">
+          <h2 id="smc-modal-title">Smart Money Concepts [LuxAlgo]</h2>
+          <button type="button" class="icon-close" id="smc-close-btn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="ls-tabs">
+          <button type="button" class="ls-tab active" data-smc-tab="inputs">Inputs</button>
+          <button type="button" class="ls-tab" data-smc-tab="style">Style</button>
+          <button type="button" class="ls-tab" data-smc-tab="visibility">Visibility</button>
+        </div>
+
+        <form id="smc-config-form" class="ls-modal-body">
+          <div id="smc-pane-inputs" class="ls-pane">
+            <div class="ls-section-title">SMART MONEY CONCEPTS</div>
+            <div class="ls-row">
+              <label for="smc-mode">Mode</label>
+              <select id="smc-mode" class="ls-input">
+                <option value="Historical">Historical</option>
+                <option value="Present">Present</option>
+              </select>
+            </div>
+            <div class="ls-row">
+              <label for="smc-style">Style</label>
+              <select id="smc-style" class="ls-input">
+                <option value="Colored">Colored</option>
+                <option value="Monochrome">Monochrome</option>
+              </select>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-trend" type="checkbox" />
+                <span>Color Candles</span>
+              </label>
+            </div>
+
+            <div class="ls-section-title">REAL TIME INTERNAL STRUCTURE</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-internals" type="checkbox" checked />
+                <span>Show Internal Structure</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-internal-bull">Bullish Structure</label>
+              <div class="ls-inline-pair">
+                <select id="smc-internal-bull" class="ls-input">
+                  <option value="All">All</option>
+                  <option value="BOS">BOS</option>
+                  <option value="CHoCH">CHoCH</option>
+                </select>
+                <input id="smc-internal-bull-color" type="color" class="ls-color-box" value="#089981" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label for="smc-internal-bear">Bearish Structure</label>
+              <div class="ls-inline-pair">
+                <select id="smc-internal-bear" class="ls-input">
+                  <option value="All">All</option>
+                  <option value="BOS">BOS</option>
+                  <option value="CHoCH">CHoCH</option>
+                </select>
+                <input id="smc-internal-bear-color" type="color" class="ls-color-box" value="#f23645" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-internal-confluence" type="checkbox" />
+                <span>Confluence Filter</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-internal-size">Internal Label Size</label>
+              <select id="smc-internal-size" class="ls-input">
+                <option value="Tiny">Tiny</option>
+                <option value="Small">Small</option>
+                <option value="Normal">Normal</option>
+              </select>
+            </div>
+
+            <div class="ls-section-title">REAL TIME SWING STRUCTURE</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-structure" type="checkbox" checked />
+                <span>Show Swing Structure</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-swing-bull">Bullish Structure</label>
+              <div class="ls-inline-pair">
+                <select id="smc-swing-bull" class="ls-input">
+                  <option value="All">All</option>
+                  <option value="BOS">BOS</option>
+                  <option value="CHoCH">CHoCH</option>
+                </select>
+                <input id="smc-swing-bull-color" type="color" class="ls-color-box" value="#089981" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label for="smc-swing-bear">Bearish Structure</label>
+              <div class="ls-inline-pair">
+                <select id="smc-swing-bear" class="ls-input">
+                  <option value="All">All</option>
+                  <option value="BOS">BOS</option>
+                  <option value="CHoCH">CHoCH</option>
+                </select>
+                <input id="smc-swing-bear-color" type="color" class="ls-color-box" value="#f23645" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label for="smc-swing-size">Swing Label Size</label>
+              <select id="smc-swing-size" class="ls-input">
+                <option value="Tiny">Tiny</option>
+                <option value="Small" selected>Small</option>
+                <option value="Normal">Normal</option>
+              </select>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-swings" type="checkbox" />
+                <span>Show Swings Points</span>
+              </label>
+              <input id="smc-swings-length" type="number" min="10" max="200" class="ls-input ls-num-sm" value="50" />
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-hl-swings" type="checkbox" checked />
+                <span>Show Strong/Weak High/Low</span>
+              </label>
+            </div>
+
+            <div class="ls-section-title">ORDER BLOCKS</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-iob" type="checkbox" checked />
+                <span>Internal Order Blocks</span>
+              </label>
+              <input id="smc-iob-size" type="number" min="1" max="20" class="ls-input ls-num-sm" value="5" />
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-ob" type="checkbox" />
+                <span>Swing Order Blocks</span>
+              </label>
+              <input id="smc-ob-size" type="number" min="1" max="20" class="ls-input ls-num-sm" value="5" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-ob-filter">Order Block Filter</label>
+              <select id="smc-ob-filter" class="ls-input">
+                <option value="Atr">Atr</option>
+                <option value="Cumulative Mean Range">Cumulative Mean Range</option>
+              </select>
+            </div>
+            <div class="ls-row">
+              <label for="smc-ob-mitigation">Order Block Mitigation</label>
+              <select id="smc-ob-mitigation" class="ls-input">
+                <option value="High/Low">High/Low</option>
+                <option value="Close">Close</option>
+              </select>
+            </div>
+            <div class="ls-row">
+              <label for="smc-iob-bull-color">Internal Bullish OB</label>
+              <input id="smc-iob-bull-color" type="color" class="ls-color-box" value="#3179f5" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-iob-bear-color">Internal Bearish OB</label>
+              <input id="smc-iob-bear-color" type="color" class="ls-color-box" value="#f77c80" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-ob-bull-color">Bullish OB</label>
+              <input id="smc-ob-bull-color" type="color" class="ls-color-box" value="#1848cc" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-ob-bear-color">Bearish OB</label>
+              <input id="smc-ob-bear-color" type="color" class="ls-color-box" value="#b22833" />
+            </div>
+
+            <div class="ls-section-title">EQH/EQL</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-eq" type="checkbox" checked />
+                <span>Equal High/Low</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-eq-length">Bars Confirmation</label>
+              <input id="smc-eq-length" type="number" min="1" max="50" class="ls-input ls-num-sm" value="3" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-eq-threshold">Threshold</label>
+              <input id="smc-eq-threshold" type="number" min="0" max="0.5" step="0.1" class="ls-input ls-num-sm" value="0.1" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-eq-size">Label Size</label>
+              <select id="smc-eq-size" class="ls-input">
+                <option value="Tiny">Tiny</option>
+                <option value="Small">Small</option>
+                <option value="Normal">Normal</option>
+              </select>
+            </div>
+
+            <div class="ls-section-title">FAIR VALUE GAPS</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-fvg" type="checkbox" />
+                <span>Fair Value Gaps</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-fvg-threshold" type="checkbox" checked />
+                <span>Auto Threshold</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-fvg-bull-color">Bullish FVG</label>
+              <input id="smc-fvg-bull-color" type="color" class="ls-color-box" value="#00ff68" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-fvg-bear-color">Bearish FVG</label>
+              <input id="smc-fvg-bear-color" type="color" class="ls-color-box" value="#ff0008" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-fvg-extend">Extend FVG</label>
+              <input id="smc-fvg-extend" type="number" min="0" max="50" class="ls-input ls-num-sm" value="1" />
+            </div>
+
+            <div class="ls-section-title">HIGHS &amp; LOWS MTF</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-daily" type="checkbox" />
+                <span>Daily</span>
+              </label>
+              <div class="ls-inline-pair">
+                <select id="smc-daily-style" class="ls-input">
+                  <option value="Solid">⎯⎯⎯</option>
+                  <option value="Dashed">----</option>
+                  <option value="Dotted">····</option>
+                </select>
+                <input id="smc-daily-color" type="color" class="ls-color-box" value="#2157f3" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-weekly" type="checkbox" />
+                <span>Weekly</span>
+              </label>
+              <div class="ls-inline-pair">
+                <select id="smc-weekly-style" class="ls-input">
+                  <option value="Solid">⎯⎯⎯</option>
+                  <option value="Dashed">----</option>
+                  <option value="Dotted">····</option>
+                </select>
+                <input id="smc-weekly-color" type="color" class="ls-color-box" value="#2157f3" />
+              </div>
+            </div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-monthly" type="checkbox" />
+                <span>Monthly</span>
+              </label>
+              <div class="ls-inline-pair">
+                <select id="smc-monthly-style" class="ls-input">
+                  <option value="Solid">⎯⎯⎯</option>
+                  <option value="Dashed">----</option>
+                  <option value="Dotted">····</option>
+                </select>
+                <input id="smc-monthly-color" type="color" class="ls-color-box" value="#2157f3" />
+              </div>
+            </div>
+
+            <div class="ls-section-title">PREMIUM &amp; DISCOUNT ZONES</div>
+            <div class="ls-row">
+              <label class="ls-check-label">
+                <input id="smc-show-zones" type="checkbox" />
+                <span>Premium/Discount Zones</span>
+              </label>
+            </div>
+            <div class="ls-row">
+              <label for="smc-premium-color">Premium Zone</label>
+              <input id="smc-premium-color" type="color" class="ls-color-box" value="#f23645" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-eq-zone-color">Equilibrium Zone</label>
+              <input id="smc-eq-zone-color" type="color" class="ls-color-box" value="#878b94" />
+            </div>
+            <div class="ls-row">
+              <label for="smc-discount-color">Discount Zone</label>
+              <input id="smc-discount-color" type="color" class="ls-color-box" value="#089981" />
+            </div>
+          </div>
+
+          <div id="smc-pane-style" class="ls-pane hidden">
+            <div class="panel-empty">All structure, order block, FVG, MTF level, and zone colors are configured in Inputs.</div>
+          </div>
+
+          <div id="smc-pane-visibility" class="ls-pane hidden">
+            <div class="panel-empty">Visible on all timeframes (1m – 1M).</div>
+          </div>
+
+          <div class="ls-footer">
+            <button type="button" class="ls-btn-outline" id="smc-reset-btn">Defaults ▾</button>
+            <div class="ls-footer-right">
+              <button type="button" class="ls-btn-outline" id="smc-cancel-btn">Cancel</button>
+              <button type="submit" class="ls-btn-ok">Ok</button>
+            </div>
+          </div>
+        </form>
       </div>
     </div>
 

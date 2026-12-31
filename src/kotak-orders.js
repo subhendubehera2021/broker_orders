@@ -39,15 +39,18 @@ export async function fetchKotakOrders(creds) {
   return Array.isArray(json?.data) ? json.data : [];
 }
 
-export async function cancelKotakOrder(creds, orderId) {
-  const body = new URLSearchParams({ jData: JSON.stringify({ on: String(orderId) }) });
-  const res = await fetch('/kotak-trade/quick/order/cancel', {
+export async function cancelKotakOrder({ orderNumber, amo = 'NO', tradingSymbol = '' }) {
+  const res = await fetch('/brinto-api/api/bharati/kotak-neo/orders/cancel', {
     method: 'POST',
     headers: {
-      ...buildKotakHeaders(creds),
-      'Content-Type': 'application/x-www-form-urlencoded',
+      accept: 'application/json',
+      'Content-Type': 'application/json',
     },
-    body: body.toString(),
+    body: JSON.stringify({
+      orderNumber: String(orderNumber),
+      amo: amo === 'YES' ? 'YES' : 'NO',
+      tradingSymbol: String(tradingSymbol),
+    }),
   });
   return parseKotakJson(res);
 }
@@ -143,7 +146,7 @@ export async function placeBrintoKotakOrder({
   price = '0',
   triggerPrice = '0',
   validity = 'DAY',
-  amo = 'NO',
+  amo,
   tag,
 }) {
   const payload = {
@@ -155,11 +158,66 @@ export async function placeBrintoKotakOrder({
     price: String(price),
     triggerPrice: String(triggerPrice),
     validity,
-    amo,
     tag: tag || `tv_${Date.now()}`,
   };
+  if (amo === 'YES') {
+    payload.amo = 'YES';
+  }
 
   const res = await fetch('/brinto-api/api/bharati/kotak-neo/options/nifty/order', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  return parseKotakJson(res);
+}
+
+export async function modifyBrintoKotakOrder({
+  orderNumber,
+  exchangeSegment = 'nse_fo',
+  tradingSymbol,
+  transactionType = 'B',
+  quantity,
+  product = 'NRML',
+  orderType = 'L',
+  price = '0',
+  validity = 'DAY',
+  instrumentToken = '',
+  filledQuantity = '0',
+  disclosedQuantity = '0',
+  marketProtection = '0',
+  dateDays = 'NA',
+  triggerPrice = '0',
+  amo,
+}) {
+  const payload = {
+    orderNumber: String(orderNumber),
+    exchangeSegment: String(exchangeSegment),
+    tradingSymbol: String(tradingSymbol),
+    transactionType: transactionType === 'S' ? 'S' : 'B',
+    quantity: String(quantity),
+    product,
+    orderType,
+    price: String(price),
+    validity,
+    filledQuantity: String(filledQuantity),
+    disclosedQuantity: String(disclosedQuantity),
+    marketProtection: String(marketProtection),
+    dateDays: String(dateDays),
+    triggerPrice: String(triggerPrice),
+  };
+  if (instrumentToken) {
+    payload.instrumentToken = String(instrumentToken);
+  }
+  if (amo === 'YES') {
+    payload.amo = 'YES';
+  }
+
+  const res = await fetch('/brinto-api/api/bharati/kotak-neo/orders/modify', {
     method: 'POST',
     headers: {
       accept: 'application/json',
