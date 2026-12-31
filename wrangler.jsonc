@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "broker-orders",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/fyers-config",
+      "/kotak-order-config",
+      "/fyers-symbol-info",
+      "/fyers-search",
+      "/fyers-stream",
+      "/kotak-order-stream",
+      "/fyers-api/*",
+      "/kotak-trade/*",
+      "/brinto-api/*"
+    ]
+  }
+}
