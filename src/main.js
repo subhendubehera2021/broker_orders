@@ -11,6 +11,7 @@ import {
   PriceScaleMode,
   createChart,
 } from 'lightweight-charts';
+import { DrawingManager } from 'lightweight-charts-drawing';
 import {
   TIMEFRAME_SECONDS,
   calculateBollingerBands,
@@ -18,7 +19,6 @@ import {
   calculateSMA,
   calculateVWAP,
 } from './data.js';
-import { DrawingsPrimitive } from './drawings.js';
 import {
   FYERS_PRESETS,
   applyTickToBars,
@@ -55,6 +55,10 @@ const state = {
   showVwap: false,
   scaleMode: 'normal',
   activeTool: 'crosshair',
+  magnetMode: false,
+  keepDrawing: false,
+  lockDrawings: false,
+  hideDrawings: false,
   pendingPoint: null,
   priceLines: [],
   isLive: true,
@@ -100,6 +104,10 @@ const quickBuyBtn = document.getElementById('quick-buy-btn');
 const chartTypeBtn = document.getElementById('chart-type-btn');
 const chartTypeMenu = document.getElementById('chart-type-menu');
 const quickSymbolBtn = document.getElementById('quick-symbol-btn');
+const tfDropdownBtn = document.getElementById('tf-dropdown-btn');
+const tfPopover = document.getElementById('tf-popover');
+const tfSearchInput = document.getElementById('tf-search-input');
+const tfSectionsEl = document.getElementById('tf-sections');
 const indicatorsBtn = document.getElementById('indicators-btn');
 const indicatorsMenu = document.getElementById('indicators-menu');
 const quickAlertBtn = document.getElementById('quick-alert-btn');
@@ -124,7 +132,18 @@ const panelObjectsEl = document.getElementById('panel-objects');
 const railWatchlistBtn = document.getElementById('rail-watchlist-btn');
 const railObjectsBtn = document.getElementById('rail-objects-btn');
 const utcClockEl = document.getElementById('utc-clock');
+const zoomInBtn = document.getElementById('zoom-in-btn');
+const magnetBtn = document.getElementById('magnet-btn');
+const keepDrawingBtn = document.getElementById('keep-drawing-btn');
+const lockDrawingsBtn = document.getElementById('lock-drawings-btn');
+const hideDrawingsBtn = document.getElementById('hide-drawings-btn');
 const clearDrawingsBtn = document.getElementById('clear-drawings-btn');
+const drawingActionBar = document.getElementById('drawing-action-bar');
+const drawingActionLabel = document.getElementById('drawing-action-label');
+const dabHideBtn = document.getElementById('dab-hide-btn');
+const dabDeleteBtn = document.getElementById('dab-delete-btn');
+const linesToolBtn = document.getElementById('lines-tool-btn');
+const linesPopover = document.getElementById('lines-popover');
 const themeBtn = document.getElementById('theme-btn');
 
 const fyersBtn = document.getElementById('fyers-btn');
@@ -140,11 +159,36 @@ const fyersStatusMsg = document.getElementById('fyers-status-msg');
 const fyersDisconnectBtn = document.getElementById('fyers-disconnect');
 const fyersPresetsEl = document.getElementById('fyers-presets');
 
+const istTimeFmt = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+const istDateTimeFmt = new Intl.DateTimeFormat('en-IN', {
+  timeZone: 'Asia/Kolkata',
+  day: '2-digit',
+  month: 'short',
+  year: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 const chart = createChart(chartContainer, {
   layout: {
     background: { type: ColorType.Solid, color: THEMES.dark.background },
     textColor: THEMES.dark.textColor,
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+  },
+  localization: {
+    timeFormatter: (time) => {
+      if (typeof time === 'number') {
+        return istDateTimeFmt.format(new Date(time * 1000));
+      }
+      return String(time);
+    },
   },
   grid: {
     vertLines: { color: THEMES.dark.gridColor, style: LineStyle.Dotted },
@@ -165,16 +209,24 @@ const chart = createChart(chartContainer, {
   },
   rightPriceScale: {
     borderColor: THEMES.dark.borderColor,
-    scaleMargins: { top: 0.1, bottom: 0.22 },
+    autoScale: true,
+    scaleMargins: { top: 0.1, bottom: 0.2 },
   },
   timeScale: {
     borderColor: THEMES.dark.borderColor,
     timeVisible: true,
     secondsVisible: false,
+    tickMarkFormatter: (time) => {
+      if (typeof time === 'number') {
+        return istTimeFmt.format(new Date(time * 1000));
+      }
+      return '';
+    },
   },
 });
 
 let mainSeries = null;
+let drawingManager = null;
 const volumeSeries = chart.addSeries(HistogramSeries, {
   priceFormat: { type: 'volume' },
   priceScaleId: 'volume',
@@ -351,12 +403,29 @@ class CountdownAxisPrimitive {
 }
 
 const countdownPrimitive = new CountdownAxisPrimitive();
-const drawingsPrimitive = new DrawingsPrimitive();
+
+function getDrawingStorageKey() {
+  return `tv_drawings_${state.symbol}`;
+}
+
+function saveDrawingsToStorage() {
+  if (!drawingManager) return;
+  try {
+    localStorage.setItem(getDrawingStorageKey(), drawingManager.exportJSON());
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function createMainSeries() {
+  let savedJson = null;
+  if (drawingManager) {
+    savedJson = drawingManager.exportJSON();
+    drawingManager.destroy();
+    drawingManager = null;
+  }
   if (mainSeries) {
     mainSeries.detachPrimitive(countdownPrimitive);
-    mainSeries.detachPrimitive(drawingsPrimitive);
     chart.removeSeries(mainSeries);
   }
 
@@ -390,9 +459,72 @@ function createMainSeries() {
   countdownPrimitive.chartType = state.chartType;
   countdownPrimitive.bars = state.bars;
   mainSeries.attachPrimitive(countdownPrimitive);
-  mainSeries.attachPrimitive(drawingsPrimitive);
+
+  drawingManager = new DrawingManager(chart, mainSeries, {
+    bars: () => state.bars,
+    magnet: state.magnetMode ? 'weak' : 'off',
+    stayInDrawingMode: state.keepDrawing,
+    interactive: !state.lockDrawings,
+    interval: state.timeframe,
+  });
+  drawingManager.setDrawingsVisible(!state.hideDrawings);
+
+  const jsonToLoad = savedJson ?? localStorage.getItem(getDrawingStorageKey());
+  if (jsonToLoad) {
+    try {
+      drawingManager.importJSON(jsonToLoad);
+    } catch {
+      // ignore invalid saved drawings
+    }
+  }
+
+  drawingManager.on('tool', (kind) => {
+    const active = kind || 'crosshair';
+    state.activeTool = active;
+    document.querySelectorAll('#drawing-toolbar [data-tool]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.tool === active);
+    });
+  });
+
+  drawingManager.on('textEdit', ({ drawing }) => {
+    const nextText = window.prompt('Enter text:', drawing.text || 'Note');
+    if (nextText !== null) {
+      drawingManager.update({ ...drawing, text: nextText.trim() || 'Note' });
+    }
+  });
+
+  drawingManager.on('change', () => {
+    saveDrawingsToStorage();
+    renderObjectsPanel();
+    updateDrawingActionBar();
+  });
+
+  drawingManager.on('selection', () => {
+    updateDrawingActionBar();
+  });
+
   state.priceLines = [];
   renderObjectsPanel();
+  updateDrawingActionBar();
+}
+
+function updateDrawingActionBar() {
+  if (!drawingManager) {
+    drawingActionBar.classList.add('hidden');
+    return;
+  }
+  const selectedIds = drawingManager.selection();
+  if (!selectedIds || selectedIds.length === 0) {
+    drawingActionBar.classList.add('hidden');
+    return;
+  }
+  if (selectedIds.length === 1) {
+    const item = drawingManager.get(selectedIds[0]);
+    drawingActionLabel.textContent = item ? item.kind : 'Selected';
+  } else {
+    drawingActionLabel.textContent = `${selectedIds.length} selected`;
+  }
+  drawingActionBar.classList.remove('hidden');
 }
 
 function syncSeriesData() {
@@ -457,6 +589,7 @@ function resetChartSeries() {
   state.bars = [];
   createMainSeries();
   syncSeriesData();
+  chart.priceScale('right').applyOptions({ autoScale: true });
 }
 
 function pushLiveBarToChart(bar) {
@@ -695,7 +828,8 @@ function renderWatchlistPanel() {
 
 function renderObjectsPanel() {
   panelObjectsEl.innerHTML = '';
-  if (state.priceLines.length === 0 && drawingsPrimitive.drawings.length === 0) {
+  const allDrawings = drawingManager ? drawingManager.drawings() : [];
+  if (state.priceLines.length === 0 && allDrawings.length === 0) {
     panelObjectsEl.innerHTML = '<div class="panel-empty">No alerts, orders, or drawings yet.</div>';
     return;
   }
@@ -710,23 +844,97 @@ function renderObjectsPanel() {
     });
     panelObjectsEl.appendChild(row);
   }
-  drawingsPrimitive.drawings.forEach((d, idx) => {
+  for (const d of allDrawings) {
     const row = document.createElement('div');
     row.className = 'object-item';
-    row.innerHTML = `<span>${d.type.toUpperCase()} · ${d.p1.price.toFixed(2)}</span><button type="button" class="object-remove" title="Remove">✕</button>`;
+    const firstPrice = d.points?.[0]?.price;
+    const priceLabel = Number.isFinite(firstPrice) ? ` · ${firstPrice.toFixed(2)}` : '';
+    row.innerHTML = `<span>${d.kind}${priceLabel}</span><button type="button" class="object-remove" title="Remove">✕</button>`;
     row.querySelector('.object-remove').addEventListener('click', () => {
-      drawingsPrimitive.drawings.splice(idx, 1);
-      drawingsPrimitive.refresh();
-      renderObjectsPanel();
+      drawingManager?.remove(d.id);
     });
     panelObjectsEl.appendChild(row);
+  }
+}
+
+const LINE_TOOL_GROUPS = [
+  {
+    title: 'LINES',
+    items: [
+      { kind: 'trend-line', label: 'Trendline', shortcut: '⌥ T' },
+      { kind: 'ray', label: 'Ray', shortcut: '' },
+      { kind: 'info-line', label: 'Info line', shortcut: '' },
+      { kind: 'extended-line', label: 'Extended line', shortcut: '' },
+      { kind: 'trend-angle', label: 'Trend angle', shortcut: '' },
+      { kind: 'horizontal-line', label: 'Horizontal line', shortcut: '⌥ H' },
+      { kind: 'horizontal-ray', label: 'Horizontal ray', shortcut: '⌥ J' },
+      { kind: 'vertical-line', label: 'Vertical line', shortcut: '⌥ V' },
+      { kind: 'cross-line', label: 'Crossline', shortcut: '⌥ C' },
+    ],
+  },
+  {
+    title: 'CHANNELS',
+    items: [
+      { kind: 'parallel-channel', label: 'Parallel channel', shortcut: '' },
+      { kind: 'regression-trend', label: 'Regression trend', shortcut: '' },
+      { kind: 'flat-top-bottom', label: 'Flat top/bottom', shortcut: '' },
+      { kind: 'disjoint-channel', label: 'Disjoint channel', shortcut: '' },
+    ],
+  },
+  {
+    title: 'PITCHFORKS',
+    items: [
+      { kind: 'pitchfork', label: 'Pitchfork', shortcut: '' },
+      { kind: 'schiff-pitchfork', label: 'Schiff pitchfork', shortcut: '' },
+      { kind: 'modified-schiff-pitchfork', label: 'Modified Schiff pitchfork', shortcut: '' },
+      { kind: 'inside-pitchfork', label: 'Inside pitchfork', shortcut: '' },
+    ],
+  },
+];
+
+function renderLinesPopover() {
+  linesPopover.innerHTML = '';
+  LINE_TOOL_GROUPS.forEach((group, idx) => {
+    if (idx > 0) {
+      const div = document.createElement('div');
+      div.className = 'lines-divider';
+      linesPopover.appendChild(div);
+    }
+    const header = document.createElement('div');
+    header.className = 'lines-group-title';
+    header.textContent = group.title;
+    linesPopover.appendChild(header);
+
+    for (const item of group.items) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `lines-item${state.activeTool === item.kind ? ' active' : ''}`;
+      btn.innerHTML = `<span>${item.label}</span>${item.shortcut ? `<span class="lines-item-shortcut">${item.shortcut}</span>` : ''}`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        linesToolBtn.dataset.tool = item.kind;
+        setActiveTool(item.kind);
+        linesPopover.classList.add('hidden');
+      });
+      linesPopover.appendChild(btn);
+    }
   });
 }
+
+linesToolBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  const rect = linesToolBtn.getBoundingClientRect();
+  linesPopover.style.top = `${Math.round(rect.top)}px`;
+  renderLinesPopover();
+  linesPopover.classList.toggle('hidden');
+});
 
 function setActiveTool(tool) {
   state.activeTool = tool;
   state.pendingPoint = null;
-  drawingsPrimitive.setPreview(null);
+  if (drawingManager) {
+    drawingManager.setTool(tool === 'crosshair' ? null : tool);
+  }
   document.querySelectorAll('#drawing-toolbar [data-tool]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
   });
@@ -909,6 +1117,103 @@ document.addEventListener('click', (e) => {
       chartTypeBtn.classList.remove('active');
     }
   }
+  if (!tfPopover.classList.contains('hidden')) {
+    if (!tfPopover.contains(e.target) && !tfDropdownBtn.contains(e.target)) {
+      tfPopover.classList.add('hidden');
+      tfDropdownBtn.classList.remove('active');
+    }
+  }
+  if (!linesPopover.classList.contains('hidden')) {
+    if (!linesPopover.contains(e.target) && !linesToolBtn.contains(e.target)) {
+      linesPopover.classList.add('hidden');
+    }
+  }
+});
+
+const TF_GROUPS = [
+  { title: 'SECONDS', items: ['5s', '10s', '15s', '30s', '45s'] },
+  { title: 'MINUTES', items: ['1m', '2m', '3m', '5m', '10m', '15m', '30m', '45m'] },
+  { title: 'HOURS', items: ['1H', '2H', '3H', '4H'] },
+  { title: 'DAYS', items: ['1D', '1W', '1M'] },
+];
+const TF_FAVORITES = new Set(['1m', '3m', '5m', '15m', '1H', '1D']);
+
+function selectTimeframe(tf) {
+  state.timeframe = tf;
+  updateBarCountdown();
+  document.querySelectorAll('#timeframe-group .seg-btn').forEach((el) => {
+    el.classList.toggle('active', el.dataset.tf === tf);
+  });
+  renderTfPopover(tfSearchInput.value);
+  if (state.auth || state.envConfigured) {
+    startFyersConnection({
+      auth: state.auth,
+      symbol: state.symbol,
+    });
+  } else {
+    resetChartSeries();
+  }
+}
+
+function renderTfPopover(filter = '') {
+  const q = filter.trim().toLowerCase();
+  tfSectionsEl.innerHTML = '';
+  for (const group of TF_GROUPS) {
+    const matched = group.items.filter((item) => !q || item.toLowerCase().includes(q));
+    if (matched.length === 0) continue;
+    const sec = document.createElement('div');
+    const title = document.createElement('div');
+    title.className = 'tf-section-title';
+    title.textContent = group.title;
+    const grid = document.createElement('div');
+    grid.className = 'tf-grid';
+
+    for (const tf of matched) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `tf-chip${state.timeframe === tf ? ' active' : ''}`;
+      btn.textContent = tf.replace('H', 'h');
+      if (TF_FAVORITES.has(tf)) {
+        const star = document.createElement('span');
+        star.className = 'tf-chip-star';
+        star.textContent = '★';
+        btn.appendChild(star);
+      }
+      btn.addEventListener('click', () => {
+        tfPopover.classList.add('hidden');
+        tfDropdownBtn.classList.remove('active');
+        selectTimeframe(tf);
+      });
+      grid.appendChild(btn);
+    }
+
+    sec.appendChild(title);
+    sec.appendChild(grid);
+    tfSectionsEl.appendChild(sec);
+  }
+}
+
+tfDropdownBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  chartTypeMenu.classList.add('hidden');
+  indicatorsMenu.classList.add('hidden');
+  const isHidden = tfPopover.classList.toggle('hidden');
+  tfDropdownBtn.classList.toggle('active', !isHidden);
+  if (!isHidden) {
+    renderTfPopover(tfSearchInput.value);
+    tfSearchInput.focus();
+  }
+});
+
+tfSearchInput.addEventListener('input', () => {
+  renderTfPopover(tfSearchInput.value);
+});
+
+tfSearchInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const first = tfSectionsEl.querySelector('.tf-chip');
+    first?.click();
+  }
 });
 
 chartTypeBtn.addEventListener('click', (e) => {
@@ -930,11 +1235,11 @@ indicatorsBtn.addEventListener('click', (e) => {
 const redoStack = [];
 
 undoBtn.addEventListener('click', () => {
-  if (drawingsPrimitive.drawings.length > 0) {
-    const popped = drawingsPrimitive.drawings.pop();
-    redoStack.push({ kind: 'drawing', item: popped });
-    drawingsPrimitive.refresh();
-    renderObjectsPanel();
+  const list = drawingManager ? drawingManager.drawings() : [];
+  if (list.length > 0) {
+    const last = list[list.length - 1];
+    redoStack.push({ kind: 'drawing', item: last });
+    drawingManager.remove(last.id);
     return;
   }
   if (state.priceLines.length > 0) {
@@ -949,9 +1254,7 @@ redoBtn.addEventListener('click', () => {
   if (redoStack.length === 0) return;
   const entry = redoStack.pop();
   if (entry.kind === 'drawing') {
-    drawingsPrimitive.drawings.push(entry.item);
-    drawingsPrimitive.refresh();
-    renderObjectsPanel();
+    drawingManager?.add(entry.item);
   } else if (entry.kind === 'priceLine') {
     addChartPriceLine({
       price: entry.item.price,
@@ -1022,6 +1325,10 @@ setInterval(updateUtcClock, 1000);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (!linesPopover.classList.contains('hidden')) {
+      linesPopover.classList.add('hidden');
+      return;
+    }
     if (!symbolSearchModal.classList.contains('hidden')) {
       symbolSearchModal.classList.add('hidden');
       return;
@@ -1033,17 +1340,32 @@ document.addEventListener('keydown', (e) => {
     setActiveTool('crosshair');
     return;
   }
-  if (e.altKey && e.key.toLowerCase() === 'h' && hoveredPrice !== null) {
-    e.preventDefault();
-    addChartPriceLine({ price: hoveredPrice, color: '#2962ff', lineStyle: LineStyle.Solid, title: '' });
-  } else if (e.altKey && e.key.toLowerCase() === 'a' && hoveredPrice !== null) {
-    e.preventDefault();
-    addChartPriceLine({
-      price: hoveredPrice,
-      color: '#f59e0b',
-      lineStyle: LineStyle.Dashed,
-      title: `Alert ${hoveredPrice.toFixed(2)}`,
-    });
+  if (e.altKey) {
+    const k = e.key.toLowerCase();
+    if (k === 't') {
+      e.preventDefault();
+      setActiveTool('trend-line');
+    } else if (k === 'h') {
+      e.preventDefault();
+      setActiveTool('horizontal-line');
+    } else if (k === 'j') {
+      e.preventDefault();
+      setActiveTool('horizontal-ray');
+    } else if (k === 'v') {
+      e.preventDefault();
+      setActiveTool('vertical-line');
+    } else if (k === 'c') {
+      e.preventDefault();
+      setActiveTool('cross-line');
+    } else if (k === 'a' && hoveredPrice !== null) {
+      e.preventDefault();
+      addChartPriceLine({
+        price: hoveredPrice,
+        color: '#f59e0b',
+        lineStyle: LineStyle.Dashed,
+        title: `Alert ${hoveredPrice.toFixed(2)}`,
+      });
+    }
   }
 });
 
@@ -1065,72 +1387,16 @@ chartStage.addEventListener('mouseleave', () => {
 });
 
 chartStage.addEventListener('click', (e) => {
-  if (isPointInPlusBtn(e.clientX, e.clientY)) {
-    if (!mainSeries || hoveredPrice === null || !Number.isFinite(hoveredPrice)) return;
-    if (!plusMenuEl.classList.contains('hidden') && menuOpenPrice !== null) {
-      closePlusMenu();
-      return;
-    }
-    openPlusMenu(hoveredPrice, hoverPlusBtn.getBoundingClientRect());
+  if (!isPointInPlusBtn(e.clientX, e.clientY)) return;
+  if (!mainSeries || hoveredPrice === null || !Number.isFinite(hoveredPrice)) return;
+  if (!plusMenuEl.classList.contains('hidden') && menuOpenPrice !== null) {
+    closePlusMenu();
     return;
   }
-
-  if (state.activeTool === 'crosshair' || !mainSeries) return;
-  const rect = chartContainer.getBoundingClientRect();
-  const x = e.clientX - rect.left;
-  const y = e.clientY - rect.top;
-  const price = mainSeries.coordinateToPrice(y);
-  const time = chart.timeScale().coordinateToTime(x);
-  if (price === null || !Number.isFinite(price)) return;
-
-  if (state.activeTool === 'hline') {
-    addChartPriceLine({ price, color: '#2962ff', lineStyle: LineStyle.Solid, title: '' });
-    setActiveTool('crosshair');
-    return;
-  }
-
-  if (time === null) return;
-  const point = { time, price };
-
-  if (state.activeTool === 'ray') {
-    drawingsPrimitive.addDrawing({ type: 'ray', p1: point, color: '#2962ff' });
-    renderObjectsPanel();
-    setActiveTool('crosshair');
-    return;
-  }
-
-  if (!state.pendingPoint) {
-    state.pendingPoint = point;
-  } else {
-    drawingsPrimitive.addDrawing({
-      type: state.activeTool,
-      p1: state.pendingPoint,
-      p2: point,
-      color: '#2962ff',
-    });
-    renderObjectsPanel();
-    setActiveTool('crosshair');
-  }
+  openPlusMenu(hoveredPrice, hoverPlusBtn.getBoundingClientRect());
 });
 
 chart.subscribeCrosshairMove((param) => {
-  if (
-    state.pendingPoint &&
-    (state.activeTool === 'trendline' || state.activeTool === 'measure') &&
-    param.point &&
-    param.time &&
-    mainSeries
-  ) {
-    const previewPrice = mainSeries.coordinateToPrice(param.point.y);
-    if (previewPrice !== null && Number.isFinite(previewPrice)) {
-      drawingsPrimitive.setPreview({
-        type: state.activeTool,
-        p1: state.pendingPoint,
-        p2: { time: param.time, price: previewPrice },
-        color: '#2962ff',
-      });
-    }
-  }
   if (
     param.point &&
     mainSeries &&
@@ -1402,19 +1668,7 @@ searchCategories.addEventListener('click', (e) => {
 document.getElementById('timeframe-group').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-tf]');
   if (!btn) return;
-  state.timeframe = btn.dataset.tf;
-  updateBarCountdown();
-  document.querySelectorAll('#timeframe-group .seg-btn').forEach((el) => {
-    el.classList.toggle('active', el === btn);
-  });
-  if (state.auth || state.envConfigured) {
-    startFyersConnection({
-      auth: state.auth,
-      symbol: state.symbol,
-    });
-  } else {
-    resetChartSeries();
-  }
+  selectTimeframe(btn.dataset.tf);
 });
 
 chartTypeMenu.addEventListener('click', (e) => {
@@ -1489,12 +1743,67 @@ document.getElementById('drawing-toolbar').addEventListener('click', (e) => {
   setActiveTool(btn.dataset.tool);
 });
 
+zoomInBtn.addEventListener('click', () => {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const span = range.to - range.from;
+  const mid = (range.from + range.to) / 2;
+  const nextHalf = Math.max(5, span * 0.32);
+  chart.timeScale().setVisibleLogicalRange({ from: mid - nextHalf, to: mid + nextHalf });
+});
+
+magnetBtn.addEventListener('click', () => {
+  state.magnetMode = !state.magnetMode;
+  magnetBtn.classList.toggle('active', state.magnetMode);
+  drawingManager?.setMagnet(state.magnetMode ? 'weak' : 'off');
+});
+
+keepDrawingBtn.addEventListener('click', () => {
+  state.keepDrawing = !state.keepDrawing;
+  keepDrawingBtn.classList.toggle('active', state.keepDrawing);
+  drawingManager?.setStayInDrawingMode(state.keepDrawing);
+});
+
+lockDrawingsBtn.addEventListener('click', () => {
+  state.lockDrawings = !state.lockDrawings;
+  lockDrawingsBtn.classList.toggle('active', state.lockDrawings);
+  drawingManager?.setInteractive(!state.lockDrawings);
+});
+
+hideDrawingsBtn.addEventListener('click', () => {
+  state.hideDrawings = !state.hideDrawings;
+  hideDrawingsBtn.classList.toggle('active', state.hideDrawings);
+  drawingManager?.setDrawingsVisible(!state.hideDrawings);
+});
+
+dabDeleteBtn.addEventListener('click', () => {
+  if (!drawingManager) return;
+  const ids = [...drawingManager.selection()];
+  for (const id of ids) {
+    const item = drawingManager.get(id);
+    if (item) redoStack.push({ kind: 'drawing', item });
+    drawingManager.remove(id);
+  }
+  updateDrawingActionBar();
+});
+
+dabHideBtn.addEventListener('click', () => {
+  if (!drawingManager) return;
+  const ids = [...drawingManager.selection()];
+  for (const id of ids) {
+    drawingManager.setHidden(id, true);
+  }
+  drawingManager.select([]);
+  updateDrawingActionBar();
+});
+
 clearDrawingsBtn.addEventListener('click', () => {
   for (const item of state.priceLines) {
     mainSeries?.removePriceLine(item.line);
   }
   state.priceLines = [];
-  drawingsPrimitive.clearAll();
+  drawingManager?.clear();
+  saveDrawingsToStorage();
   renderObjectsPanel();
 });
 
@@ -1563,7 +1872,9 @@ toggleLiveBtn.addEventListener('click', () => {
 });
 
 fitBtn.addEventListener('click', () => {
+  chart.priceScale('right').applyOptions({ autoScale: true });
   chart.timeScale().fitContent();
+  fitBtn.classList.add('active');
 });
 
 themeBtn.addEventListener('click', () => {

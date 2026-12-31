@@ -24,12 +24,26 @@ export const FYERS_PRESETS = [
 const INITIAL_LOOKBACK_DAYS = 10;
 
 const RESOLUTION_MAP = {
+  '5s': { resolution: '5S', lookbackDays: 1 },
+  '10s': { resolution: '10S', lookbackDays: 1 },
+  '15s': { resolution: '15S', lookbackDays: 1 },
+  '30s': { resolution: '30S', lookbackDays: 1 },
+  '45s': { resolution: '45S', lookbackDays: 1 },
   '1m': { resolution: '1', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '2m': { resolution: '2', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '3m': { resolution: '3', lookbackDays: INITIAL_LOOKBACK_DAYS },
   '5m': { resolution: '5', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '10m': { resolution: '10', lookbackDays: INITIAL_LOOKBACK_DAYS },
   '15m': { resolution: '15', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '30m': { resolution: '30', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '45m': { resolution: '45', lookbackDays: INITIAL_LOOKBACK_DAYS },
   '1H': { resolution: '60', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '2H': { resolution: '120', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '3H': { resolution: '180', lookbackDays: INITIAL_LOOKBACK_DAYS },
   '4H': { resolution: '240', lookbackDays: INITIAL_LOOKBACK_DAYS },
-  '1D': { resolution: 'D', lookbackDays: INITIAL_LOOKBACK_DAYS },
+  '1D': { resolution: 'D', lookbackDays: 90 },
+  '1W': { resolution: 'W', lookbackDays: 365 },
+  '1M': { resolution: 'M', lookbackDays: 730 },
 };
 
 export function buildFyersAuth(appId, token) {

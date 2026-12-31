@@ -45,13 +45,27 @@
 
           <div class="divider"></div>
 
-          <div class="segmented" id="timeframe-group" role="group" aria-label="Timeframe">
-            <button type="button" class="seg-btn" data-tf="1m">1m</button>
-            <button type="button" class="seg-btn" data-tf="5m">5m</button>
-            <button type="button" class="seg-btn active" data-tf="15m">15m</button>
-            <button type="button" class="seg-btn" data-tf="1H">1h</button>
-            <button type="button" class="seg-btn" data-tf="4H">4h</button>
-            <button type="button" class="seg-btn" data-tf="1D">D</button>
+          <div class="dropdown-wrap">
+            <div class="tf-bar">
+              <div class="segmented" id="timeframe-group" role="group" aria-label="Timeframe">
+                <button type="button" class="seg-btn" data-tf="1m">1m</button>
+                <button type="button" class="seg-btn" data-tf="3m">3m</button>
+                <button type="button" class="seg-btn" data-tf="5m">5m</button>
+                <button type="button" class="seg-btn active" data-tf="15m">15m</button>
+                <button type="button" class="seg-btn" data-tf="1H">1h</button>
+                <button type="button" class="seg-btn" data-tf="1D">D</button>
+              </div>
+              <button type="button" class="top-icon-btn tf-chevron-btn" id="tf-dropdown-btn" title="All Chart Intervals">
+                <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+            </div>
+            <div id="tf-popover" class="tf-popover hidden">
+              <div class="tf-popover-head">
+                <span>Chart interval</span>
+              </div>
+              <input id="tf-search-input" type="text" class="tf-search-input" placeholder="Search: 5m, 2h, 1D" autocomplete="off" />
+              <div id="tf-sections" class="tf-sections"></div>
+            </div>
           </div>
 
           <div class="divider"></div>
@@ -125,23 +139,59 @@
         <!-- Left Drawing Toolbar -->
         <aside class="left-toolbar" id="drawing-toolbar" aria-label="Drawing Tools">
           <button type="button" class="tool-btn active" data-tool="crosshair" title="Crosshair (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v5m0 8v5M3 12h5m8 0h5"/></svg>
           </button>
-          <button type="button" class="tool-btn" data-tool="trendline" title="Trend Line (2 clicks)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M6.5 16.5 17.5 7.5"/></svg>
+          <div class="tool-flyout-wrap">
+            <button type="button" class="tool-btn" id="lines-tool-btn" data-tool="trend-line" title="Lines, Channels &amp; Pitchforks">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M6.5 16.5 17.5 7.5"/></svg>
+              <span class="tool-caret">▸</span>
+            </button>
+            <div id="lines-popover" class="lines-popover hidden" role="menu"></div>
+          </div>
+          <button type="button" class="tool-btn" data-tool="fib-retracement" title="Fib Retracement">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6h18M3 10h14m4 0h-2M3 14h18M3 18h18"/><circle cx="18" cy="10" r="1.5"/><circle cx="6" cy="18" r="1.5"/></svg>
           </button>
-          <button type="button" class="tool-btn" data-tool="hline" title="Horizontal Line (Alt+H)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2"/></svg>
+          <button type="button" class="tool-btn" data-tool="horizontal-line" title="Horizontal Line">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2"/></svg>
           </button>
-          <button type="button" class="tool-btn" data-tool="ray" title="Horizontal Ray">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="2"/><path d="M8 12h13"/></svg>
+          <button type="button" class="tool-btn" data-tool="long-position" title="Long Position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h16M4 19h16M12 10v4m-2-2h4"/><circle cx="6" cy="5" r="1.5"/><circle cx="6" cy="19" r="1.5"/></svg>
           </button>
-          <button type="button" class="tool-btn" data-tool="measure" title="Price Range Measure (2 clicks)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M8 5v3m4-3v2m4-2v3"/></svg>
+          <button type="button" class="tool-btn" data-tool="short-position" title="Short Position">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 5h16M4 19h16M10 10l4 4m0-4-4 4"/><circle cx="6" cy="5" r="1.5"/><circle cx="6" cy="19" r="1.5"/></svg>
           </button>
+          <button type="button" class="tool-btn" data-tool="rectangle" title="Rectangle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="6" width="16" height="12" rx="1.5"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-tool="text" title="Text">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 6h14M12 6v13M9 19h6"/></svg>
+          </button>
+
           <div class="tool-divider"></div>
+
+          <button type="button" class="tool-btn" data-tool="price-range" title="Price Range Measure">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m16.5 3.5 4 4L7.5 20.5l-4-4zM13.5 6.5l2 2m-4.5.5 2 2m-4.5.5 2 2"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="zoom-in-btn" title="Zoom In">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.2-4.2M11 8.5v5M8.5 11h5"/></svg>
+          </button>
+
+          <div class="tool-divider"></div>
+
+          <button type="button" class="tool-btn" id="magnet-btn" title="Weak Magnet (Snap to OHLC)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 5v6a6 6 0 0 0 12 0V5h-3v6a3 3 0 0 1-6 0V5zM6 8h3m6 0h3"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="keep-drawing-btn" title="Stay in Drawing Mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m4 17 9.5-9.5 3 3L7 20H4zM15 6l3 3"/><rect x="14" y="14" width="6" height="5" rx="1"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="lock-drawings-btn" title="Lock All Drawing Tools">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="hide-drawings-btn" title="Hide All Drawings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
+          </button>
           <button type="button" class="tool-btn" id="clear-drawings-btn" title="Remove All Drawings &amp; Lines">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
           </button>
         </aside>
 
@@ -173,6 +223,14 @@
             </div>
 
             <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Alert, Order or Line">+</button>
+            <div id="drawing-action-bar" class="drawing-action-bar hidden">
+              <span id="drawing-action-label" class="drawing-action-label">Selected</span>
+              <button type="button" class="dab-btn" id="dab-hide-btn" title="Hide Selected">Hide</button>
+              <button type="button" class="dab-btn danger" id="dab-delete-btn" title="Delete Selected (Del)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+                <span>Delete</span>
+              </button>
+            </div>
             <div id="plus-menu" class="plus-menu hidden" role="menu"></div>
             <div id="chart-container" class="chart-container"></div>
           </main>

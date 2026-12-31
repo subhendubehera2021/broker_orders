@@ -265,8 +265,9 @@ body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 0;
-  gap: 8px;
+  padding: 8px 0;
+  gap: 5px;
+  overflow-y: auto;
 }
 
 .right-rail {
@@ -306,8 +307,8 @@ body {
 }
 
 .tool-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .tool-divider {
@@ -1476,4 +1477,235 @@ body {
 
 .oc-side.pe.itm {
   background: rgba(242, 54, 69, 0.06);
+}
+
+.tf-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.tf-chevron-btn {
+  padding: 0 5px;
+}
+
+.tf-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 288px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tf-popover-head {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.tf-search-input {
+  width: 100%;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.tf-search-input:focus {
+  border-color: var(--accent);
+}
+
+.tf-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tf-section-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.tf-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+
+.tf-chip {
+  position: relative;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  height: 30px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tf-chip:hover {
+  background: var(--bg-hover);
+}
+
+.tf-chip.active {
+  background: #ffffff;
+  color: #000000;
+  border-color: #ffffff;
+  font-weight: 700;
+}
+
+.tf-chip-star {
+  position: absolute;
+  top: -4px;
+  right: -3px;
+  font-size: 9px;
+  color: #ffffff;
+  line-height: 1;
+}
+
+.drawing-action-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.drawing-action-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  padding-right: 4px;
+  border-right: 1px solid var(--border);
+}
+
+.dab-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+
+.dab-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dab-btn:hover {
+  background: var(--bg-hover);
+}
+
+.dab-btn.danger {
+  color: var(--down);
+}
+
+.dab-btn.danger:hover {
+  background: rgba(242, 54, 69, 0.16);
+}
+
+.tool-flyout-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tool-caret {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.lines-popover {
+  position: fixed;
+  left: 56px;
+  top: 52px;
+  width: 248px;
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 0;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+  z-index: 45;
+}
+
+.lines-group-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  padding: 8px 14px 4px;
+}
+
+.lines-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13px;
+  padding: 7px 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.lines-item:hover,
+.lines-item.active {
+  background: var(--bg-hover);
+}
+
+.lines-item-shortcut {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.lines-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 5px 0;
 }
