@@ -222,3 +222,62 @@ export function applyTickToBars(bars, tick, timeframe) {
   bars[bars.length - 1] = updated;
   return { isNewBar: false, bar: updated };
 }
+
+export async function fetchFyersOptionChain({ auth, symbol, strikecount = 10, timestamp = '' }) {
+  const params = new URLSearchParams({
+    symbol: symbol.trim(),
+    strikecount: String(strikecount),
+  });
+  if (timestamp) {
+    params.set('timestamp', String(timestamp));
+  }
+
+  const res = await fetch(`/fyers-api/data/options-chain-v3?${params.toString()}`, {
+    method: 'GET',
+    headers: buildHeaders(auth),
+  });
+
+  const json = await parseJsonResponse(res);
+  const data = json?.data || {};
+  const expiryData = Array.isArray(data.expiryData) ? data.expiryData : [];
+  const rawChain = Array.isArray(data.optionsChain) ? data.optionsChain : [];
+
+  let spotPrice = null;
+  let spotSymbol = symbol;
+  const strikeMap = new Map();
+
+  for (const row of rawChain) {
+    if (!row || typeof row !== 'object') continue;
+    const strike = Number(row.strike_price);
+    if (!Number.isFinite(strike) || strike <= 0 || !row.option_type) {
+      if (Number.isFinite(Number(row.ltp))) {
+        spotPrice = Number(row.ltp);
+      } else if (Number.isFinite(Number(row.fp))) {
+        spotPrice = Number(row.fp);
+      }
+      if (row.symbol) spotSymbol = row.symbol;
+      continue;
+    }
+
+    if (!strikeMap.has(strike)) {
+      strikeMap.set(strike, { strike, ce: null, pe: null });
+    }
+    const entry = strikeMap.get(strike);
+    const sideData = {
+      symbol: row.symbol,
+      ltp: Number(row.ltp) || 0,
+      volume: Number(row.volume) || 0,
+      oi: Number(row.oi) || 0,
+    };
+    if (row.option_type === 'CE') entry.ce = sideData;
+    else if (row.option_type === 'PE') entry.pe = sideData;
+  }
+
+  const strikes = Array.from(strikeMap.values()).sort((a, b) => a.strike - b.strike);
+  return {
+    spotPrice,
+    spotSymbol,
+    expiryData,
+    strikes,
+  };
+}

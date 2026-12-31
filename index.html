@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TradingView — Lightweight Charts</title>
+    <title>TradingView — FYERS Lightweight Charts</title>
     <style>
       html,
       body {
         margin: 0;
-        background: #0f131a;
+        background: #000000;
         color: #d1d4dc;
       }
       html[data-theme='light'],
@@ -31,91 +31,250 @@
   </head>
   <body>
     <div id="app" class="app-shell">
+      <!-- Top Toolbar -->
       <header class="topbar">
         <div class="topbar-group">
-          <div class="brand">
-            <span class="brand-dot"></span>
-            <span class="brand-title">TV Chart</span>
-          </div>
+          <button type="button" class="symbol-pill" id="symbol-pill-btn" title="Search FYERS Symbol">
+            <span id="symbol-pill-label" class="symbol-pill-label">CRUDEOIL27JANFUT</span>
+            <span class="symbol-pill-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 5v14M8 8h3v7H8zM16 4v16M16 9h3v6h-3z"/></svg>
+            </span>
+          </button>
+
+          <button type="button" class="circle-plus-btn" id="quick-symbol-btn" title="Open FYERS Symbol &amp; Token">+</button>
 
           <div class="divider"></div>
 
-          <label class="sr-only" for="symbol-select">Symbol</label>
-          <select id="symbol-select" class="select-control" title="Select FYERS Symbol">
-            <option value="MCX:CRUDEOIL27JANFUT" selected>MCX:CRUDEOIL27JANFUT</option>
-            <option value="NSE:NIFTY50-INDEX">NIFTY 50</option>
-            <option value="NSE:NIFTYBANK-INDEX">BANKNIFTY</option>
-            <option value="NSE:RELIANCE-EQ">RELIANCE</option>
-            <option value="NSE:TCS-EQ">TCS</option>
-            <option value="NSE:SBIN-EQ">SBIN</option>
-          </select>
-
-          <div class="ticker-readout">
-            <span id="last-price" class="price-value">--</span>
-            <span id="price-change" class="price-change neutral">--</span>
-          </div>
-        </div>
-
-        <div class="topbar-group">
           <div class="segmented" id="timeframe-group" role="group" aria-label="Timeframe">
             <button type="button" class="seg-btn" data-tf="1m">1m</button>
             <button type="button" class="seg-btn" data-tf="5m">5m</button>
             <button type="button" class="seg-btn active" data-tf="15m">15m</button>
-            <button type="button" class="seg-btn" data-tf="1H">1H</button>
-            <button type="button" class="seg-btn" data-tf="4H">4H</button>
-            <button type="button" class="seg-btn" data-tf="1D">1D</button>
+            <button type="button" class="seg-btn" data-tf="1H">1h</button>
+            <button type="button" class="seg-btn" data-tf="4H">4h</button>
+            <button type="button" class="seg-btn" data-tf="1D">D</button>
           </div>
 
           <div class="divider"></div>
 
-          <div class="segmented" id="chart-type-group" role="group" aria-label="Chart Type">
-            <button type="button" class="seg-btn active" data-type="candlestick">Candles</button>
-            <button type="button" class="seg-btn" data-type="line">Line</button>
-            <button type="button" class="seg-btn" data-type="area">Area</button>
-            <button type="button" class="seg-btn" data-type="bar">Bars</button>
+          <div class="dropdown-wrap">
+            <button type="button" class="top-icon-btn" id="chart-type-btn" title="Chart Type">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 5v14M8 8h3v7H8zM16 4v16M16 9h3v6h-3z"/></svg>
+              <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div id="chart-type-menu" class="dropdown-menu hidden">
+              <button type="button" class="dropdown-item active" data-type="candlestick"><span>Candles</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" data-type="bar"><span>Bars</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" data-type="line"><span>Line</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" data-type="area"><span>Area</span><span class="check">✓</span></button>
+            </div>
           </div>
 
           <div class="divider"></div>
 
-          <div class="segmented" role="group" aria-label="Indicators">
-            <button type="button" class="seg-btn active" id="toggle-volume">Vol</button>
-            <button type="button" class="seg-btn active" id="toggle-sma">SMA 20</button>
-            <button type="button" class="seg-btn" id="toggle-ema">EMA 50</button>
+          <div class="dropdown-wrap">
+            <button type="button" class="top-icon-btn" id="indicators-btn" title="Indicators">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 17l5-6 4 4 7-8"/></svg>
+              <span>Indicators</span>
+            </button>
+            <div id="indicators-menu" class="dropdown-menu hidden">
+              <button type="button" class="dropdown-item active" id="toggle-volume"><span>Volume</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item active" id="toggle-sma"><span>SMA 20</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" id="toggle-ema"><span>EMA 50</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" id="toggle-bb"><span>Bollinger Bands (20, 2)</span><span class="check">✓</span></button>
+              <button type="button" class="dropdown-item" id="toggle-vwap"><span>VWAP</span><span class="check">✓</span></button>
+            </div>
           </div>
+
+          <button type="button" class="top-icon-btn" id="quick-alert-btn" title="Add Alert at Last Price (Alt+A)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3"/></svg>
+            <span>Alert</span>
+          </button>
+
+          <div class="divider"></div>
+
+          <button type="button" class="top-icon-btn" id="undo-btn" title="Undo Last Drawing / Line">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button type="button" class="top-icon-btn" id="redo-btn" title="Redo">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
         </div>
 
         <div class="topbar-group">
-          <button type="button" class="action-btn" id="fyers-btn" title="Connect FYERS Live Feed">
+          <button type="button" class="pill-action-btn" id="fyers-btn" title="Connect FYERS Live Feed">
             <span class="kotak-dot" id="fyers-dot"></span>
             <span id="fyers-btn-label">FYERS</span>
           </button>
-          <button type="button" class="action-btn live-active" id="toggle-live" title="Toggle Live Updates">
+          <button type="button" class="pill-action-btn live-active" id="toggle-live" title="Toggle Live Updates">
             <span class="live-indicator"></span>
             <span id="live-label">Live</span>
           </button>
-          <button type="button" class="action-btn" id="fit-btn" title="Fit Chart">Fit</button>
-          <button type="button" class="action-btn" id="theme-btn" title="Toggle Dark/Light Theme">Light</button>
+          <div class="divider"></div>
+          <button type="button" class="top-icon-btn" id="screenshot-btn" title="Take Snapshot">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+          </button>
+          <button type="button" class="top-icon-btn" id="fullscreen-btn" title="Fullscreen">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+          <button type="button" class="top-icon-btn" id="theme-btn" title="Toggle Dark/Light Theme">Light</button>
         </div>
       </header>
 
-      <main class="chart-stage">
-        <div id="ohlc-legend" class="ohlc-legend">
-          <span id="legend-symbol" class="legend-symbol">NSE:NIFTY50-INDEX · 15m</span>
-          <span class="legend-item">O <strong id="legend-o">--</strong></span>
-          <span class="legend-item">H <strong id="legend-h">--</strong></span>
-          <span class="legend-item">L <strong id="legend-l">--</strong></span>
-          <span class="legend-item">C <strong id="legend-c">--</strong></span>
-          <span class="legend-item">V <strong id="legend-v">--</strong></span>
+      <!-- Main Workspace -->
+      <div class="workspace-body">
+        <!-- Left Drawing Toolbar -->
+        <aside class="left-toolbar" id="drawing-toolbar" aria-label="Drawing Tools">
+          <button type="button" class="tool-btn active" data-tool="crosshair" title="Crosshair (Esc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v18M3 12h18"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-tool="trendline" title="Trend Line (2 clicks)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M6.5 16.5 17.5 7.5"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-tool="hline" title="Horizontal Line (Alt+H)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-tool="ray" title="Horizontal Ray">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="12" r="2"/><path d="M8 12h13"/></svg>
+          </button>
+          <button type="button" class="tool-btn" data-tool="measure" title="Price Range Measure (2 clicks)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M8 5v3m4-3v2m4-2v3"/></svg>
+          </button>
+          <div class="tool-divider"></div>
+          <button type="button" class="tool-btn" id="clear-drawings-btn" title="Remove All Drawings &amp; Lines">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+          </button>
+        </aside>
+
+        <!-- Center Chart + Bottom Bar -->
+        <div class="center-column">
+          <main class="chart-stage">
+            <div class="chart-hud">
+              <div id="ohlc-legend" class="ohlc-legend">
+                <span id="legend-symbol" class="legend-symbol">MCX:CRUDEOIL27JANFUT · 15m · FYERS</span>
+                <span class="legend-item">O<strong id="legend-o">--</strong></span>
+                <span class="legend-item">H<strong id="legend-h">--</strong></span>
+                <span class="legend-item">L<strong id="legend-l">--</strong></span>
+                <span class="legend-item">C<strong id="legend-c">--</strong></span>
+                <span class="legend-item">V<strong id="legend-v">--</strong></span>
+                <span id="price-change" class="price-change neutral">--</span>
+              </div>
+
+              <div class="order-strip">
+                <button type="button" class="order-box sell" id="quick-sell-btn" title="Place Sell Line at Last Price">
+                  <span class="order-price" id="sell-price">--</span>
+                  <span class="order-side">SELL</span>
+                </button>
+                <input type="number" id="order-qty" class="order-qty" value="1" min="1" title="Quantity" />
+                <button type="button" class="order-box buy" id="quick-buy-btn" title="Place Buy Line at Last Price">
+                  <span class="order-price" id="buy-price">--</span>
+                  <span class="order-side">BUY</span>
+                </button>
+              </div>
+            </div>
+
+            <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Alert, Order or Line">+</button>
+            <div id="plus-menu" class="plus-menu hidden" role="menu"></div>
+            <div id="chart-container" class="chart-container"></div>
+          </main>
+
+          <footer class="bottom-bar">
+            <div class="range-group" id="range-group">
+              <button type="button" class="range-btn" data-days="1">1D</button>
+              <button type="button" class="range-btn" data-days="5">5D</button>
+              <button type="button" class="range-btn" data-days="10">10D</button>
+              <button type="button" class="range-btn" data-days="all">All</button>
+            </div>
+            <div class="bottom-right">
+              <span id="utc-clock" class="utc-clock">--:--:--</span>
+              <div class="bottom-divider"></div>
+              <button type="button" class="range-btn" id="toggle-pct" title="Percentage Scale">%</button>
+              <button type="button" class="range-btn" id="toggle-log" title="Logarithmic Scale">log</button>
+              <button type="button" class="range-btn active" id="fit-btn" title="Auto Fit Chart">auto</button>
+            </div>
+          </footer>
         </div>
-        <div id="price-countdown" class="price-countdown hidden" title="Last price &amp; bar countdown">
-          <span id="pill-price" class="pill-price">--</span>
-          <span id="pill-countdown" class="pill-countdown">--:--</span>
-        </div>
-        <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Price Line">+</button>
-        <div id="chart-container" class="chart-container"></div>
-      </main>
+
+        <!-- Collapsible Right Drawer -->
+        <aside class="right-panel hidden" id="right-panel" aria-label="Watchlist and Objects">
+          <div class="panel-tabs">
+            <button type="button" class="panel-tab active" data-panel-tab="watchlist">Watchlist</button>
+            <button type="button" class="panel-tab" data-panel-tab="objects">Alerts &amp; Lines</button>
+          </div>
+          <div class="panel-content" id="panel-watchlist"></div>
+          <div class="panel-content hidden" id="panel-objects"></div>
+        </aside>
+
+        <!-- Far-Right Icon Rail -->
+        <aside class="right-rail" aria-label="Panels">
+          <button type="button" class="tool-btn" id="rail-watchlist-btn" title="Watchlist">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+          </button>
+          <button type="button" class="tool-btn" id="rail-objects-btn" title="Alerts &amp; Lines">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/></svg>
+          </button>
+        </aside>
+      </div>
     </div>
 
+    <!-- Symbol Search Modal -->
+    <div id="symbol-search-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Symbol Search">
+      <div class="search-modal-card">
+        <div id="search-list-view" class="search-view">
+          <div class="search-input-bar">
+            <svg class="search-glass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="symbol-search-input" type="text" class="search-input" placeholder="Search FYERS symbol (e.g. CRUDEOIL, NIFTY, RELIANCE)" autocomplete="off" />
+            <button type="button" class="search-clear-btn" id="symbol-search-clear">Clear</button>
+            <button type="button" class="icon-close" id="symbol-search-close" aria-label="Close">✕</button>
+          </div>
+          <div class="search-categories" id="search-categories">
+            <button type="button" class="cat-pill active" data-cat="All">All</button>
+            <button type="button" class="cat-pill" data-cat="Stocks">Stocks</button>
+            <button type="button" class="cat-pill" data-cat="Futures">Futures</button>
+            <button type="button" class="cat-pill" data-cat="Indices">Indices</button>
+            <button type="button" class="cat-pill" data-cat="Commodities">Commodities</button>
+            <button type="button" class="cat-pill" data-cat="Options">Options</button>
+          </div>
+          <div id="symbol-search-results" class="search-results"></div>
+        </div>
+
+        <div id="options-chain-view" class="search-view hidden">
+          <div class="oc-header">
+            <button type="button" class="icon-close oc-back-btn" id="oc-back-btn" title="Back to Search">‹</button>
+            <span id="oc-title" class="oc-title">CRUDEOIL Options</span>
+            <button type="button" class="icon-close" id="oc-close-btn" aria-label="Close">✕</button>
+          </div>
+          <div id="oc-expiries" class="oc-expiries"></div>
+          <div class="oc-strategy-bar">
+            <div class="oc-strategy-tabs">
+              <span class="oc-stab active">Single</span>
+              <span class="oc-stab">Verticals</span>
+            </div>
+            <div class="oc-strategy-pills">
+              <span class="oc-spill active">✓ Calls and puts</span>
+              <span class="oc-spill">↗ Bullish</span>
+              <span class="oc-spill">↘ Bearish</span>
+            </div>
+          </div>
+          <div class="oc-table-head">
+            <div class="oc-side-title">Calls</div>
+            <div class="oc-strike-title">↑ Strike</div>
+            <div class="oc-side-title">Puts</div>
+          </div>
+          <div class="oc-sub-head">
+            <span>LTP</span>
+            <span>Volume</span>
+            <span>Open int</span>
+            <span class="oc-strike-col">Strike</span>
+            <span>Open int</span>
+            <span>Volume</span>
+            <span>LTP</span>
+          </div>
+          <div id="oc-rows" class="oc-rows"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- FYERS Connection Modal -->
     <div id="fyers-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fyers-modal-title">
       <div class="modal-card">
         <div class="modal-header">
@@ -140,7 +299,7 @@
 
           <div class="field-row">
             <label for="fyers-symbol">Symbol</label>
-            <input id="fyers-symbol" type="text" class="input-control" value="NSE:NIFTY50-INDEX" />
+            <input id="fyers-symbol" type="text" class="input-control" value="MCX:CRUDEOIL27JANFUT" />
           </div>
 
           <p id="fyers-status-msg" class="status-banner neutral">Disconnected · Set FYERS_TOKEN in .env or enter above</p>

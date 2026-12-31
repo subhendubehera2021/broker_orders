@@ -43,3 +43,54 @@ export function calculateEMA(bars, period) {
   }
   return result;
 }
+
+export function calculateBollingerBands(bars, period = 20, mult = 2) {
+  const upper = [];
+  const basis = [];
+  const lower = [];
+  if (bars.length < period) return { upper, basis, lower };
+
+  for (let i = period - 1; i < bars.length; i += 1) {
+    let sum = 0;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      sum += bars[j].close;
+    }
+    const mean = sum / period;
+    let sqSum = 0;
+    for (let j = i - period + 1; j <= i; j += 1) {
+      const diff = bars[j].close - mean;
+      sqSum += diff * diff;
+    }
+    const sd = Math.sqrt(sqSum / period);
+    const time = bars[i].time;
+    basis.push({ time, value: Number(mean.toFixed(4)) });
+    upper.push({ time, value: Number((mean + mult * sd).toFixed(4)) });
+    lower.push({ time, value: Number((mean - mult * sd).toFixed(4)) });
+  }
+  return { upper, basis, lower };
+}
+
+export function calculateVWAP(bars) {
+  const result = [];
+  let cumPV = 0;
+  let cumVol = 0;
+  let currentDay = null;
+
+  for (const bar of bars) {
+    const day = new Date(bar.time * 1000).toISOString().slice(0, 10);
+    if (day !== currentDay) {
+      currentDay = day;
+      cumPV = 0;
+      cumVol = 0;
+    }
+    const typical = (bar.high + bar.low + bar.close) / 3;
+    const vol = bar.volume > 0 ? bar.volume : 1;
+    cumPV += typical * vol;
+    cumVol += vol;
+    result.push({
+      time: bar.time,
+      value: Number((cumPV / cumVol).toFixed(4)),
+    });
+  }
+  return result;
+}

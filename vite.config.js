@@ -26,6 +26,66 @@ export default defineConfig(({ mode }) => {
   let lastTick = null;
   const clients = new Set();
 
+  const SYMBOL_MASTER_URLS = [
+    'https://public.fyers.in/sym_details/NSE_CM.csv',
+    'https://public.fyers.in/sym_details/MCX_COM.csv',
+    'https://public.fyers.in/sym_details/NSE_FO.csv',
+    'https://public.fyers.in/sym_details/BSE_CM.csv',
+  ];
+  let symbolCache = null;
+  let symbolLoadPromise = null;
+
+  function classifySymbol(symbol, exchange) {
+    if (symbol.endsWith('-INDEX')) return 'Indices';
+    if (symbol.endsWith('FUT')) return 'Futures';
+    if (symbol.endsWith('CE') || symbol.endsWith('PE')) return 'Options';
+    if (exchange === 'MCX') return 'Commodities';
+    return 'Stocks';
+  }
+
+  async function loadFyersSymbols() {
+    if (symbolCache) return symbolCache;
+    if (symbolLoadPromise) return symbolLoadPromise;
+
+    symbolLoadPromise = (async () => {
+      const seen = new Set();
+      const all = [];
+      await Promise.all(
+        SYMBOL_MASTER_URLS.map(async (url) => {
+          try {
+            const res = await fetch(url);
+            if (!res.ok) return;
+            const text = await res.text();
+            const lines = text.split('\n');
+            for (const line of lines) {
+              if (!line) continue;
+              const cols = line.split(',');
+              const symbol = (cols[9] || '').trim();
+              if (!symbol || seen.has(symbol)) continue;
+              seen.add(symbol);
+              const exchange = symbol.split(':')[0] || '';
+              const description = (cols[1] || symbol).trim();
+              const shortName = (cols[13] || symbol.split(':')[1] || symbol).trim();
+              all.push({
+                symbol,
+                shortName,
+                description,
+                exchange,
+                category: classifySymbol(symbol, exchange),
+              });
+            }
+          } catch {
+            // ignore individual CSV fetch failure
+          }
+        }),
+      );
+      symbolCache = all;
+      return all;
+    })();
+
+    return symbolLoadPromise;
+  }
+
   function sendSse(res, event, payload) {
     res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
   }
@@ -146,6 +206,85 @@ export default defineConfig(({ mode }) => {
                 baseUrl: envBaseUrl,
               }),
             );
+          });
+
+          server.middlewares.use('/fyers-search', async (req, res) => {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const q = (url.searchParams.get('q') || '').trim().toUpperCase();
+            const category = (url.searchParams.get('category') || 'All').trim();
+            const all = await loadFyersSymbols();
+
+            if (category === 'Options') {
+              const underlyings = new Map();
+              for (const item of all) {
+                if (item.category !== 'Options') continue;
+                const root = item.shortName.toUpperCase();
+                if (q && !root.includes(q) && !item.description.toUpperCase().includes(q)) continue;
+                if (underlyings.has(root)) continue;
+
+                let chainSymbol = '';
+                if (root === 'NIFTY') chainSymbol = 'NSE:NIFTY50-INDEX';
+                else if (root === 'BANKNIFTY') chainSymbol = 'NSE:NIFTYBANK-INDEX';
+                else if (root === 'FINNIFTY') chainSymbol = 'NSE:FINNIFTY-INDEX';
+                else if (root === 'MIDCPNIFTY') chainSymbol = 'NSE:MIDCPNIFTY-INDEX';
+                else if (root === 'SENSEX') chainSymbol = 'BSE:SENSEX-INDEX';
+                else if (root === 'BANKEX') chainSymbol = 'BSE:BANKEX-INDEX';
+                else {
+                  const match = all.find(
+                    (x) =>
+                      x.shortName.toUpperCase() === root &&
+                      (x.category === 'Futures' || x.category === 'Stocks' || x.category === 'Indices'),
+                  );
+                  chainSymbol = match ? match.symbol : item.symbol;
+                }
+
+                underlyings.set(root, {
+                  symbol: chainSymbol,
+                  shortName: root,
+                  description: `${root} Options`,
+                  exchange: item.exchange,
+                  category: 'Options',
+                });
+                if (underlyings.size >= 40) break;
+              }
+
+              const items = Array.from(underlyings.values());
+              if (q) {
+                items.sort((a, b) => {
+                  const aStart = a.shortName.startsWith(q) ? 0 : 1;
+                  const bStart = b.shortName.startsWith(q) ? 0 : 1;
+                  return aStart - bStart || a.shortName.length - b.shortName.length;
+                });
+              }
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ items }));
+              return;
+            }
+
+            const filtered = [];
+            for (const item of all) {
+              if (category !== 'All' && item.category !== category) continue;
+              if (q) {
+                const symUp = item.symbol.toUpperCase();
+                const descUp = item.description.toUpperCase();
+                const shortUp = item.shortName.toUpperCase();
+                if (!symUp.includes(q) && !descUp.includes(q) && !shortUp.includes(q)) continue;
+              }
+              filtered.push(item);
+              if (filtered.length >= 250) break;
+            }
+
+            if (q) {
+              filtered.sort((a, b) => {
+                const aExact = a.shortName.toUpperCase().startsWith(q) ? 0 : 1;
+                const bExact = b.shortName.toUpperCase().startsWith(q) ? 0 : 1;
+                if (aExact !== bExact) return aExact - bExact;
+                return a.symbol.length - b.symbol.length;
+              });
+            }
+
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ items: filtered.slice(0, 60) }));
           });
 
           server.middlewares.use('/fyers-stream', (req, res) => {
