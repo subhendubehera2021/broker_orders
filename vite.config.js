@@ -183,6 +183,7 @@ export default defineConfig(({ mode }) => {
 
       skt.on('error', (err) => {
         isConnected = false;
+        activeSocket = null;
         broadcastEvent('fyers_error', {
           message: typeof err === 'string' ? err : err?.message || 'FYERS WebSocket error',
         });
@@ -190,6 +191,7 @@ export default defineConfig(({ mode }) => {
 
       skt.on('close', () => {
         isConnected = false;
+        activeSocket = null;
         broadcastEvent('status', { status: 'disconnected', message: 'FYERS WebSocket closed' });
       });
 

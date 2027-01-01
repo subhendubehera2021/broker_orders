@@ -50,12 +50,17 @@ export async function onRequestGet({ request, env }) {
             const data = await quoteRes.json();
             const q = data?.d?.[0]?.v;
             if (q && Number.isFinite(Number(q.lp))) {
+              const ltp = Number(q.lp);
               controller.enqueue(
                 formatSse('tick', {
                   symbol,
-                  ltp: Number(q.lp),
-                  vol_traded_today: Number(q.volume) || 0,
-                  exch_feed_time: Number(q.tt) || Math.floor(Date.now() / 1000),
+                  ltp,
+                  open: Number(q.open_price) || ltp,
+                  high: Number(q.high_price) || ltp,
+                  low: Number(q.low_price) || ltp,
+                  close: ltp,
+                  volume: Number(q.volume) || 0,
+                  timestampSec: Number(q.tt) || Math.floor(Date.now() / 1000),
                 }),
               );
             }
