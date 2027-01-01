@@ -2917,6 +2917,18 @@ async function loadOptionsChain(item, timestamp = '') {
       rowEl.appendChild(peBtn);
       ocRowsEl.appendChild(rowEl);
     }
+
+    requestAnimationFrame(() => {
+      const spotEl = ocRowsEl.querySelector('.oc-spot-divider');
+      if (spotEl) {
+        ocRowsEl.scrollTop = Math.max(
+          0,
+          spotEl.offsetTop - ocRowsEl.offsetTop - ocRowsEl.clientHeight / 2 + spotEl.offsetHeight / 2,
+        );
+      } else {
+        ocRowsEl.scrollTop = Math.max(0, (ocRowsEl.scrollHeight - ocRowsEl.clientHeight) / 2);
+      }
+    });
   } catch (err) {
     ocRowsEl.innerHTML = `<div class="panel-empty">${err.message || 'Failed to load option chain'}</div>`;
   }

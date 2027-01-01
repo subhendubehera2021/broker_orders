@@ -25,11 +25,12 @@ const INDEX_NAME_MAP = {
 };
 
 const SEGMENT_PREFIX_MAP = {
-  10: 'nse_cm',
-  11: 'nse_fo',
-  12: 'bse_cm',
-  13: 'bse_fo',
-  20: 'mcx_fo',
+  1010: 'nse_cm',
+  1011: 'nse_fo',
+  1012: 'nse_cd',
+  1120: 'mcx_fo',
+  1210: 'bse_cm',
+  1211: 'bse_fo',
 };
 
 class ByteBuilder {
@@ -168,9 +169,9 @@ async function resolveHsmTopic(auth, symbol) {
     throw new Error(json?.message || `Unable to resolve HSM topic for ${symbol}`);
   }
   if (/^(sf|if|dp)\|/.test(rawTok)) return rawTok;
-  const segCode = rawTok.slice(0, 2);
+  const segCode = rawTok.slice(0, 4);
   const segName = SEGMENT_PREFIX_MAP[segCode] || 'nse_cm';
-  const numTok = String(parseInt(rawTok.slice(2), 10));
+  const numTok = String(parseInt(rawTok.slice(10), 10));
   return `sf|${segName}|${numTok}`;
 }
 
