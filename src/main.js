@@ -2676,10 +2676,30 @@ bpbConfigForm.addEventListener('submit', (e) => {
 
 renderActiveIndicatorsStrip();
 
+const TV_STAR_FILLED_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="16" height="16" fill="none"><path fill="currentColor" d="M9 1l2.35 4.76 5.26.77-3.8 3.7.9 5.24L9 13l-4.7 2.47.9-5.23-3.8-3.71 5.25-.77L9 1z"/></svg>`;
+const TV_STAR_OUTLINE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="16" height="16" fill="none"><path stroke="currentColor" d="M9 2.13l1.903 3.855.116.236.26.038 4.255.618-3.079 3.001-.188.184.044.259.727 4.237-3.805-2L9 12.434l-.233.122-3.805 2.001.727-4.237.044-.26-.188-.183-3.079-3.001 4.255-.618.26-.038.116-.236L9 2.13z"/></svg>`;
+
+let indActiveTab = 'all';
+const indRoundTabs = document.getElementById('ind-round-tabs');
+if (indRoundTabs) {
+  indRoundTabs.addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-ind-tab]');
+    if (!tab) return;
+    indActiveTab = tab.dataset.indTab;
+    indRoundTabs.querySelectorAll('.ind-round-tab').forEach((el) => {
+      const selected = el === tab;
+      el.classList.toggle('selected', selected);
+      el.setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+    renderIndicatorsList();
+  });
+}
+
 function renderIndicatorsList() {
   const q = indSearchInput.value.trim().toLowerCase();
   const filtered = INDICATORS_CATALOG.filter((ind) => {
     if (indActiveCat === 'favorites' && !indFavs.has(ind.id)) return false;
+    if (indActiveTab === 'strategies') return false;
     if (q && !ind.name.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -2698,7 +2718,7 @@ function renderIndicatorsList() {
 
     row.innerHTML = `
       <span class="ind-script-left">
-        <button type="button" class="ind-star-btn${isFav ? ' fav' : ''}" title="Favorite">${isFav ? '★' : '☆'}</button>
+        <button type="button" class="ind-star-btn${isFav ? ' fav' : ''}" title="${isFav ? 'Remove from favorites' : 'Add to favorites'}">${isFav ? TV_STAR_FILLED_SVG : TV_STAR_OUTLINE_SVG}</button>
         <span>${ind.name}</span>
       </span>
       <span class="ind-row-actions">

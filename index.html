@@ -608,23 +608,38 @@
     <!-- Indicators Modal -->
     <div id="indicators-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="indicators-modal-title">
       <div class="ind-modal-card">
-        <div class="modal-header">
+        <div class="ind-modal-header">
           <h2 id="indicators-modal-title">Indicators, metrics, and strategies</h2>
-          <button type="button" class="icon-close" id="indicators-close-btn" aria-label="Close">✕</button>
+          <button type="button" class="ind-close-btn" id="indicators-close-btn" aria-label="Close">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14"><path stroke="currentColor" stroke-width="1.2" d="m1.5 1.5 11 11m0-11-11 11" vector-effect="non-scaling-stroke"/></svg>
+          </button>
         </div>
-        <div class="search-input-bar">
-          <svg class="search-glass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="ind-search-input" type="text" class="search-input" placeholder="Search" autocomplete="off" />
+        <div class="ind-search-bar">
+          <svg class="ind-search-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="22" height="22" fill="none"><path fill="currentColor" d="M12.182 4a8.18 8.18 0 0 1 6.29 13.412l5.526 5.525-1.06 1.06-5.527-5.525A8.182 8.182 0 1 1 12.181 4m0 1.5a6.681 6.681 0 1 0 0 13.363 6.681 6.681 0 0 0 0-13.363"/></svg>
+          <input id="ind-search-input" type="text" class="ind-search-input" placeholder="Search" autocomplete="off" />
         </div>
         <div class="ind-modal-body">
           <aside class="ind-sidebar" id="ind-sidebar">
-            <div class="ind-group-label">PERSONAL</div>
-            <button type="button" class="ind-cat-btn" data-ind-cat="favorites">★ Favorites</button>
-            <div class="ind-group-label">BUILT-IN</div>
-            <button type="button" class="ind-cat-btn active" data-ind-cat="technicals">Technicals</button>
+            <div class="ind-group-label">Personal</div>
+            <button type="button" class="ind-cat-btn" data-ind-cat="favorites">
+              <span class="ind-cat-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="22" height="22" fill="currentColor"><path fill-rule="evenodd" d="m17.13 9.74 7.37.9-5.44 5.06L20.4 23 14 19.38 7.6 23l1.34-7.3-5.44-5.06 7.37-.9L14 3l3.13 6.74Zm3.99 2-3.68 3.42.9 4.96L14 17.66l-4.34 2.46.9-4.96-3.68-3.42 5-.6L14 6.56l2.12 4.56 5 .61Z"/></svg></span>
+              <span>Favorites</span>
+            </button>
+            <div class="ind-group-label">Built-In</div>
+            <button type="button" class="ind-cat-btn active" data-ind-cat="technicals">
+              <span class="ind-cat-icon"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28" width="22" height="22"><path fill="currentColor" d="m22.85 7.85-4.58 4.59a2.5 2.5 0 0 1-3.54 0l-3.17-3.17a1.5 1.5 0 0 0-2.12 0l-4.59 4.58-.7-.7 4.58-4.59a2.5 2.5 0 0 1 3.54 0l3.17 3.17a1.5 1.5 0 0 0 2.12 0l4.59-4.58.7.7ZM11 22V22h-1V14h1V22Zm12 0V22h-1V14h1V22ZM8 22V22H7V16h1V22Zm6 0V22h-1V16h1V22Zm6 0V22h-1V16h1V22Zm-3 0V22h-1V18h1V22ZM5 22V22H4V19h1V22Z"/></svg></span>
+              <span>Technicals</span>
+            </button>
           </aside>
           <div class="ind-list-pane">
-            <div class="ind-list-head">SCRIPT NAME</div>
+            <div class="ind-round-tabs" id="ind-round-tabs" role="tablist">
+              <button type="button" class="ind-round-tab selected" data-ind-tab="all" role="tab" aria-selected="true">All</button>
+              <button type="button" class="ind-round-tab" data-ind-tab="indicators" role="tab" aria-selected="false">Indicators</button>
+              <button type="button" class="ind-round-tab" data-ind-tab="strategies" role="tab" aria-selected="false">Strategies</button>
+            </div>
+            <div class="ind-list-head">
+              <span>Name</span>
+            </div>
             <div id="ind-script-list" class="ind-script-list"></div>
           </div>
         </div>
