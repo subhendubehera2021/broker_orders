@@ -2025,6 +2025,30 @@ body {
   color: #089981;
 }
 
+.pnl-eye-btn {
+  border: none;
+  background: transparent;
+  color: #787b86;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  margin-left: -4px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: color 0.14s ease, background 0.14s ease;
+}
+
+.pnl-eye-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+.pnl-eye-btn:hover {
+  color: #e6e8f0;
+  background: #1e2029;
+}
+
 .broker-summary strong.down {
   color: #f23645;
 }

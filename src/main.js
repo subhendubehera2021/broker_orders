@@ -63,7 +63,7 @@ const THEMES = {
 
 const state = {
   timeframe: '1m',
-  feedSource: localStorage.getItem('tv_feed_source') === 'kotak' ? 'kotak' : 'fyers',
+  feedSource: localStorage.getItem('tv_feed_source') === 'fyers' ? 'fyers' : 'kotak',
   chartType: 'candlestick',
   theme: 'dark',
   showVolume: false,
@@ -198,6 +198,26 @@ const kotakDot = document.getElementById('kotak-dot');
 const kotakStatusLabel = document.getElementById('kotak-status-label');
 const brokerUnrealizedEl = document.getElementById('broker-unrealized');
 const brokerRealizedEl = document.getElementById('broker-realized');
+const pnlVisibilityBtn = document.getElementById('pnl-visibility-btn');
+let hidePnl = localStorage.getItem('tv_hide_pnl') === '1';
+
+function updatePnlEyeBtn() {
+  if (!pnlVisibilityBtn) return;
+  pnlVisibilityBtn.title = hidePnl ? 'Show PnL' : 'Hide PnL';
+  pnlVisibilityBtn.innerHTML = hidePnl
+    ? '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.4 13.4A7.6 7.6 0 0 1 9 13.5C4.2 13.5 1.5 9 1.5 9a13.3 13.3 0 0 1 3.1-3.4M7.4 4.7A6.8 6.8 0 0 1 9 4.5c4.8 0 7.5 4.5 7.5 4.5a13.4 13.4 0 0 1-1.6 2.1"/><path d="M7.6 7.6a2.2 2.2 0 0 0 2.8 2.8"/><path d="M2.5 2.5l13 13"/></svg>'
+    : '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 9s2.7-4.5 7.5-4.5S16.5 9 16.5 9s-2.7 4.5-7.5 4.5S1.5 9 1.5 9z"/><circle cx="9" cy="9" r="2.2"/></svg>';
+}
+
+if (pnlVisibilityBtn) {
+  updatePnlEyeBtn();
+  pnlVisibilityBtn.addEventListener('click', () => {
+    hidePnl = !hidePnl;
+    localStorage.setItem('tv_hide_pnl', hidePnl ? '1' : '0');
+    updatePnlEyeBtn();
+    renderKotakPositions();
+  });
+}
 const kotakConnectBtn = document.getElementById('kotak-connect-btn');
 const kotakRefreshBtn = document.getElementById('kotak-refresh-btn');
 const kotakLogoutBtn = document.getElementById('kotak-logout-btn');
@@ -994,9 +1014,11 @@ function startKotakMarketFeed({ symbol, timeframe, onHistory, onTick, onStatus, 
   let ws = null;
   let reconnectTimer = null;
 
-  const token = (kotakState.token || kotakState.envToken || '').trim();
-  const sid = (kotakState.sid || kotakState.envSid || '').trim();
-  const baseUrl = (kotakState.baseUrl || 'https://cis.kotaksecurities.com').trim().replace(/\/+$/, '');
+  const token = (kotakState.chartToken || kotakState.token || kotakState.envToken || '').trim();
+  const sid = (kotakState.chartSid || kotakState.sid || kotakState.envSid || '').trim();
+  const baseUrl = (kotakState.chartBaseUrl || kotakState.baseUrl || 'https://cis.kotaksecurities.com')
+    .trim()
+    .replace(/\/+$/, '');
 
   (async () => {
     onStatus?.('connecting', `Loading ${symbol} data (Kotak)...`);
@@ -3929,7 +3951,7 @@ function renderKotakPositions() {
           <td>0</td>
           <td>${avgBuy > 0 ? avgBuy.toFixed(2) : '--'}</td>
           <td>${avgSell > 0 ? avgSell.toFixed(2) : '--'}</td>
-          <td class="${rpnl >= 0 ? 'pnl-pos' : 'pnl-neg'}">${rpnl >= 0 ? '+' : ''}${rpnl.toFixed(2)}</td>
+          <td class="${hidePnl ? '' : rpnl >= 0 ? 'pnl-pos' : 'pnl-neg'}">${hidePnl ? '••••' : `${rpnl >= 0 ? '+' : ''}${rpnl.toFixed(2)}`}</td>
           <td>${pos.prod || 'NRML'}</td>
           <td></td>
         `;
@@ -3954,7 +3976,7 @@ function renderKotakPositions() {
         <td>${absQty}</td>
         <td>${avg.toFixed(2)}</td>
         <td>${ltp.toFixed(2)}</td>
-        <td class="${pnl >= 0 ? 'pnl-pos' : 'pnl-neg'}">${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}</td>
+        <td class="${hidePnl ? '' : pnl >= 0 ? 'pnl-pos' : 'pnl-neg'}">${hidePnl ? '••••' : `${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)}`}</td>
         <td>${pos.prod || 'NRML'}</td>
         <td><button type="button" class="object-remove" title="Close Position">✕</button></td>
       `;
@@ -3989,10 +4011,17 @@ function renderKotakPositions() {
     }
   }
 
-  brokerUnrealizedEl.textContent = `${totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}`;
-  brokerUnrealizedEl.className = totalUnrealized >= 0 ? 'up' : 'down';
-  brokerRealizedEl.textContent = `${totalRealized >= 0 ? '+' : ''}${totalRealized.toFixed(2)}`;
-  brokerRealizedEl.className = totalRealized >= 0 ? 'up' : 'down';
+  if (hidePnl) {
+    brokerUnrealizedEl.textContent = '••••';
+    brokerUnrealizedEl.className = 'neutral';
+    brokerRealizedEl.textContent = '••••';
+    brokerRealizedEl.className = 'neutral';
+  } else {
+    brokerUnrealizedEl.textContent = `${totalUnrealized >= 0 ? '+' : ''}${totalUnrealized.toFixed(2)}`;
+    brokerUnrealizedEl.className = totalUnrealized >= 0 ? 'up' : 'down';
+    brokerRealizedEl.textContent = `${totalRealized >= 0 ? '+' : ''}${totalRealized.toFixed(2)}`;
+    brokerRealizedEl.className = totalRealized >= 0 ? 'up' : 'down';
+  }
 }
 
 function isOpenOrderStatus(status = '') {
@@ -5092,11 +5121,7 @@ if (kotakLogoutBtn) {
 const tradeBrokerWrap = document.getElementById('trade-broker-wrap');
 const tradeBrokerBtn = document.getElementById('trade-broker-btn');
 const tradeBrokerLogo = document.getElementById('trade-broker-logo');
-const tradeBrokerCaret = document.getElementById('trade-broker-caret');
-const tradeBrokerMenu = document.getElementById('trade-broker-menu');
-const tradeMenuSettings = document.getElementById('trade-menu-settings');
-const tradeMenuSwitch = document.getElementById('trade-menu-switch');
-const tradeMenuLogout = document.getElementById('trade-menu-logout');
+const tradeBrokerLabel = document.getElementById('trade-broker-label');
 const tradeBrokerModal = document.getElementById('trade-broker-modal');
 const tradeBrokerClose = document.getElementById('trade-broker-close');
 const hubKotakBtn = document.getElementById('hub-kotak-btn');
@@ -5107,93 +5132,21 @@ const BROKER_LOGOS = {
   fyers: 'https://static.tradingview.com/static/bundles/fyers.3815636937428eb291a0.svg',
 };
 
-function getActiveBrokerKind() {
-  const hasKotak = Boolean(kotakState.envConfigured || (kotakState.token && kotakState.sid) || kotakState.stopStream);
-  const hasFyers = Boolean(state.envConfigured || state.auth || state.stopFeed);
-  if (state.feedSource === 'kotak' && hasKotak) return 'kotak';
-  if (hasKotak) return 'kotak';
-  if (hasFyers) return 'fyers';
-  return null;
-}
-
 function updateTradePillUI() {
-  if (!tradeBrokerWrap || !tradeBrokerLogo || !tradeBrokerCaret) return;
-  const active = getActiveBrokerKind();
-  if (active) {
-    tradeBrokerWrap.classList.add('connected');
-    tradeBrokerLogo.src = BROKER_LOGOS[active];
-    tradeBrokerLogo.alt = active === 'kotak' ? 'Kotak Neo' : 'Fyers';
-    tradeBrokerLogo.classList.remove('hidden');
-    tradeBrokerCaret.classList.remove('hidden');
-  } else {
-    tradeBrokerWrap.classList.remove('connected', 'open');
-    tradeBrokerLogo.classList.add('hidden');
-    tradeBrokerCaret.classList.add('hidden');
-    tradeBrokerMenu?.classList.add('hidden');
+  if (!tradeBrokerWrap || !tradeBrokerLogo) return;
+  const active = state.feedSource === 'fyers' ? 'fyers' : 'kotak';
+  tradeBrokerWrap.classList.add('connected');
+  tradeBrokerLogo.src = BROKER_LOGOS[active];
+  tradeBrokerLogo.alt = active === 'kotak' ? 'Kotak Neo' : 'FYERS';
+  tradeBrokerLogo.classList.remove('hidden');
+  if (tradeBrokerLabel) {
+    tradeBrokerLabel.textContent = active === 'kotak' ? 'Kotak Neo' : 'FYERS';
   }
 }
 
 if (tradeBrokerBtn && tradeBrokerModal) {
   tradeBrokerBtn.addEventListener('click', () => {
-    const active = getActiveBrokerKind();
-    if (active) {
-      toggleBrokerPanel();
-      return;
-    }
     tradeBrokerModal.classList.remove('hidden');
-  });
-
-  tradeBrokerCaret?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    if (!tradeBrokerMenu || !tradeBrokerWrap) return;
-    const isHidden = tradeBrokerMenu.classList.toggle('hidden');
-    tradeBrokerWrap.classList.toggle('open', !isHidden);
-    if (!isHidden) {
-      const rect = tradeBrokerWrap.getBoundingClientRect();
-      tradeBrokerMenu.style.top = `${rect.bottom + 8}px`;
-      tradeBrokerMenu.style.left = `${Math.max(8, rect.right - 228)}px`;
-    }
-  });
-
-  document.addEventListener('click', (e) => {
-    if (tradeBrokerWrap && !tradeBrokerWrap.contains(e.target)) {
-      tradeBrokerMenu?.classList.add('hidden');
-      tradeBrokerWrap.classList.remove('open');
-    }
-  });
-
-  tradeMenuSettings?.addEventListener('click', () => {
-    tradeBrokerMenu?.classList.add('hidden');
-    tradeBrokerWrap?.classList.remove('open');
-    const active = getActiveBrokerKind();
-    if (active === 'kotak') kotakModal.classList.remove('hidden');
-    else fyersModal.classList.remove('hidden');
-  });
-
-  tradeMenuSwitch?.addEventListener('click', () => {
-    tradeBrokerMenu?.classList.add('hidden');
-    tradeBrokerWrap?.classList.remove('open');
-    tradeBrokerModal.classList.remove('hidden');
-  });
-
-  tradeMenuLogout?.addEventListener('click', () => {
-    tradeBrokerMenu?.classList.add('hidden');
-    tradeBrokerWrap?.classList.remove('open');
-    const active = getActiveBrokerKind();
-    if (active === 'kotak') {
-      kotakState.stopStream?.();
-      kotakState.stopStream = null;
-      kotakState.token = '';
-      kotakState.sid = '';
-      kotakState.envConfigured = false;
-      setKotakOrderStatus('disconnected', 'Disconnected');
-    } else if (active === 'fyers') {
-      stopFyersConnection();
-      state.auth = '';
-      state.envConfigured = false;
-      setFyersStatus('disconnected', 'Disconnected');
-    }
-    updateTradePillUI();
   });
 
   tradeBrokerClose?.addEventListener('click', () => {
@@ -5211,19 +5164,17 @@ if (tradeBrokerBtn && tradeBrokerModal) {
         const cleanBase = String(sess.baseUrl || 'https://cis.kotaksecurities.com')
           .trim()
           .replace(/\/+$/, '');
-        kotakState.token = sess.tradeToken;
-        kotakState.sid = sess.sid;
-        kotakState.baseUrl = cleanBase;
+        kotakState.chartToken = sess.tradeToken;
+        kotakState.chartSid = sess.sid;
+        kotakState.chartBaseUrl = cleanBase;
         kotakState.feedUrl = sess.feedUrl || '';
-        kotakBaseUrlEl.value = cleanBase;
         state.feedSource = 'kotak';
         localStorage.setItem('tv_feed_source', 'kotak');
-        connectKotakOrders({ token: sess.tradeToken, sid: sess.sid, baseUrl: cleanBase });
         updateTradePillUI();
         switchChartSymbol(state.symbol);
         showToast({
-          title: 'Kotak Neo Connected',
-          message: `Session active (${sess.user || 'Kotak'})`,
+          title: 'Kotak Neo Chart Connected',
+          message: `Chart feed active (${sess.user || 'Kotak'})`,
           type: 'success',
           duration: 3000,
         });
