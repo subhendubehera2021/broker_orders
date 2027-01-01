@@ -858,6 +858,22 @@ function stopFyersConnection() {
   }
 }
 
+function fitTodayCandles() {
+  if (!state.bars || state.bars.length === 0) {
+    chart.timeScale().fitContent();
+    return;
+  }
+  const toIstDay = (unixSec) => new Date((unixSec + 19800) * 1000).toISOString().slice(0, 10);
+  const lastBar = state.bars[state.bars.length - 1];
+  const targetDay = toIstDay(lastBar.time);
+  const firstToday = state.bars.find((b) => toIstDay(b.time) === targetDay);
+  if (firstToday && lastBar.time > firstToday.time) {
+    chart.timeScale().setVisibleRange({ from: firstToday.time, to: lastBar.time });
+  } else {
+    chart.timeScale().fitContent();
+  }
+}
+
 function startFyersConnection({ auth = '', symbol }) {
   stopFyersConnection();
   state.symbol = symbol;
@@ -873,7 +889,7 @@ function startFyersConnection({ auth = '', symbol }) {
       state.bars = bars;
       syncSeriesData();
       syncChartTradeOverlays();
-      chart.timeScale().fitContent();
+      fitTodayCandles();
     },
     onTick: (tick) => {
       if (!state.isLive) return;
