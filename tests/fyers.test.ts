@@ -209,6 +209,11 @@ describe("Fyers login routes", () => {
     assert.match(page.body, /Fyers · TV Historical Data/);
     assert.match(page.body, /\/api\/fyers\/tv-historical\/auth\/session/);
 
+    assert.deepEqual(
+      (await app.inject("/api/fyers/tv-historical/auth/session")).json(),
+      { authenticated: false, appId: "test-app-id" },
+    );
+
     const login = await app.inject("/api/fyers/tv-historical/auth/login");
     const state = new URL(login.json().loginUrl).searchParams.get("state");
     const stateCookie = String(login.headers["set-cookie"]).split(";")[0];

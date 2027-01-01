@@ -169,7 +169,10 @@ export function registerFyersRoutes(
       if (!session || session.expiresAt <= Date.now()) {
         if (sessionId) sessions.delete(sessionId);
         clearCookie(reply, sessionCookie, cookiePath);
-        return { authenticated: false };
+        return {
+          authenticated: false,
+          ...(includeAppIdInSession && config ? { appId: config.appId } : {}),
+        };
       }
       return {
         authenticated: true,
