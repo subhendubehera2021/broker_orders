@@ -16,7 +16,7 @@ async function parseKotakJson(res) {
     throw new Error(`Kotak API returned non-JSON (${res.status}): ${text.slice(0, 120)}`);
   }
   if (!res.ok) {
-    throw new Error(json?.emsg || json?.message || `Kotak HTTP ${res.status}`);
+    throw new Error(json?.error || json?.emsg || json?.message || `Kotak HTTP ${res.status}`);
   }
   return json;
 }
@@ -40,10 +40,11 @@ export async function fetchKotakOrders(creds) {
 }
 
 export async function cancelKotakOrder({ orderNumber, amo = 'NO', tradingSymbol = '' }) {
-  const res = await fetch('/brinto-api/api/bharati/kotak-neo/orders/cancel', {
+  const res = await fetch('https://trade.brinto.in/api/bharati/kotak-neo/orders/cancel', {
     method: 'POST',
     headers: {
       accept: 'application/json',
+      'x-api-key': 'SKB9178',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -164,10 +165,11 @@ export async function placeBrintoKotakOrder({
     payload.amo = 'YES';
   }
 
-  const res = await fetch('/brinto-api/api/bharati/kotak-neo/options/nifty/order', {
+  const res = await fetch('https://trade.brinto.in/api/bharati/kotak-neo/options/nifty/order', {
     method: 'POST',
     headers: {
       accept: 'application/json',
+      'x-api-key': 'SKB9178',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),
@@ -217,10 +219,11 @@ export async function modifyBrintoKotakOrder({
     payload.amo = 'YES';
   }
 
-  const res = await fetch('/brinto-api/api/bharati/kotak-neo/orders/modify', {
+  const res = await fetch('https://trade.brinto.in/api/bharati/kotak-neo/orders/modify', {
     method: 'POST',
     headers: {
       accept: 'application/json',
+      'x-api-key': 'SKB9178',
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(payload),
