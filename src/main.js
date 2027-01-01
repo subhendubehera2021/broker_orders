@@ -140,6 +140,7 @@ const tfPopover = document.getElementById('tf-popover');
 const tfSearchInput = document.getElementById('tf-search-input');
 const tfSectionsEl = document.getElementById('tf-sections');
 const indicatorsBtn = document.getElementById('indicators-btn');
+const quickOptionsBtn = document.getElementById('quick-options-btn');
 const indicatorsModal = document.getElementById('indicators-modal');
 const indicatorsCloseBtn = document.getElementById('indicators-close-btn');
 const indSearchInput = document.getElementById('ind-search-input');
@@ -2751,6 +2752,38 @@ chart.subscribeCrosshairMove((param) => {
 let searchCategory = 'All';
 let searchDebounceTimer = null;
 let activeOptionUnderlying = null;
+
+function resolveOptionChainTarget(symbolStr) {
+  const sym = String(symbolStr || '').toUpperCase();
+  if (sym.includes('BANKNIFTY') || sym.includes('NIFTYBANK')) {
+    return { shortName: 'BANKNIFTY', symbol: 'NSE:NIFTYBANK-INDEX' };
+  }
+  if (sym.includes('FINNIFTY')) {
+    return { shortName: 'FINNIFTY', symbol: 'NSE:FINNIFTY-INDEX' };
+  }
+  if (sym.includes('MIDCPNIFTY')) {
+    return { shortName: 'MIDCPNIFTY', symbol: 'NSE:MIDCPNIFTY-INDEX' };
+  }
+  if (sym.includes('SENSEX')) {
+    return { shortName: 'SENSEX', symbol: 'BSE:SENSEX-INDEX' };
+  }
+  if (sym.includes('BANKEX')) {
+    return { shortName: 'BANKEX', symbol: 'BSE:BANKEX-INDEX' };
+  }
+  if (sym.includes('NIFTY') || sym.endsWith('CE') || sym.endsWith('PE')) {
+    return { shortName: 'NIFTY', symbol: 'NSE:NIFTY50-INDEX' };
+  }
+  const rawName = (sym.includes(':') ? sym.split(':')[1] : sym).replace(/-EQ$|-INDEX$|FUT$/i, '');
+  return { shortName: rawName || sym, symbol: symbolStr };
+}
+
+if (quickOptionsBtn) {
+  quickOptionsBtn.addEventListener('click', () => {
+    const target = resolveOptionChainTarget(state.symbol);
+    symbolSearchModal.classList.remove('hidden');
+    void loadOptionsChain(target);
+  });
+}
 
 function showSearchListView() {
   optionsChainView.classList.add('hidden');
