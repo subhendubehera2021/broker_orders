@@ -3539,6 +3539,7 @@ function renderKotakOrders() {
             amo: isAmo,
             tradingSymbol: sym,
           });
+          removeLocalBracketsForOrder(orderId, sym);
           appendKotakActivity(`Cancelled order ${orderId}`);
           void refreshKotakData();
         } catch (err) {
@@ -3592,6 +3593,17 @@ function findLocalBracketForOrder(orderId, sym) {
   return kotakState.localBrackets.find(
     (b) => (orderId && b.parentId === orderId) || (!orderId && b.tradingSymbol === sym),
   );
+}
+
+function removeLocalBracketsForOrder(orderId, sym) {
+  const before = kotakState.localBrackets.length;
+  kotakState.localBrackets = kotakState.localBrackets.filter(
+    (b) => !((orderId && b.parentId === orderId) || (!orderId && sym && b.tradingSymbol === sym)),
+  );
+  if (kotakState.localBrackets.length !== before) {
+    saveLocalBrackets();
+    syncChartTradeOverlays();
+  }
 }
 
 function upsertLocalBracket({ item, kind, price }) {
@@ -3926,6 +3938,7 @@ function syncChartTradeOverlays() {
           amo: isAmo,
           tradingSymbol: sym,
         });
+        removeLocalBracketsForOrder(orderId, sym);
         appendKotakActivity(`Cancelled order ${orderId}`);
         showToast({
           title: 'Order cancelled on',
@@ -4147,6 +4160,50 @@ function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotak
 }
 
 const centerColumn = document.querySelector('.center-column');
+const brokerResizer = document.getElementById('broker-resizer');
+
+const savedBrokerH = Number(localStorage.getItem('tv_broker_panel_height'));
+if (Number.isFinite(savedBrokerH) && savedBrokerH >= 110) {
+  brokerBody.style.height = `${savedBrokerH}px`;
+}
+
+if (brokerResizer) {
+  brokerResizer.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || centerColumn.classList.contains('broker-maximized')) return;
+    e.preventDefault();
+    if (brokerBody.classList.contains('hidden')) {
+      toggleBrokerPanel(true);
+    }
+    const startY = e.clientY;
+    const startH = brokerBody.getBoundingClientRect().height || 235;
+    const maxH = Math.max(260, Math.floor(centerColumn.getBoundingClientRect().height * 0.78));
+    let lastH = startH;
+
+    brokerResizer.classList.add('dragging');
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+
+    const onMove = (ev) => {
+      const nextH = Math.min(maxH, Math.max(110, startH + (startY - ev.clientY)));
+      lastH = Math.round(nextH);
+      brokerBody.style.height = `${lastH}px`;
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      brokerResizer.classList.remove('dragging');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      localStorage.setItem('tv_broker_panel_height', String(lastH));
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  });
+}
 
 function toggleBrokerPanel(forceOpen = null) {
   const shouldOpen = forceOpen !== null ? forceOpen : brokerBody.classList.contains('hidden');
