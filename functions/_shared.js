@@ -99,34 +99,56 @@ export async function loadFyersSymbols() {
   return all;
 }
 
+const FORWARDED_REQ_HEADERS = [
+  'accept',
+  'content-type',
+  'authorization',
+  'auth',
+  'sid',
+  'neo-fin-key',
+];
+
 export async function proxyRequest(request, targetUrl, extraHeaders = {}) {
-  const headers = new Headers(request.headers);
-  headers.delete('host');
-  headers.delete('cf-connecting-ip');
-  headers.delete('cf-ipcountry');
-  headers.delete('cf-ray');
-  headers.delete('cf-visitor');
-  for (const [k, v] of Object.entries(extraHeaders)) {
-    if (v !== undefined && v !== null && v !== '') {
-      headers.set(k, v);
+  try {
+    const headers = new Headers();
+    for (const name of FORWARDED_REQ_HEADERS) {
+      const val = request.headers.get(name);
+      if (val) headers.set(name, val);
     }
-  }
+    for (const [k, v] of Object.entries(extraHeaders)) {
+      if (v !== undefined && v !== null && v !== '') {
+        headers.set(k, v);
+      }
+    }
 
-  const init = {
-    method: request.method,
-    headers,
-    redirect: 'follow',
-  };
-  if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = await request.arrayBuffer();
-  }
+    const init = {
+      method: request.method,
+      headers,
+      redirect: 'follow',
+    };
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      init.body = await request.arrayBuffer();
+    }
 
-  const upstream = await fetch(targetUrl, init);
-  const resHeaders = new Headers(upstream.headers);
-  resHeaders.set('Cache-Control', 'no-store');
-  return new Response(upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers: resHeaders,
-  });
+    const upstream = await fetch(targetUrl, init);
+    const body = await upstream.arrayBuffer();
+    const resHeaders = new Headers();
+    const contentType = upstream.headers.get('content-type');
+    if (contentType) resHeaders.set('Content-Type', contentType);
+    resHeaders.set('Cache-Control', 'no-store');
+
+    return new Response(body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: resHeaders,
+    });
+  } catch (err) {
+    return jsonResponse(
+      {
+        error: err?.message || 'Upstream proxy request failed',
+        targetUrl,
+      },
+      502,
+    );
+  }
 }
