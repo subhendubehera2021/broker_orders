@@ -3839,20 +3839,13 @@ async function processFilledBracket(bracket) {
   const oppSide = bracket.isBuy ? 'S' : 'B';
   const qtyStr = String(bracket.qty);
 
-  // If BOTH TP and SL are set, keep both in local OCO monitoring (trigger MKT when hit)
-  if (hasTp && hasSl) {
-    appendKotakActivity(
-      `Local OCO active for ${bracket.tradingSymbol}: TP ${bracket.tpPrice.toFixed(2)} / SL ${bracket.slPrice.toFixed(2)}`,
-    );
-    return;
-  }
-
-  // Only SL set -> place SL-M order via API once parent order filled
-  if (hasSl && !hasTp) {
-    bracket.executed = true;
+  // If SL is set (with or without TP), always place SL-M via placeBrintoKotakOrder()
+  if (hasSl && !bracket.slPlaced) {
+    bracket.slPlaced = true;
+    if (!hasTp) bracket.executed = true;
     saveLocalBrackets();
     try {
-      await placeBrintoKotakOrder({
+      const res = await placeBrintoKotakOrder({
         tradingSymbol: bracket.tradingSymbol,
         transactionType: oppSide,
         quantity: qtyStr,
@@ -3862,7 +3855,11 @@ async function processFilledBracket(bracket) {
         triggerPrice: String(bracket.slPrice.toFixed(2)),
         validity: 'DAY',
       });
-      appendKotakActivity(`SL-M placed @ ${bracket.slPrice.toFixed(2)} for ${bracket.tradingSymbol}`);
+      bracket.slOrderNumber = String(res?.nOrdNo || res?.result || '');
+      saveLocalBrackets();
+      appendKotakActivity(
+        `SL-M placed @ ${bracket.slPrice.toFixed(2)} for ${bracket.tradingSymbol}${hasTp ? ` (Local TP @ ${bracket.tpPrice.toFixed(2)})` : ''}`,
+      );
       showToast({
         title: 'SL-M order placed on',
         symbol: state.symbol,
@@ -3873,6 +3870,7 @@ async function processFilledBracket(bracket) {
       });
       void refreshKotakData();
     } catch (err) {
+      bracket.slPlaced = false;
       bracket.executed = false;
       saveLocalBrackets();
       appendKotakActivity(`SL-M failed: ${err.message}`);
@@ -3924,42 +3922,72 @@ function evaluateLocalBracketsOnTick(ltp) {
 
     const hasTp = Number.isFinite(bracket.tpPrice) && bracket.tpPrice > 0;
     const hasSl = Number.isFinite(bracket.slPrice) && bracket.slPrice > 0;
-    if (!hasTp || !hasSl) continue; // Single-leg brackets are already placed via API
+    if (!hasTp || !hasSl) continue; // Single-leg brackets are handled on broker
 
     const hitTp = bracket.isBuy ? ltp >= bracket.tpPrice : ltp <= bracket.tpPrice;
-    const hitSl = bracket.isBuy ? ltp <= bracket.slPrice : ltp >= bracket.slPrice;
-    if (!hitTp && !hitSl) continue;
+    if (!hitTp) continue;
 
     bracket.executed = true;
     saveLocalBrackets();
     const oppSide = bracket.isBuy ? 'S' : 'B';
-    const reason = hitSl ? 'SL' : 'TP';
 
-    void placeBrintoKotakOrder({
-      tradingSymbol: bracket.tradingSymbol,
-      transactionType: oppSide,
-      quantity: String(bracket.qty),
-      product: 'NRML',
-      orderType: 'MKT',
-      price: '0',
-      triggerPrice: '0',
-      validity: 'DAY',
-    })
+    const openSlOrder = kotakState.orders.find((ord) => {
+      const id = String(ord.nOrdNo || ord.ordNo || '');
+      const status = String(ord.ordSt || ord.stat || '').toLowerCase();
+      if (!isOpenOrderStatus(status)) return false;
+      if (bracket.slOrderNumber && id === bracket.slOrderNumber) return true;
+      return (
+        String(ord.trdSym || ord.sym || '').toUpperCase() === bracket.tradingSymbol.toUpperCase() &&
+        ord.trnsTp === oppSide &&
+        String(ord.prcTp || '').toUpperCase().startsWith('SL')
+      );
+    });
+
+    const exitPromise = openSlOrder
+      ? modifyBrintoKotakOrder({
+          orderNumber: String(openSlOrder.nOrdNo || openSlOrder.ordNo),
+          exchangeSegment: openSlOrder.exSeg || 'nse_fo',
+          tradingSymbol: openSlOrder.trdSym || bracket.tradingSymbol,
+          transactionType: oppSide,
+          quantity: String(openSlOrder.qty ?? bracket.qty),
+          product: openSlOrder.prod || 'NRML',
+          orderType: 'MKT',
+          price: '0',
+          validity: openSlOrder.vldt || 'DAY',
+          instrumentToken: openSlOrder.tok || '',
+          filledQuantity: String(openSlOrder.fldQty ?? 0),
+          disclosedQuantity: String(openSlOrder.dscQty ?? 0),
+          marketProtection: '0',
+          dateDays: 'NA',
+          triggerPrice: '0',
+        })
+      : placeBrintoKotakOrder({
+          tradingSymbol: bracket.tradingSymbol,
+          transactionType: oppSide,
+          quantity: String(bracket.qty),
+          product: 'NRML',
+          orderType: 'MKT',
+          price: '0',
+          triggerPrice: '0',
+          validity: 'DAY',
+        });
+
+    void exitPromise
       .then(() => {
-        appendKotakActivity(`Local OCO ${reason} triggered MKT exit @ ${ltp.toFixed(2)}`);
+        appendKotakActivity(`Local TP hit @ ${ltp.toFixed(2)} → ${openSlOrder ? 'Modified SL-M to MKT' : 'Placed MKT exit'}`);
         showToast({
-          title: `${reason} Triggered (Market)`,
+          title: 'Take Profit Hit (Market)',
           symbol: state.symbol,
           side: oppSide === 'B' ? 'buy' : 'sell',
           sideLabel: `${oppSide === 'B' ? 'Buy' : 'Sell'} ${bracket.qty}`,
           priceText: `at ${ltp.toFixed(2)}`,
-          type: hitTp ? 'success' : 'error',
+          type: 'success',
         });
         void refreshKotakData();
       })
       .catch((err) => {
-        appendKotakActivity(`OCO MKT exit failed: ${err.message}`);
-        showToast({ title: 'OCO Exit Failed', message: err.message, type: 'error', duration: 5000 });
+        appendKotakActivity(`TP Market exit failed: ${err.message}`);
+        showToast({ title: 'TP Exit Failed', message: err.message, type: 'error', duration: 5000 });
       });
   }
 }
