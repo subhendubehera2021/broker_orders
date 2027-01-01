@@ -2734,12 +2734,15 @@ function renderIndicatorsList() {
   }
 }
 
-indicatorsBtn.addEventListener('click', () => {
+const openIndicatorsModal = () => {
   indicatorsModal.classList.remove('hidden');
   indSearchInput.focus();
   indSearchInput.select();
   renderIndicatorsList();
-});
+};
+
+indicatorsBtn.addEventListener('click', openIndicatorsModal);
+document.getElementById('indicators-fav-btn')?.addEventListener('click', openIndicatorsModal);
 
 indicatorsCloseBtn.addEventListener('click', () => {
   indicatorsModal.classList.add('hidden');

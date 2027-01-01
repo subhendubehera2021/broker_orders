@@ -1678,6 +1678,64 @@ html[data-theme='light'] .tf-chevron-btn.active {
   color: #131722;
 }
 
+.tv-indicators-wrap {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  gap: 1px;
+}
+
+.tv-indicators-btn {
+  height: 30px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 400;
+  color: #b8b8b8;
+  border-radius: 6px;
+}
+
+.tv-indicators-btn svg {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.tv-indicators-btn:hover {
+  background: #262626;
+  color: #e0e3eb;
+}
+
+.tv-indicators-arrow {
+  height: 30px;
+  min-width: 22px;
+  padding: 0 6px;
+  justify-content: center;
+  border-radius: 6px;
+  color: #b8b8b8;
+}
+
+.tv-indicators-arrow svg {
+  width: 10px;
+  height: 6px;
+}
+
+.tv-indicators-arrow:hover {
+  background: #262626;
+  color: #e0e3eb;
+}
+
+html[data-theme='light'] .tv-indicators-btn,
+html[data-theme='light'] .tv-indicators-arrow {
+  color: #434651;
+}
+
+html[data-theme='light'] .tv-indicators-btn:hover,
+html[data-theme='light'] .tv-indicators-arrow:hover {
+  background: #eef2f9;
+  color: #131722;
+}
+
 .tf-popover {
   position: absolute;
   top: calc(100% + 6px);
