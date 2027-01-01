@@ -70,6 +70,24 @@ describe("FyersClient", () => {
     });
   });
 
+  it("uses APP_ID instead of appIdHash for PFyers token exchange", async () => {
+    let capturedInit: RequestInit | undefined;
+    const client = new FyersClient(
+      { ...config.fyers!, tokenRequestAppId: true },
+      async (_input, init) => {
+        capturedInit = init;
+        return Response.json({ s: "ok", access_token: "pfyers-access-token" });
+      },
+    );
+
+    assert.equal(await client.generateAccessToken("authorization-code"), "pfyers-access-token");
+    assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
+      grant_type: "authorization_code",
+      appId: "test-app-id",
+      code: "authorization-code",
+    });
+  });
+
   it("rejects unsuccessful or malformed token responses", async () => {
     const rejected = new FyersClient(config.fyers!, async () =>
       Response.json({ s: "error", message: "Invalid code" }, { status: 401 }),
@@ -223,6 +241,49 @@ describe("Fyers login routes", () => {
         headers: { cookie: sessionCookie!.split(";")[0] },
       })).json(),
       { authenticated: false },
+    );
+  });
+
+  it("provides an isolated PFyers browser token session", async () => {
+    const app = buildApp({
+      config: { ...config, pfyers: config.fyers },
+      pfyersClient: {
+        createLoginUrl: (state) => new URL(`https://pfyers.example/login?state=${state}`),
+        generateAccessToken: async (code) => `pfyers-${code}`,
+      },
+    });
+    apps.push(app);
+
+    const page = await app.inject("/pfyers");
+    assert.equal(page.statusCode, 200);
+    assert.match(page.body, /PFyers login/);
+    assert.match(page.body, /\/api\/pfyers\/auth\/session/);
+
+    const login = await app.inject("/api/pfyers/auth/login");
+    const state = new URL(login.json().loginUrl).searchParams.get("state");
+    const stateCookie = String(login.headers["set-cookie"]).split(";")[0];
+    assert.ok(state);
+    assert.match(stateCookie, /^pfyers_oauth_state=/);
+
+    const callback = await app.inject({
+      url: `/api/pfyers/auth/callback?auth_code=sample-code&state=${state}`,
+      headers: { cookie: stateCookie },
+    });
+    assert.equal(callback.headers.location, "/pfyers?login=success");
+    const cookies = Array.isArray(callback.headers["set-cookie"])
+      ? callback.headers["set-cookie"]
+      : [String(callback.headers["set-cookie"])];
+    const sessionCookie = cookies.find((cookie) => cookie.startsWith("pfyers_ui_session="));
+    assert.ok(sessionCookie);
+
+    assert.deepEqual(
+      (
+        await app.inject({
+          url: "/api/pfyers/auth/session",
+          headers: { cookie: sessionCookie!.split(";")[0] },
+        })
+      ).json(),
+      { authenticated: true, accessToken: "pfyers-sample-code" },
     );
   });
 });

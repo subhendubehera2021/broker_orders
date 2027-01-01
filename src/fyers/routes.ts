@@ -46,6 +46,7 @@ export function registerFyersRoutes(
   const sessions = new Map<string, { accessToken: string; expiresAt: number }>();
   const stateCookie = `${cookiePrefix}_oauth_state`;
   const sessionCookie = `${cookiePrefix}_ui_session`;
+  const cookiePath = `${routeBase.replace(/\/auth$/, "")}/`;
 
   api.get(
     `${routeBase}/login`,
@@ -75,7 +76,7 @@ export function registerFyersRoutes(
         if (expiresAt <= now) loginStates.delete(value);
       }
       loginStates.set(state, now + STATE_TTL_MS);
-      reply.header("Set-Cookie", cookieHeader(stateCookie, state, STATE_TTL_MS));
+      reply.header("Set-Cookie", cookieHeader(stateCookie, state, STATE_TTL_MS, cookiePath));
       return { loginUrl: client.createLoginUrl(state).toString() };
     },
   );
@@ -111,12 +112,12 @@ export function registerFyersRoutes(
         stateExpiry <= Date.now()
       ) {
         if (state) loginStates.delete(state);
-        clearCookie(reply, stateCookie);
+        clearCookie(reply, stateCookie, cookiePath);
         return reply.redirect(`${pagePath}?login=failed`);
       }
 
       loginStates.delete(state);
-      clearCookie(reply, stateCookie);
+      clearCookie(reply, stateCookie, cookiePath);
       try {
         const accessToken = await client.generateAccessToken(request.query.auth_code);
         const sessionId = randomUUID();
@@ -124,8 +125,8 @@ export function registerFyersRoutes(
         reply.header(
           "Set-Cookie",
           [
-            expiredCookie(stateCookie),
-            cookieHeader(sessionCookie, sessionId, SESSION_TTL_MS),
+            expiredCookie(stateCookie, cookiePath),
+            cookieHeader(sessionCookie, sessionId, SESSION_TTL_MS, cookiePath),
           ],
         );
         return reply.redirect(`${pagePath}?login=success`);
@@ -164,7 +165,7 @@ export function registerFyersRoutes(
       const session = sessionId ? sessions.get(sessionId) : undefined;
       if (!session || session.expiresAt <= Date.now()) {
         if (sessionId) sessions.delete(sessionId);
-        clearCookie(reply, sessionCookie);
+        clearCookie(reply, sessionCookie, cookiePath);
         return { authenticated: false };
       }
       return { authenticated: true, accessToken: session.accessToken };
@@ -190,7 +191,7 @@ export function registerFyersRoutes(
       reply.header("Cache-Control", "no-store");
       const sessionId = getCookie(request, sessionCookie);
       if (sessionId) sessions.delete(sessionId);
-      clearCookie(reply, sessionCookie);
+      clearCookie(reply, sessionCookie, cookiePath);
       return { authenticated: false };
     },
   );
@@ -210,17 +211,19 @@ function cookieHeader(
   name: string,
   value: string,
   maxAgeMs: number,
+  path: string,
 ): string {
-  return `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=/api/fyers/; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
+  return `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
 }
 
-function expiredCookie(name: string): string {
-  return `${name}=; HttpOnly; Secure; SameSite=Lax; Path=/api/fyers/; Max-Age=0`;
+function expiredCookie(name: string, path: string): string {
+  return `${name}=; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=0`;
 }
 
 function clearCookie(
   reply: { header(name: string, value: string | string[]): unknown },
   name: string,
+  path: string,
 ): void {
-  reply.header("Set-Cookie", expiredCookie(name));
+  reply.header("Set-Cookie", expiredCookie(name, path));
 }

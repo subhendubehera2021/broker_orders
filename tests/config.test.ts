@@ -354,6 +354,37 @@ describe("loadConfig", () => {
     );
   });
 
+  it("loads PFyers credentials and validates its redirect URI", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      PFYERS_APP_ID: "pfyers-app-id",
+      PFYERS_SECRET_KEY: "pfyers-secret",
+      PFYERS_REDIRECT_URI: "https://trade.brinto.in/api/pfyers/auth/callback",
+    });
+
+    assert.deepEqual(config.pfyers, {
+      appId: "pfyers-app-id",
+      secretKey: "pfyers-secret",
+      redirectUri: "https://trade.brinto.in/api/pfyers/auth/callback",
+      requestTimeoutMs: 10000,
+    });
+    assert.equal(loadConfig(validEnvironment).pfyers, undefined);
+    assert.throws(
+      () => loadConfig({ ...validEnvironment, PFYERS_APP_ID: "pfyers-app-id" }),
+      /PFYERS_APP_ID, PFYERS_SECRET_KEY, and PFYERS_REDIRECT_URI must be configured together/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          PFYERS_APP_ID: "pfyers-app-id",
+          PFYERS_SECRET_KEY: "pfyers-secret",
+          PFYERS_REDIRECT_URI: "http://trade.brinto.in/callback",
+        }),
+      /PFYERS_REDIRECT_URI must be a valid HTTPS URL/,
+    );
+  });
+
   it("allows startup without optional order-book settings", () => {
     const {
       KOTAK_NEO_ORDER_BOOK_PATH: _orderBookPath,

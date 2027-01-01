@@ -60,6 +60,7 @@ export const openapiOptions: SwaggerOptions = {
         name: "Fyers TV Historical Data",
         description: "Isolated Fyers OAuth session for TV Historical Data",
       },
+      { name: "PFyers", description: "Isolated PFyers OAuth authentication and session" },
       { name: "Paytm Money Orders", description: "Paytm Money regular order placement" },
       {
         name: "Delta Exchange Demo Orders",

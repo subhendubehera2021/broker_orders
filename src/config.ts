@@ -59,6 +59,12 @@ export interface AppConfig {
     redirectUri: string;
     requestTimeoutMs: number;
   };
+  pfyers?: {
+    appId: string;
+    secretKey: string;
+    redirectUri: string;
+    requestTimeoutMs: number;
+  };
   sahi?: {
     keyId: string;
     secret: string;
@@ -242,6 +248,33 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       );
     }
   }
+  const pfyersAppId = env.PFYERS_APP_ID?.trim() || undefined;
+  const pfyersSecretKey = env.PFYERS_SECRET_KEY?.trim() || undefined;
+  const pfyersRedirectUri = env.PFYERS_REDIRECT_URI?.trim() || undefined;
+  const pfyersConfigSupplied = [pfyersAppId, pfyersSecretKey, pfyersRedirectUri].some(Boolean);
+  if (pfyersConfigSupplied && !(pfyersAppId && pfyersSecretKey && pfyersRedirectUri)) {
+    throw new Error(
+      "PFYERS_APP_ID, PFYERS_SECRET_KEY, and PFYERS_REDIRECT_URI must be configured together",
+    );
+  }
+  if (pfyersRedirectUri) {
+    let parsedRedirectUri: URL;
+    try {
+      parsedRedirectUri = new URL(pfyersRedirectUri);
+    } catch {
+      throw new Error("PFYERS_REDIRECT_URI must be a valid HTTPS URL");
+    }
+    if (
+      parsedRedirectUri.protocol !== "https:" ||
+      parsedRedirectUri.username ||
+      parsedRedirectUri.password ||
+      parsedRedirectUri.hash
+    ) {
+      throw new Error(
+        "PFYERS_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
+      );
+    }
+  }
 
   return {
     host: requiredValue(env.HOST, "HOST"),
@@ -324,6 +357,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
             appId: fyersTvHistoricalAppId,
             secretKey: fyersTvHistoricalSecretKey,
             redirectUri: fyersTvHistoricalRedirectUri,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
+    ...(pfyersAppId && pfyersSecretKey && pfyersRedirectUri
+      ? {
+          pfyers: {
+            appId: pfyersAppId,
+            secretKey: pfyersSecretKey,
+            redirectUri: pfyersRedirectUri,
             requestTimeoutMs,
           },
         }

@@ -52,6 +52,7 @@ interface AppOptions {
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
   fyersClient?: FyersRouteClient;
   fyersTvHistoricalClient?: FyersRouteClient;
+  pfyersClient?: FyersRouteClient;
   sahiClient?: SahiRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
@@ -66,6 +67,7 @@ export function buildApp({
   deltaExchangeProdClient,
   fyersClient,
   fyersTvHistoricalClient,
+  pfyersClient,
   sahiClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
@@ -153,6 +155,11 @@ export function buildApp({
   const configuredFyersTvHistoricalClient =
     fyersTvHistoricalClient ??
     (config.fyersTvHistorical ? new FyersClient(config.fyersTvHistorical) : undefined);
+  const configuredPFyersClient =
+    pfyersClient ??
+    (config.pfyers
+      ? new FyersClient({ ...config.pfyers, tokenRequestAppId: true })
+      : undefined);
   const configuredSahiClient =
     sahiClient ?? (config.sahi ? new SahiClient(config.sahi) : undefined);
 
@@ -212,6 +219,22 @@ export function buildApp({
           heading: "Fyers · TV Historical Data",
           description:
             "Connect the separate Fyers account used for TV Historical Data. The app secret remains server-side; this browser session displays its access token.",
+        }),
+      );
+  });
+
+  app.get("/pfyers", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .type("text/html; charset=utf-8")
+      .send(
+        renderFyersPage({
+          apiBasePath: "/api/pfyers/auth",
+          pagePath: "/pfyers",
+          heading: "PFyers login",
+          description:
+            "Connect the separate PFyers account. The app secret remains server-side; this browser session displays its access token.",
         }),
       );
   });
@@ -301,6 +324,14 @@ export function buildApp({
       pagePath: "/fyers/tv-historical",
       cookiePrefix: "fyers_tv_historical",
       swaggerTag: "Fyers TV Historical Data",
+    });
+    registerFyersRoutes(api, {
+      ...(config.pfyers ? { config: config.pfyers } : {}),
+      ...(configuredPFyersClient ? { client: configuredPFyersClient } : {}),
+      routeBase: "/api/pfyers/auth",
+      pagePath: "/pfyers",
+      cookiePrefix: "pfyers",
+      swaggerTag: "PFyers",
     });
     registerSahiRoutes(api, {
       config,

@@ -76,6 +76,15 @@ Its token session is separate from `/fyers` and is in-memory, so it ends on
 logout or service restart. The four login/callback/session/logout endpoints
 are listed in Swagger under **Fyers TV Historical Data**.
 
+For the separate PFyers login/session, set `PFYERS_APP_ID`,
+`PFYERS_SECRET_KEY`, and `PFYERS_REDIRECT_URI`. Register
+`https://trade.brinto.in/api/pfyers/auth/callback` in that Fyers app and set the
+same redirect URI in the environment. Open `/pfyers` to log in. PFyers keeps a
+separate in-memory browser session and its token exchange sends `appId` instead
+of `appIdHash`; the existing Fyers and TV Historical Data exchanges continue
+using `appIdHash`. Its login, callback, session, and logout endpoints are in
+Swagger under **PFyers**.
+
 To enable Sahi, configure `SAHI_KEY_ID` and `SAHI_SECRET` in `.env` from the
 Sahi API dashboard. The service uses Sahi's REST API directly (no SDK). For a
 TOTP key, submit the current six-digit code at login; regular keys omit it.
