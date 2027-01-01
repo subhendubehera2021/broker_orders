@@ -1,4 +1,5 @@
 import Fastify, { LogController, type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import type { AppConfig } from "./config.js";
@@ -71,6 +72,16 @@ export function buildApp({
     bodyLimit: 1024,
     logger: true,
     logController: new LogController({ disableRequestLogging: true }),
+  });
+  app.register(cors, {
+    origin: [
+      /^https:\/\/tv\.brinto\.in$/,
+      /^https?:\/\/localhost(?::\d+)?$/,
+      /^https?:\/\/127\.0\.0\.1(?::\d+)?$/,
+      /^https?:\/\/\[::1\](?::\d+)?$/,
+    ],
+    methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "x-api-key", "Authorization"],
   });
 
   const kotakClient =

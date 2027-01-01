@@ -54,6 +54,45 @@ afterEach(async () => {
 });
 
 describe("app routes", () => {
+  it("allows the Brinto web app and localhost origins to make cross-origin API requests", async () => {
+    const app = buildApp({ config });
+    apps.push(app);
+
+    for (const origin of [
+      "https://tv.brinto.in",
+      "http://localhost:5173",
+      "https://localhost:3000",
+      "http://127.0.0.1:8080",
+      "http://[::1]:3000",
+    ]) {
+      const response = await app.inject({
+        method: "OPTIONS",
+        url: "/api/kotak-neo/auth/login",
+        headers: {
+          origin,
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type,x-api-key",
+        },
+      });
+
+      assert.equal(response.statusCode, 204, origin);
+      assert.equal(response.headers["access-control-allow-origin"], origin);
+      assert.match(String(response.headers["access-control-allow-methods"]), /POST/);
+      assert.match(String(response.headers["access-control-allow-headers"]), /content-type/i);
+      assert.match(String(response.headers["access-control-allow-headers"]), /x-api-key/i);
+    }
+
+    const untrustedOriginResponse = await app.inject({
+      method: "OPTIONS",
+      url: "/api/kotak-neo/auth/login",
+      headers: {
+        origin: "https://untrusted.example",
+        "access-control-request-method": "POST",
+      },
+    });
+    assert.equal(untrustedOriginResponse.headers["access-control-allow-origin"], undefined);
+  });
+
   it("serves the login page without caching it", async () => {
     const app = buildApp({ config });
     apps.push(app);

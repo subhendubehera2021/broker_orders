@@ -49,6 +49,10 @@ for interactive Swagger UI. The generated OpenAPI document is available at
 `src/openapi.ts`; route schemas remain alongside their handlers and are combined
 into the generated document.
 
+Cross-origin browser API requests are allowed from `https://tv.brinto.in` and
+HTTP(S) loopback origins (`localhost`, `127.0.0.1`, and `::1`) on any port,
+including preflight requests for the `x-api-key` header.
+
 The Kotak Neo login screen is available at [http://127.0.0.1:3000/](http://127.0.0.1:3000/).
 It pre-fills the mobile number and UCC from local server settings. The MPIN
 stays server-side; only the current TOTP is submitted by the browser.
