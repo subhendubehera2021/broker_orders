@@ -317,6 +317,43 @@ describe("loadConfig", () => {
     );
   });
 
+  it("loads isolated Fyers TV Historical Data credentials and validates its redirect URI", () => {
+    const config = loadConfig({
+      ...validEnvironment,
+      FYERS_TV_HISTORICAL_APP_ID: "tv-fyers-app-id",
+      FYERS_TV_HISTORICAL_SECRET_KEY: "tv-fyers-secret",
+      FYERS_TV_HISTORICAL_REDIRECT_URI:
+        "https://trade.brinto.in/api/fyers/tv-historical/auth/callback",
+    });
+
+    assert.deepEqual(config.fyersTvHistorical, {
+      appId: "tv-fyers-app-id",
+      secretKey: "tv-fyers-secret",
+      redirectUri:
+        "https://trade.brinto.in/api/fyers/tv-historical/auth/callback",
+      requestTimeoutMs: 10000,
+    });
+    assert.equal(loadConfig(validEnvironment).fyersTvHistorical, undefined);
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          FYERS_TV_HISTORICAL_APP_ID: "tv-fyers-app-id",
+        }),
+      /FYERS_TV_HISTORICAL_APP_ID, FYERS_TV_HISTORICAL_SECRET_KEY, and FYERS_TV_HISTORICAL_REDIRECT_URI must be configured together/,
+    );
+    assert.throws(
+      () =>
+        loadConfig({
+          ...validEnvironment,
+          FYERS_TV_HISTORICAL_APP_ID: "tv-fyers-app-id",
+          FYERS_TV_HISTORICAL_SECRET_KEY: "tv-fyers-secret",
+          FYERS_TV_HISTORICAL_REDIRECT_URI: "http://trade.brinto.in/callback",
+        }),
+      /FYERS_TV_HISTORICAL_REDIRECT_URI must be a valid HTTPS URL/,
+    );
+  });
+
   it("allows startup without optional order-book settings", () => {
     const {
       KOTAK_NEO_ORDER_BOOK_PATH: _orderBookPath,

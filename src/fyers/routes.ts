@@ -3,8 +3,6 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { errorResponseSchema } from "../http-utils.js";
 import { FyersError } from "./client.js";
 
-const STATE_COOKIE = "fyers_oauth_state";
-const SESSION_COOKIE = "fyers_ui_session";
 const STATE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -27,20 +25,33 @@ interface FyersRouteConfig {
 export interface FyersRoutesOptions {
   config?: FyersRouteConfig;
   client?: FyersRouteClient;
+  routeBase?: string;
+  pagePath?: string;
+  cookiePrefix?: string;
+  swaggerTag?: string;
 }
 
 export function registerFyersRoutes(
   api: FastifyInstance,
-  { config, client }: FyersRoutesOptions,
+  {
+    config,
+    client,
+    routeBase = "/api/fyers/auth",
+    pagePath = "/fyers",
+    cookiePrefix = "fyers",
+    swaggerTag = "Fyers",
+  }: FyersRoutesOptions,
 ): void {
   const loginStates = new Map<string, number>();
   const sessions = new Map<string, { accessToken: string; expiresAt: number }>();
+  const stateCookie = `${cookiePrefix}_oauth_state`;
+  const sessionCookie = `${cookiePrefix}_ui_session`;
 
   api.get(
-    "/api/fyers/auth/login",
+    `${routeBase}/login`,
     {
       schema: {
-        tags: ["Fyers"],
+        tags: [swaggerTag],
         summary: "Start Fyers login",
         response: {
           200: {
@@ -64,16 +75,16 @@ export function registerFyersRoutes(
         if (expiresAt <= now) loginStates.delete(value);
       }
       loginStates.set(state, now + STATE_TTL_MS);
-      reply.header("Set-Cookie", cookieHeader(STATE_COOKIE, state, STATE_TTL_MS));
+      reply.header("Set-Cookie", cookieHeader(stateCookie, state, STATE_TTL_MS));
       return { loginUrl: client.createLoginUrl(state).toString() };
     },
   );
 
   api.get<{ Querystring: FyersCallbackQuery }>(
-    "/api/fyers/auth/callback",
+    `${routeBase}/callback`,
     {
       schema: {
-        tags: ["Fyers"],
+        tags: [swaggerTag],
         summary: "Complete Fyers login",
         querystring: {
           type: "object",
@@ -89,23 +100,23 @@ export function registerFyersRoutes(
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
       const state = request.query.state;
       const stateExpiry = state ? loginStates.get(state) : undefined;
-      const stateCookie = getCookie(request, STATE_COOKIE);
+      const requestStateCookie = getCookie(request, stateCookie);
       if (
         !client ||
         !config ||
         !state ||
         !request.query.auth_code ||
-        stateCookie !== state ||
+        requestStateCookie !== state ||
         !stateExpiry ||
         stateExpiry <= Date.now()
       ) {
         if (state) loginStates.delete(state);
-        clearCookie(reply, STATE_COOKIE);
-        return reply.redirect("/fyers?login=failed");
+        clearCookie(reply, stateCookie);
+        return reply.redirect(`${pagePath}?login=failed`);
       }
 
       loginStates.delete(state);
-      clearCookie(reply, STATE_COOKIE);
+      clearCookie(reply, stateCookie);
       try {
         const accessToken = await client.generateAccessToken(request.query.auth_code);
         const sessionId = randomUUID();
@@ -113,27 +124,27 @@ export function registerFyersRoutes(
         reply.header(
           "Set-Cookie",
           [
-            expiredCookie(STATE_COOKIE),
-            cookieHeader(SESSION_COOKIE, sessionId, SESSION_TTL_MS),
+            expiredCookie(stateCookie),
+            cookieHeader(sessionCookie, sessionId, SESSION_TTL_MS),
           ],
         );
-        return reply.redirect("/fyers?login=success");
+        return reply.redirect(`${pagePath}?login=success`);
       } catch (error) {
         const statusCode = error instanceof FyersError ? error.statusCode : 502;
         request.log.error(
           { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
           "Fyers authentication failed",
         );
-        return reply.redirect("/fyers?login=failed");
+        return reply.redirect(`${pagePath}?login=failed`);
       }
     },
   );
 
   api.get(
-    "/api/fyers/auth/session",
+    `${routeBase}/session`,
     {
       schema: {
-        tags: ["Fyers"],
+        tags: [swaggerTag],
         summary: "Get the current browser's Fyers access token",
         response: {
           200: {
@@ -149,11 +160,11 @@ export function registerFyersRoutes(
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-      const sessionId = getCookie(request, SESSION_COOKIE);
+      const sessionId = getCookie(request, sessionCookie);
       const session = sessionId ? sessions.get(sessionId) : undefined;
       if (!session || session.expiresAt <= Date.now()) {
         if (sessionId) sessions.delete(sessionId);
-        clearCookie(reply, SESSION_COOKIE);
+        clearCookie(reply, sessionCookie);
         return { authenticated: false };
       }
       return { authenticated: true, accessToken: session.accessToken };
@@ -161,10 +172,10 @@ export function registerFyersRoutes(
   );
 
   api.post(
-    "/api/fyers/auth/logout",
+    `${routeBase}/logout`,
     {
       schema: {
-        tags: ["Fyers"],
+        tags: [swaggerTag],
         summary: "Clear this browser's Fyers session",
         response: {
           200: {
@@ -177,9 +188,9 @@ export function registerFyersRoutes(
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      const sessionId = getCookie(request, SESSION_COOKIE);
+      const sessionId = getCookie(request, sessionCookie);
       if (sessionId) sessions.delete(sessionId);
-      clearCookie(reply, SESSION_COOKIE);
+      clearCookie(reply, sessionCookie);
       return { authenticated: false };
     },
   );

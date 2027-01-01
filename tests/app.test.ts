@@ -60,6 +60,7 @@ describe("app routes", () => {
 
     for (const origin of [
       "https://tv.brinto.in",
+      "https://trade.brinto.in",
       "http://localhost:5173",
       "https://localhost:3000",
       "http://127.0.0.1:8080",
@@ -222,6 +223,10 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/fyers/auth/login"]);
     assert.ok(openapi.paths["/api/fyers/auth/callback"]);
     assert.ok(openapi.paths["/api/fyers/auth/session"]);
+    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/login"]);
+    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/callback"]);
+    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/session"]);
+    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/logout"]);
     assert.ok(openapi.paths["/api/paytm-money/user-details"]);
     assert.ok(openapi.paths["/api/paytm-money/orders"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular"]);

@@ -56,6 +56,10 @@ export const openapiOptions: SwaggerOptions = {
       { name: "Bharati Kotak Neo Orders", description: "Bharati's Kotak Neo order placement" },
       { name: "Paytm Money", description: "Paytm Money authentication and account details" },
       { name: "Fyers", description: "Fyers OAuth authentication" },
+      {
+        name: "Fyers TV Historical Data",
+        description: "Isolated Fyers OAuth session for TV Historical Data",
+      },
       { name: "Paytm Money Orders", description: "Paytm Money regular order placement" },
       {
         name: "Delta Exchange Demo Orders",

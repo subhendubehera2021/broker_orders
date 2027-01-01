@@ -65,6 +65,17 @@ completed login and can be copied there. It is held in memory and cleared when
 that browser session is disconnected or the service restarts. Open `/fyers`
 using the same public HTTPS host configured in the callback URL.
 
+For a separate Fyers app/account dedicated to TV Historical Data, set
+`FYERS_TV_HISTORICAL_APP_ID` and `FYERS_TV_HISTORICAL_SECRET_KEY`. Register
+`https://trade.brinto.in/api/fyers/tv-historical/auth/callback` as the redirect
+URL in that Fyers app, then set the exact same value in
+`FYERS_TV_HISTORICAL_REDIRECT_URI`. This assumes the API is served at
+`https://trade.brinto.in`; if the API uses a different public host, use that
+host with the same callback path. Start login from `/fyers/tv-historical`.
+Its token session is separate from `/fyers` and is in-memory, so it ends on
+logout or service restart. The four login/callback/session/logout endpoints
+are listed in Swagger under **Fyers TV Historical Data**.
+
 To enable Sahi, configure `SAHI_KEY_ID` and `SAHI_SECRET` in `.env` from the
 Sahi API dashboard. The service uses Sahi's REST API directly (no SDK). For a
 TOTP key, submit the current six-digit code at login; regular keys omit it.

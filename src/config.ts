@@ -53,6 +53,12 @@ export interface AppConfig {
     redirectUri: string;
     requestTimeoutMs: number;
   };
+  fyersTvHistorical?: {
+    appId: string;
+    secretKey: string;
+    redirectUri: string;
+    requestTimeoutMs: number;
+  };
   sahi?: {
     keyId: string;
     secret: string;
@@ -200,6 +206,42 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       );
     }
   }
+  const fyersTvHistoricalAppId = env.FYERS_TV_HISTORICAL_APP_ID?.trim() || undefined;
+  const fyersTvHistoricalSecretKey =
+    env.FYERS_TV_HISTORICAL_SECRET_KEY?.trim() || undefined;
+  const fyersTvHistoricalRedirectUri =
+    env.FYERS_TV_HISTORICAL_REDIRECT_URI?.trim() || undefined;
+  const fyersTvHistoricalConfigSupplied = [
+    fyersTvHistoricalAppId,
+    fyersTvHistoricalSecretKey,
+    fyersTvHistoricalRedirectUri,
+  ].some(Boolean);
+  if (
+    fyersTvHistoricalConfigSupplied &&
+    !(fyersTvHistoricalAppId && fyersTvHistoricalSecretKey && fyersTvHistoricalRedirectUri)
+  ) {
+    throw new Error(
+      "FYERS_TV_HISTORICAL_APP_ID, FYERS_TV_HISTORICAL_SECRET_KEY, and FYERS_TV_HISTORICAL_REDIRECT_URI must be configured together",
+    );
+  }
+  if (fyersTvHistoricalRedirectUri) {
+    let parsedRedirectUri: URL;
+    try {
+      parsedRedirectUri = new URL(fyersTvHistoricalRedirectUri);
+    } catch {
+      throw new Error("FYERS_TV_HISTORICAL_REDIRECT_URI must be a valid HTTPS URL");
+    }
+    if (
+      parsedRedirectUri.protocol !== "https:" ||
+      parsedRedirectUri.username ||
+      parsedRedirectUri.password ||
+      parsedRedirectUri.hash
+    ) {
+      throw new Error(
+        "FYERS_TV_HISTORICAL_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
+      );
+    }
+  }
 
   return {
     host: requiredValue(env.HOST, "HOST"),
@@ -270,6 +312,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
             appId: fyersAppId,
             secretKey: fyersSecretKey,
             redirectUri: fyersRedirectUri,
+            requestTimeoutMs,
+          },
+        }
+      : {}),
+    ...(fyersTvHistoricalAppId &&
+    fyersTvHistoricalSecretKey &&
+    fyersTvHistoricalRedirectUri
+      ? {
+          fyersTvHistorical: {
+            appId: fyersTvHistoricalAppId,
+            secretKey: fyersTvHistoricalSecretKey,
+            redirectUri: fyersTvHistoricalRedirectUri,
             requestTimeoutMs,
           },
         }

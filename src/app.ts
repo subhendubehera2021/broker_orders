@@ -51,6 +51,7 @@ interface AppOptions {
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
   fyersClient?: FyersRouteClient;
+  fyersTvHistoricalClient?: FyersRouteClient;
   sahiClient?: SahiRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
@@ -64,6 +65,7 @@ export function buildApp({
   deltaExchangeDemoClient,
   deltaExchangeProdClient,
   fyersClient,
+  fyersTvHistoricalClient,
   sahiClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
@@ -76,6 +78,7 @@ export function buildApp({
   app.register(cors, {
     origin: [
       /^https:\/\/tv\.brinto\.in$/,
+      /^https:\/\/trade\.brinto\.in$/,
       /^https?:\/\/localhost(?::\d+)?$/,
       /^https?:\/\/127\.0\.0\.1(?::\d+)?$/,
       /^https?:\/\/\[::1\](?::\d+)?$/,
@@ -147,6 +150,9 @@ export function buildApp({
 
   const configuredFyersClient =
     fyersClient ?? (config.fyers ? new FyersClient(config.fyers) : undefined);
+  const configuredFyersTvHistoricalClient =
+    fyersTvHistoricalClient ??
+    (config.fyersTvHistorical ? new FyersClient(config.fyersTvHistorical) : undefined);
   const configuredSahiClient =
     sahiClient ?? (config.sahi ? new SahiClient(config.sahi) : undefined);
 
@@ -192,6 +198,22 @@ export function buildApp({
       .header("Referrer-Policy", "no-referrer")
       .type("text/html; charset=utf-8")
       .send(renderFyersPage());
+  });
+
+  app.get("/fyers/tv-historical", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .type("text/html; charset=utf-8")
+      .send(
+        renderFyersPage({
+          apiBasePath: "/api/fyers/tv-historical/auth",
+          pagePath: "/fyers/tv-historical",
+          heading: "Fyers · TV Historical Data",
+          description:
+            "Connect the separate Fyers account used for TV Historical Data. The app secret remains server-side; this browser session displays its access token.",
+        }),
+      );
   });
 
   app.register(async (api) => {
@@ -269,6 +291,16 @@ export function buildApp({
     registerFyersRoutes(api, {
       ...(config.fyers ? { config: config.fyers } : {}),
       ...(configuredFyersClient ? { client: configuredFyersClient } : {}),
+    });
+    registerFyersRoutes(api, {
+      ...(config.fyersTvHistorical ? { config: config.fyersTvHistorical } : {}),
+      ...(configuredFyersTvHistoricalClient
+        ? { client: configuredFyersTvHistoricalClient }
+        : {}),
+      routeBase: "/api/fyers/tv-historical/auth",
+      pagePath: "/fyers/tv-historical",
+      cookiePrefix: "fyers_tv_historical",
+      swaggerTag: "Fyers TV Historical Data",
     });
     registerSahiRoutes(api, {
       config,

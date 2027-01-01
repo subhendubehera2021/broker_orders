@@ -171,4 +171,58 @@ describe("Fyers login routes", () => {
     assert.equal(callback.headers.location, "/fyers?login=failed");
     assert.equal(exchanged, false);
   });
+
+  it("keeps TV Historical Data Fyers login and token session separate", async () => {
+    const app = buildApp({
+      config: { ...config, fyersTvHistorical: config.fyers },
+      fyersClient: {
+        createLoginUrl: (state) => new URL(`https://primary.example/login?state=${state}`),
+        generateAccessToken: async (code) => `primary-${code}`,
+      },
+      fyersTvHistoricalClient: {
+        createLoginUrl: (state) => new URL(`https://tv.example/login?state=${state}`),
+        generateAccessToken: async (code) => `tv-${code}`,
+      },
+    });
+    apps.push(app);
+
+    const page = await app.inject("/fyers/tv-historical");
+    assert.equal(page.statusCode, 200);
+    assert.match(page.body, /Fyers · TV Historical Data/);
+    assert.match(page.body, /\/api\/fyers\/tv-historical\/auth\/session/);
+
+    const login = await app.inject("/api/fyers/tv-historical/auth/login");
+    const state = new URL(login.json().loginUrl).searchParams.get("state");
+    const stateCookie = String(login.headers["set-cookie"]).split(";")[0];
+    assert.ok(state);
+    assert.match(stateCookie, /^fyers_tv_historical_oauth_state=/);
+
+    const callback = await app.inject({
+      url: `/api/fyers/tv-historical/auth/callback?auth_code=sample-code&state=${state}`,
+      headers: { cookie: stateCookie },
+    });
+    assert.equal(callback.headers.location, "/fyers/tv-historical?login=success");
+    const cookies = Array.isArray(callback.headers["set-cookie"])
+      ? callback.headers["set-cookie"]
+      : [String(callback.headers["set-cookie"])];
+    const sessionCookie = cookies.find((cookie) =>
+      cookie.startsWith("fyers_tv_historical_ui_session="),
+    );
+    assert.ok(sessionCookie);
+
+    const tvSession = await app.inject({
+      url: "/api/fyers/tv-historical/auth/session",
+      headers: { cookie: sessionCookie!.split(";")[0] },
+    });
+    assert.deepEqual(tvSession.json(), {
+      authenticated: true,
+      accessToken: "tv-sample-code",
+    });
+    assert.deepEqual(
+      (await app.inject("/api/fyers/auth/session", {
+        headers: { cookie: sessionCookie!.split(";")[0] },
+      })).json(),
+      { authenticated: false },
+    );
+  });
 });

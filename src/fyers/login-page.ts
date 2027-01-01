@@ -1,4 +1,16 @@
-export function renderFyersPage(): string {
+export interface FyersPageOptions {
+  apiBasePath?: string;
+  pagePath?: string;
+  heading?: string;
+  description?: string;
+}
+
+export function renderFyersPage({
+  apiBasePath = "/api/fyers/auth",
+  pagePath = "/fyers",
+  heading = "Fyers login",
+  description = "Connect your Fyers account. Your app secret remains on the server; the access token is shown only in this browser session.",
+}: FyersPageOptions = {}): string {
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -27,8 +39,8 @@ export function renderFyersPage(): string {
   </head>
   <body>
     <main>
-      <h1>Fyers login</h1>
-      <p>Connect your Fyers account. Your app secret remains on the server; the access token is shown only in this browser session.</p>
+      <h1>${escapeHtml(heading)}</h1>
+      <p>${escapeHtml(description)}</p>
       <p id="message" role="status" aria-live="polite"></p>
       <button id="login" type="button">Continue to Fyers</button>
       <section id="token-panel" hidden>
@@ -54,7 +66,7 @@ export function renderFyersPage(): string {
 
       async function refreshSession() {
         try {
-          const response = await fetch("/api/fyers/auth/session", { headers: { Accept: "application/json" } });
+          const response = await fetch("${apiBasePath}/session", { headers: { Accept: "application/json" } });
           if (!response.ok) throw new Error("Could not check the Fyers session.");
           const result = await response.json();
           tokenPanel.hidden = result.authenticated !== true;
@@ -69,7 +81,7 @@ export function renderFyersPage(): string {
         loginButton.disabled = true;
         showMessage("Starting secure Fyers login…");
         try {
-          const response = await fetch("/api/fyers/auth/login", { headers: { Accept: "application/json" } });
+          const response = await fetch("${apiBasePath}/login", { headers: { Accept: "application/json" } });
           const result = await response.json();
           if (!response.ok) throw new Error(result.error || "Could not start Fyers login.");
           window.location.assign(result.loginUrl);
@@ -90,7 +102,7 @@ export function renderFyersPage(): string {
 
       document.querySelector("#logout").addEventListener("click", async () => {
         try {
-          const response = await fetch("/api/fyers/auth/logout", { method: "POST" });
+          const response = await fetch("${apiBasePath}/logout", { method: "POST" });
           if (!response.ok) throw new Error("Could not clear this browser session.");
           await refreshSession();
           showMessage("Fyers token cleared from this browser session.");
@@ -102,9 +114,26 @@ export function renderFyersPage(): string {
       const query = new URLSearchParams(window.location.search);
       if (query.get("login") === "success") showMessage("Fyers login completed.");
       if (query.get("login") === "failed") showMessage("Fyers login failed. Please try again.", "error");
-      if (window.location.search) window.history.replaceState(null, "", "/fyers");
+      if (window.location.search) window.history.replaceState(null, "", "${pagePath}");
       refreshSession();
     </script>
   </body>
 </html>`;
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    switch (character) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
 }
