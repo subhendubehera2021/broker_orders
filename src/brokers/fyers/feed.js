@@ -1,5 +1,5 @@
-import { TIMEFRAME_SECONDS } from './data.js';
-import { startDirectFyersWs } from './fyers-ws.js';
+import { TIMEFRAME_SECONDS } from '../../chart/data.js';
+import { startDirectFyersWs } from './ws.js';
 
 function getActiveCrudeOilSymbol() {
   const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];

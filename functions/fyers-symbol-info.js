@@ -8,5 +8,6 @@ export async function onRequestGet({ request }) {
   return jsonResponse({
     symbol,
     lotSize: found?.lotSize || 1,
+    neosymbol: found?.neosymbol || '',
   });
 }

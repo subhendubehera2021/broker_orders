@@ -22,6 +22,7 @@ export default defineConfig(({ mode }) => {
 
   const neoToken = (env.NEO_TOKEN || env.VITE_NEO_TOKEN || '').trim();
   const neoSid = (env.NEO_SID || env.VITE_NEO_SID || '').trim();
+  const neoMarketToken = (env.NEO_MARKET_TOKEN || env.VITE_NEO_MARKET_TOKEN || '').trim();
   const neoBaseUrl = (env.NEO_BASE_URL || env.VITE_NEO_BASE_URL || 'https://cis.kotaksecurities.com')
     .trim()
     .replace(/\/+$/, '');
@@ -75,12 +76,25 @@ export default defineConfig(({ mode }) => {
               const description = (cols[1] || symbol).trim();
               const shortName = (cols[13] || symbol.split(':')[1] || symbol).trim();
               const lotSize = Math.max(1, parseInt(cols[3], 10) || 1);
+              const exchToken = (cols[12] || '').trim();
+              const segPrefixMap = {
+                1010: 'nse_cm',
+                1011: 'nse_fo',
+                1210: 'bse_cm',
+                1211: 'bse_fo',
+                1120: 'mcx_fo',
+              };
+              const segName =
+                segPrefixMap[String(cols[0] || '').slice(0, 4)] ||
+                (exchange === 'MCX' ? 'mcx_fo' : '');
+              const neosymbol = segName && exchToken ? `${segName}|${exchToken}` : '';
               all.push({
                 symbol,
                 shortName,
                 description,
                 exchange,
                 lotSize,
+                neosymbol,
                 category: classifySymbol(symbol, exchange),
               });
             }
@@ -304,6 +318,7 @@ export default defineConfig(({ mode }) => {
                 configured: Boolean(neoToken && neoSid),
                 token: neoToken,
                 sid: neoSid,
+                marketToken: neoMarketToken,
                 baseUrl: neoBaseUrl,
               }),
             );
@@ -360,6 +375,7 @@ export default defineConfig(({ mode }) => {
               JSON.stringify({
                 symbol,
                 lotSize: found?.lotSize || 1,
+                neosymbol: found?.neosymbol || '',
               }),
             );
           });
@@ -500,6 +516,9 @@ export default defineConfig(({ mode }) => {
           },
           configure: (proxy) => {
             proxy.on('proxyReq', (proxyReq, req) => {
+              if (!req.headers.authorization && neoMarketToken) {
+                proxyReq.setHeader('Authorization', neoMarketToken);
+              }
               if (!req.headers.auth && neoToken) {
                 proxyReq.setHeader('Auth', neoToken);
               }

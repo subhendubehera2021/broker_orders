@@ -116,10 +116,6 @@
         </div>
 
         <div class="topbar-group">
-          <button type="button" class="pill-action-btn" id="fyers-btn" title="Connect FYERS Live Feed">
-            <span class="kotak-dot" id="fyers-dot"></span>
-            <span id="fyers-btn-label">FYERS</span>
-          </button>
           <button type="button" class="pill-action-btn live-active" id="toggle-live" title="Toggle Live Updates">
             <span class="live-indicator"></span>
             <span id="live-label">Live</span>
@@ -132,6 +128,30 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
           </button>
           <button type="button" class="top-icon-btn" id="theme-btn" title="Toggle Dark/Light Theme">Light</button>
+          <div class="trade-pill-wrap" id="trade-broker-wrap">
+            <button type="button" class="trade-pill-btn" id="trade-broker-btn" title="Trade with your broker">
+              <img class="trade-broker-logo hidden" id="trade-broker-logo" alt="" />
+              <span>Trade</span>
+            </button>
+            <button type="button" class="trade-caret-btn hidden" id="trade-broker-caret" title="Trading options">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+            <div class="trade-broker-menu hidden" id="trade-broker-menu">
+              <button type="button" class="trade-menu-item" id="trade-menu-settings">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.82 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.69 0-1.25.4-1.51 1z"/></svg>
+                <span>Trading settings...</span>
+              </button>
+              <button type="button" class="trade-menu-item" id="trade-menu-switch">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                <span>Connect another broker...</span>
+              </button>
+              <div class="trade-menu-divider"></div>
+              <button type="button" class="trade-menu-item danger" id="trade-menu-logout">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                <span>Log out</span>
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
@@ -305,9 +325,27 @@
             <div class="broker-header">
               <div class="broker-header-left">
                 <button type="button" class="broker-toggle-btn" id="broker-toggle-btn" title="Expand / Collapse Trading Panel">
-                  <span class="kotak-dot" id="kotak-dot"></span>
-                  <span id="kotak-status-label">Kotak Neo</span>
-                  <span class="broker-chevron" id="broker-chevron">⌃</span>
+                  <span class="broker-pill-main">
+                    <img class="broker-pill-logo" src="https://static.tradingview.com/static/bundles/kotak.652959054e1f56c72b72.svg" alt="Kotak Neo" />
+                    <span id="kotak-status-label">Kotak Neo</span>
+                    <span class="kotak-dot" id="kotak-dot"></span>
+                  </span>
+                  <span class="broker-pill-caret" id="broker-chevron">
+                    <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.75 6 4.25l3.5 3.5"/></svg>
+                  </span>
+                </button>
+                <button type="button" class="broker-logout-icon-btn hidden" id="kotak-logout-btn" title="Logout Kotak Orders" aria-label="Logout Kotak Orders">
+                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M7 15H4.25A1.25 1.25 0 0 1 3 13.75v-9.5A1.25 1.25 0 0 1 4.25 3H7"/>
+                    <path d="M11.5 12.25 14.75 9 11.5 5.75"/>
+                    <path d="M14.75 9H6.5"/>
+                  </svg>
+                </button>
+                <button type="button" class="broker-action-icon-btn" id="kotak-refresh-btn" title="Refresh Orders & Positions" aria-label="Refresh Orders & Positions">
+                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14.5 9a5.5 5.5 0 1 1-1.45-3.72"/>
+                    <path d="M14.75 3.5v3h-3"/>
+                  </svg>
                 </button>
                 <div class="broker-summary" id="broker-summary">
                   <span>Unrealized PnL <strong id="broker-unrealized" class="neutral">--</strong></span>
@@ -315,8 +353,7 @@
                 </div>
               </div>
               <div class="broker-header-actions">
-                <button type="button" class="range-btn" id="kotak-connect-btn">Connect</button>
-                <button type="button" class="range-btn" id="kotak-refresh-btn">Refresh</button>
+                <button type="button" class="range-btn broker-connect-pill-btn" id="kotak-connect-btn">Connect Broker</button>
                 <button type="button" class="broker-icon-btn" id="broker-right-toggle-btn" title="Open / Close Panel">
                   <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.25 9 6.75l4.5 4.5"/></svg>
                 </button>
@@ -348,6 +385,7 @@
                   </div>
                 </div>
                 <button type="button" class="broker-tab" data-broker-tab="activity">Activity log</button>
+                <button type="button" class="broker-tab" data-broker-tab="candles-activity">Candles log</button>
               </div>
 
               <div class="broker-table-wrap" id="broker-tab-positions">
@@ -394,6 +432,12 @@
               <div class="broker-table-wrap hidden" id="broker-tab-activity">
                 <div id="kotak-activity-log" class="activity-log">
                   <div class="table-empty">Waiting for Kotak Neo WebSocket events...</div>
+                </div>
+              </div>
+
+              <div class="broker-table-wrap hidden" id="broker-tab-candles-activity">
+                <div id="candles-activity-log" class="activity-log">
+                  <div class="table-empty">Waiting for candle WebSocket events...</div>
                 </div>
               </div>
             </div>
@@ -986,6 +1030,57 @@
       </div>
     </div>
 
+    <!-- Trade / Broker Hub Modal -->
+    <div id="trade-broker-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="trade-broker-title">
+      <div class="broker-hub-card">
+        <button type="button" class="icon-close broker-hub-close" id="trade-broker-close" aria-label="Close">✕</button>
+
+        <div class="broker-hub-section">
+          <h3 class="broker-hub-heading" id="trade-broker-title">Practice risk-free</h3>
+          <div class="practice-grid">
+            <button type="button" class="practice-card" data-practice="paper">
+              <span class="practice-icon">
+                <svg viewBox="0 0 28 28" width="24" height="24" fill="currentColor"><path d="M12 6H6v5h3v11h3V6zm10 0h-5.5l-4 16h3.2l4-16H22zm-4.5 11a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+              </span>
+              <span class="practice-meta">
+                <strong>Paper Trading</strong>
+                <small>Brokerage simulator</small>
+              </span>
+            </button>
+            <button type="button" class="practice-card" data-practice="replay">
+              <span class="practice-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M11 6 4 12l7 6V6zm9 0-7 6 7 6V6z"/></svg>
+              </span>
+              <span class="practice-meta">
+                <strong>Replay Trading</strong>
+                <small>Simulator on historical data</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="broker-hub-section">
+          <div class="broker-hub-row">
+            <h3 class="broker-hub-heading">Trade with your broker</h3>
+          </div>
+          <div class="broker-grid">
+            <button type="button" class="broker-tile" id="hub-kotak-btn">
+              <span class="broker-tile-star">★</span>
+              <img class="broker-tile-logo" src="https://static.tradingview.com/static/bundles/kotak.652959054e1f56c72b72.svg" alt="Kotak Neo" />
+              <span class="broker-tile-name">Kotak Neo</span>
+              <span class="broker-tile-rating">★ 4.4</span>
+            </button>
+            <button type="button" class="broker-tile" id="hub-fyers-btn">
+              <span class="broker-tile-star">★</span>
+              <img class="broker-tile-logo" src="https://static.tradingview.com/static/bundles/fyers.3815636937428eb291a0.svg" alt="Fyers" />
+              <span class="broker-tile-name">Fyers</span>
+              <span class="broker-tile-rating">★ 4.5</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Kotak Neo Order WebSocket Modal -->
     <div id="kotak-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kotak-modal-title">
       <div class="modal-card">
@@ -1012,6 +1107,25 @@
             <button type="submit" class="primary-btn">Connect Order WS</button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- Kotak Disconnect Confirmation Modal -->
+    <div id="kotak-disconnect-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kotak-disconnect-confirm-title">
+      <div class="modal-card" style="max-width: 380px;">
+        <div class="modal-header">
+          <h2 id="kotak-disconnect-confirm-title">Disconnect Kotak Neo Orders?</h2>
+          <button type="button" class="icon-close" id="kotak-disconnect-confirm-close" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p id="kotak-disconnect-confirm-message" style="margin: 0; font-size: 13px; color: #b2b5be; line-height: 1.5;">
+            This will close the live Order &amp; Position WebSocket stream. Your chart feed will stay connected.
+          </p>
+          <div class="modal-actions">
+            <button type="button" class="action-btn" id="kotak-disconnect-cancel-btn">Cancel</button>
+            <button type="button" class="primary-btn" id="kotak-disconnect-confirm-btn" style="background: #f23645;">Disconnect</button>
+          </div>
+        </div>
       </div>
     </div>
 

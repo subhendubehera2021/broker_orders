@@ -6,6 +6,7 @@ export function onRequestGet({ env }) {
     configured: Boolean(cfg.neoToken && cfg.neoSid),
     token: cfg.neoToken,
     sid: cfg.neoSid,
+    marketToken: cfg.neoMarketToken,
     baseUrl: cfg.neoBaseUrl,
   });
 }
