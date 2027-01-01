@@ -302,6 +302,8 @@ export default defineConfig(({ mode }) => {
             res.end(
               JSON.stringify({
                 configured: Boolean(neoToken && neoSid),
+                token: neoToken,
+                sid: neoSid,
                 baseUrl: neoBaseUrl,
               }),
             );

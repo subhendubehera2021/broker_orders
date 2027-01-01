@@ -79,10 +79,103 @@ export function startKotakOrderStream({
   onStatus,
   onError,
 }) {
+  const cleanToken = token.trim();
+  const cleanSid = sid.trim();
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+
+  if (cleanToken && cleanSid) {
+    let stopped = false;
+    let ws = null;
+    let reconnectTimer = null;
+
+    let wsUrl;
+    try {
+      const u = new URL(cleanBase);
+      u.protocol = u.protocol === 'http:' ? 'ws:' : 'wss:';
+      u.pathname = '/realtime';
+      u.search = '';
+      u.hash = '';
+      wsUrl = u.toString();
+    } catch (err) {
+      onError?.(err?.message || 'Invalid Kotak Base URL');
+      return () => {};
+    }
+
+    const connectWs = () => {
+      if (stopped) return;
+      onStatus?.('connecting', 'Connecting Kotak Order WS...');
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch (err) {
+        onError?.(err?.message || 'Failed to open Kotak Order WS');
+        return;
+      }
+
+      ws.onopen = () => {
+        if (stopped) return;
+        ws.send(`{type:cn,Authorization:${cleanToken},Sid:${cleanSid},src:WEB}`);
+        onStatus?.('connecting', 'Kotak WS handshake sent...');
+      };
+
+      ws.onmessage = (ev) => {
+        if (stopped) return;
+        const text = typeof ev.data === 'string' ? ev.data : '';
+        let msg;
+        try {
+          msg = JSON.parse(text);
+        } catch {
+          onActivity?.({ kind: 'raw', text });
+          return;
+        }
+        if (msg?.type === 'cn' || msg?.ak === 'ok') {
+          onStatus?.('connected', 'Kotak Order WS connected');
+          onActivity?.({ kind: 'connection', data: msg });
+        } else if (msg?.type === 'order') {
+          onOrder?.(msg.data || msg);
+        } else if (msg?.type === 'position') {
+          onPosition?.(msg.data || msg);
+        } else {
+          onActivity?.({ kind: msg?.type || 'other', data: msg });
+        }
+      };
+
+      ws.onerror = () => {
+        if (stopped) return;
+        onError?.('Kotak Order WebSocket error (check token/SID)');
+      };
+
+      ws.onclose = (ev) => {
+        if (stopped) return;
+        onStatus?.('disconnected', `Kotak WS closed (${ev.code})`);
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(connectWs, 4000);
+      };
+    };
+
+    connectWs();
+
+    return () => {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      if (ws) {
+        ws.onopen = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.onclose = null;
+        try {
+          ws.close(1000, 'Disconnect');
+        } catch {
+          // ignore
+        }
+        ws = null;
+      }
+    };
+  }
+
   const params = new URLSearchParams();
-  if (token.trim()) params.set('token', token.trim());
-  if (sid.trim()) params.set('sid', sid.trim());
-  if (baseUrl.trim()) params.set('baseUrl', baseUrl.trim());
+  if (cleanToken) params.set('token', cleanToken);
+  if (cleanSid) params.set('sid', cleanSid);
+  if (cleanBase) params.set('baseUrl', cleanBase);
 
   const qs = params.toString();
   const es = new EventSource(qs ? `/kotak-order-stream?${qs}` : '/kotak-order-stream');

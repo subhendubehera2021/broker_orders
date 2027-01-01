@@ -4315,13 +4315,13 @@ async function refreshKotakData() {
 
 function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotaksecurities.com' }) {
   kotakState.stopStream?.();
-  kotakState.token = token;
-  kotakState.sid = sid;
+  kotakState.token = token || kotakState.envToken || '';
+  kotakState.sid = sid || kotakState.envSid || '';
   kotakState.baseUrl = baseUrl;
 
   kotakState.stopStream = startKotakOrderStream({
-    token,
-    sid,
+    token: kotakState.token,
+    sid: kotakState.sid,
     baseUrl,
     onStatus: (status, message) => {
       setKotakOrderStatus(status, message);
@@ -4576,9 +4576,11 @@ async function initApp() {
     if (kRes.ok) {
       const kCfg = await kRes.json();
       kotakState.envConfigured = Boolean(kCfg.configured);
+      kotakState.envToken = kCfg.token || '';
+      kotakState.envSid = kCfg.sid || '';
       if (kCfg.baseUrl) kotakBaseUrlEl.value = kCfg.baseUrl;
       if (kCfg.configured) {
-        connectKotakOrders({ baseUrl: kCfg.baseUrl });
+        connectKotakOrders({ token: kCfg.token || '', sid: kCfg.sid || '', baseUrl: kCfg.baseUrl });
       }
     }
   } catch {

@@ -4,6 +4,8 @@ export function onRequestGet({ env }) {
   const cfg = readEnvConfig(env);
   return jsonResponse({
     configured: Boolean(cfg.neoToken && cfg.neoSid),
+    token: cfg.neoToken,
+    sid: cfg.neoSid,
     baseUrl: cfg.neoBaseUrl,
   });
 }
