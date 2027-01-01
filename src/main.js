@@ -1923,6 +1923,14 @@ if (autoLsOrderBtn) {
   });
 }
 
+const TV_PLUS_MENU_ICONS = {
+  alert: `<svg class="plus-menu-icon" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="m19.54 4.5 3.96 4.32-.74.68-3.96-4.32.74-.68ZM7.46 4.5 3.5 8.82l.74.68L8.2 5.18l-.74-.68ZM19.74 10.33A7.5 7.5 0 0 1 21 14.5v.5h1v-.5a8.5 8.5 0 1 0-8.5 8.5h.5v-1h-.5a7.5 7.5 0 1 1 6.24-11.67Z"/><path fill="currentColor" d="M13 9v5h-3v1h4V9h-1ZM19 20v-4h1v4h4v1h-4v4h-1v-4h-4v-1h4Z"/></svg>`,
+  chevronDown: `<svg class="plus-menu-icon" viewBox="0 0 28 28" width="28" height="28" fill="none"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M19.9792 12.2892C19.7396 12.0142 19.3241 11.9812 19.044 12.2149L14.3924 16.098L14.072 16.3655L13.7516 16.098L9.10009 12.2149C8.82008 11.9812 8.40456 12.0142 8.16495 12.2892C7.92467 12.565 7.94981 12.9825 8.22144 13.2275L14.0721 18.504L19.9227 13.2275C20.1943 12.9825 20.2195 12.565 19.9792 12.2892ZM18.4032 11.4472C19.1009 10.8648 20.1362 10.9471 20.7332 11.6323C21.3318 12.3195 21.2692 13.3597 20.5924 13.9701L14.407 19.5486L14.0721 19.8506L13.7373 19.5486L7.55171 13.9701C6.87492 13.3597 6.81229 12.3195 7.41096 11.6323C8.00796 10.9471 9.04326 10.8648 9.74094 11.4473L14.072 15.0628L18.4032 11.4472Z"/></svg>`,
+  chevronUp: `<svg class="plus-menu-icon" viewBox="0 0 28 28" width="28" height="28" fill="none"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M19.9792 16.6205C19.7396 16.8955 19.3241 16.9285 19.044 16.6948L14.3924 12.8117L14.072 12.5442L13.7516 12.8117L9.10009 16.6947C8.82008 16.9285 8.40456 16.8955 8.16495 16.6205C7.92467 16.3447 7.94981 15.9272 8.22144 15.6822L14.0721 10.4057L19.9227 15.6822C20.1943 15.9272 20.2195 16.3447 19.9792 16.6205ZM18.4032 17.4624C19.1009 18.0448 20.1362 17.9626 20.7332 17.2774C21.3318 16.5902 21.2692 15.55 20.5924 14.9396L14.407 9.36109L14.0721 9.05908L13.7373 9.36109L7.55171 14.9396C6.87492 15.55 6.81229 16.5902 7.41096 17.2774C8.00796 17.9626 9.04326 18.0448 9.74094 17.4624L14.072 13.8468L18.4032 17.4624Z"/></svg>`,
+  addOrder: `<svg class="plus-menu-icon" viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M22 6H6a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h10v1H6a2 2 0 0 1-2-2V7c0-1.1.9-2 2-2h16a2 2 0 0 1 2 2v8h-1V7a1 1 0 0 0-1-1m-6 6.77-3.41-2.48-.6.81 4 2.9 4-2.9-.58-.8zm-4 2.47L8.59 17.7l-.6-.8L12 14 16 16.9l-.59.81zM21 17v3h-3v1h3v3h1v-3h3v-1h-3v-3z"/></svg>`,
+  horizontalLine: `<svg class="plus-menu-icon" viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M4 15h8.5v-1h-8.5zM16.5 15h8.5v-1h-8.5z"/><path d="M14.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>`,
+};
+
 function openPlusMenu(price, btnRect) {
   if (!Number.isFinite(price)) return;
   menuOpenPrice = price;
@@ -1933,7 +1941,7 @@ function openPlusMenu(price, btnRect) {
 
   const items = [
     {
-      icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3"/></svg>`,
+      icon: TV_PLUS_MENU_ICONS.alert,
       label: `Add alert on ${sym} at ${priceStr}`,
       shortcut: '⌥ A',
       action: () =>
@@ -1947,7 +1955,7 @@ function openPlusMenu(price, btnRect) {
     { divider: true },
     isAbove
       ? {
-          icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 10 5 5 5-5"/></svg>`,
+          icon: TV_PLUS_MENU_ICONS.chevronDown,
           label: `Sell 1 ${sym} @ ${priceStr} limit`,
           shortcut: '⌥ ⇧ S',
           action: () =>
@@ -1960,7 +1968,7 @@ function openPlusMenu(price, btnRect) {
             }),
         }
       : {
-          icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 14 5-5 5 5"/></svg>`,
+          icon: TV_PLUS_MENU_ICONS.chevronUp,
           label: `Buy 1 ${sym} @ ${priceStr} limit`,
           shortcut: '⌥ ⇧ B',
           action: () =>
@@ -1974,7 +1982,7 @@ function openPlusMenu(price, btnRect) {
         },
     isAbove
       ? {
-          icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 14 5-5 5 5"/></svg>`,
+          icon: TV_PLUS_MENU_ICONS.chevronUp,
           label: `Buy 1 ${sym} @ ${priceStr} stop`,
           shortcut: '',
           action: () =>
@@ -1986,7 +1994,7 @@ function openPlusMenu(price, btnRect) {
             }),
         }
       : {
-          icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m7 10 5 5 5-5"/></svg>`,
+          icon: TV_PLUS_MENU_ICONS.chevronDown,
           label: `Sell 1 ${sym} @ ${priceStr} stop`,
           shortcut: '',
           action: () =>
@@ -1998,7 +2006,7 @@ function openPlusMenu(price, btnRect) {
             }),
         },
     {
-      icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M7 13l3-3 3 2 4-4"/></svg>`,
+      icon: TV_PLUS_MENU_ICONS.addOrder,
       label: `Add order on ${sym} at ${priceStr}...`,
       shortcut: '⇧ T',
       action: () =>
@@ -2012,7 +2020,7 @@ function openPlusMenu(price, btnRect) {
     },
     { divider: true },
     {
-      icon: `<svg class="plus-menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h6m6 0h6"/><circle cx="12" cy="12" r="2.5"/></svg>`,
+      icon: TV_PLUS_MENU_ICONS.horizontalLine,
       label: `Draw horizontal line at ${priceStr}`,
       shortcut: '⌥ H',
       action: () => {
