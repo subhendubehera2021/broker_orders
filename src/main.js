@@ -1840,7 +1840,7 @@ function openLsConfigModal() {
   lsConfigModal.classList.remove('hidden');
 }
 
-let indicatorsLegendCollapsed = false;
+let indicatorsLegendCollapsed = true;
 
 function getIndicatorLegendParts(ind) {
   if (ind.id === 'liquidity-swings') {
@@ -3336,7 +3336,7 @@ function renderKotakPositions() {
 
       const tr = document.createElement('tr');
       tr.innerHTML = `
-        <td>${sym}</td>
+        <td><span class="broker-sym-pill">${sym}</span></td>
         <td class="${isLong ? 'side-long' : 'side-short'}">${isLong ? 'Long' : 'Short'}</td>
         <td>${absQty}</td>
         <td>${avg.toFixed(2)}</td>
@@ -3433,7 +3433,7 @@ function renderKotakOrders() {
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td>${sym}</td>
+      <td><span class="broker-sym-pill">${sym}</span></td>
       <td class="${side === 'Buy' ? 'side-long' : 'side-short'}">${side}</td>
       <td>${qty}</td>
       <td>${type}</td>
@@ -4151,6 +4151,15 @@ document.querySelectorAll('[data-broker-tab]').forEach((tab) => {
 });
 
 kotakConnectBtn.addEventListener('click', () => {
+  const hasCreds = Boolean(kotakState.envConfigured || (kotakState.token && kotakState.sid));
+  if (!kotakState.stopStream && hasCreds) {
+    connectKotakOrders({
+      token: kotakState.token || '',
+      sid: kotakState.sid || '',
+      baseUrl: kotakState.baseUrl || 'https://cis.kotaksecurities.com',
+    });
+    return;
+  }
   kotakModal.classList.remove('hidden');
 });
 

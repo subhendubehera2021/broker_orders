@@ -1747,18 +1747,18 @@ body {
 /* Bottom Kotak Neo Trading Panel */
 .broker-panel {
   flex-shrink: 0;
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border);
+  background: #000000;
+  border-top: 1px solid #1e1e24;
   display: flex;
   flex-direction: column;
 }
 
 .broker-header {
-  height: 32px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  padding: 0 14px;
   gap: 12px;
 }
 
@@ -1772,88 +1772,98 @@ body {
 .broker-toggle-btn {
   border: none;
   background: transparent;
-  color: var(--text-primary);
+  color: #d1d4dc;
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  padding: 3px 6px;
-  border-radius: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
 }
 
 .broker-toggle-btn:hover {
-  background: var(--bg-hover);
+  background: #1a1a20;
+  color: #ffffff;
 }
 
 .broker-summary {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 18px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: #787b86;
+  background: #111115;
+  border: 1px solid #222228;
+  border-radius: 999px;
+  padding: 4px 14px;
 }
 
 .broker-summary strong {
-  font-family: 'JetBrains Mono', monospace;
+  font-family: inherit;
   font-variant-numeric: tabular-nums;
-  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: 5px;
 }
 
 .broker-summary strong.up {
-  color: var(--up);
+  color: #089981;
 }
 
 .broker-summary strong.down {
-  color: var(--down);
+  color: #f23645;
 }
 
 .broker-body {
-  height: 220px;
-  border-top: 1px solid var(--border);
+  height: 235px;
+  border-top: 1px solid #1a1a20;
   display: flex;
   flex-direction: column;
   min-height: 0;
+  background: #000000;
 }
 
 .broker-tabs {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--border);
+  gap: 8px;
+  padding: 10px 14px 8px;
 }
 
 .broker-tab {
   border: none;
-  background: transparent;
-  color: var(--text-muted);
+  background: #1a1a20;
+  color: #d1d4dc;
   font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 14px;
   border-radius: 999px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 
 .broker-tab:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  background: #26262f;
+  color: #ffffff;
 }
 
 .broker-tab.active {
   background: #ffffff;
   color: #000000;
+  font-weight: 600;
 }
 
 .tab-count {
-  font-size: 11px;
-  opacity: 0.8;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.78;
 }
 
 .broker-table-wrap {
@@ -1864,43 +1874,57 @@ body {
 .broker-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
-  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
 .broker-table th {
   position: sticky;
   top: 0;
-  background: var(--bg-panel);
-  color: var(--text-muted);
-  font-family: 'Inter', sans-serif;
-  font-weight: 500;
-  font-size: 11px;
+  background: #000000;
+  color: #787b86;
+  font-family: inherit;
+  font-weight: 400;
+  font-size: 12px;
   text-align: left;
-  padding: 7px 12px;
-  border-bottom: 1px solid var(--border);
+  padding: 8px 14px;
+  border-bottom: 1px solid #1a1a20;
+  z-index: 1;
 }
 
 .broker-table td {
-  padding: 7px 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
-  color: var(--text-primary);
+  padding: 10px 14px;
+  border-bottom: 1px solid #141418;
+  color: #d1d4dc;
   white-space: nowrap;
+  font-size: 13px;
 }
 
 .broker-table tr:hover td {
   background: rgba(255, 255, 255, 0.03);
 }
 
-.side-long {
-  color: #3b82f6;
+.broker-sym-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: #2962ff;
+  color: #ffffff;
+  font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.side-long {
+  color: #089981;
+  font-weight: 500;
 }
 
 .side-short {
   color: #f23645;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .pnl-pos {
