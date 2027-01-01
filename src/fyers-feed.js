@@ -1,4 +1,5 @@
 import { TIMEFRAME_SECONDS } from './data.js';
+import { startDirectFyersWs } from './fyers-ws.js';
 
 function getActiveCrudeOilSymbol() {
   const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -124,11 +125,24 @@ export function startFyersFeed({
   onError,
 }) {
   let stopped = false;
+  let stopDirectWs = null;
   let eventSource = null;
   let reconnectTimer = null;
 
   function openStream() {
     if (stopped) return;
+    if (auth && auth.trim()) {
+      stopDirectWs?.();
+      stopDirectWs = startDirectFyersWs({
+        auth: auth.trim(),
+        symbol: symbol.trim(),
+        onTick,
+        onStatus,
+        onError,
+      });
+      return;
+    }
+
     if (eventSource) {
       try {
         eventSource.close();
@@ -139,10 +153,6 @@ export function startFyersFeed({
     }
 
     const params = new URLSearchParams({ symbol: symbol.trim() });
-    if (auth && auth.trim()) {
-      params.set('auth', auth.trim());
-    }
-
     eventSource = new EventSource(`/fyers-stream?${params.toString()}`);
 
     eventSource.addEventListener('status', (ev) => {
@@ -207,6 +217,7 @@ export function startFyersFeed({
   return () => {
     stopped = true;
     clearTimeout(reconnectTimer);
+    stopDirectWs?.();
     eventSource?.close();
   };
 }

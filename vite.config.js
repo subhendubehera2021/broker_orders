@@ -341,6 +341,7 @@ export default defineConfig(({ mode }) => {
             res.end(
               JSON.stringify({
                 configured: Boolean(envAuth),
+                auth: envAuth,
                 symbol: envSymbol,
                 baseUrl: envBaseUrl,
               }),

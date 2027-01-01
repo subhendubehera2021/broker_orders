@@ -61,7 +61,7 @@ const THEMES = {
 };
 
 const state = {
-  timeframe: '15m',
+  timeframe: '1m',
   chartType: 'candlestick',
   theme: 'dark',
   showVolume: false,
@@ -861,12 +861,12 @@ function stopFyersConnection() {
 function startFyersConnection({ auth = '', symbol }) {
   stopFyersConnection();
   state.symbol = symbol;
-  state.auth = auth;
+  state.auth = auth || state.envAuth || '';
   resetChartSeries();
   let fyersDisconnectAlerted = false;
 
   state.stopFeed = startFyersFeed({
-    auth,
+    auth: state.auth,
     symbol,
     timeframe: state.timeframe,
     onHistory: (bars) => {
@@ -4381,6 +4381,7 @@ async function initApp() {
     if (res.ok) {
       const cfg = await res.json();
       state.envConfigured = Boolean(cfg.configured);
+      state.envAuth = cfg.auth || '';
       if (cfg.symbol) {
         fyersSymbolEl.value = cfg.symbol;
         state.symbol = cfg.symbol;
