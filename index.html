@@ -926,6 +926,66 @@
       </div>
     </div>
 
+    <!-- Small Bullish Pin Bar Detector Config Modal -->
+    <div id="bpb-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bpb-modal-title">
+      <div class="ls-modal-card">
+        <div class="modal-header">
+          <h2 id="bpb-modal-title">Small Bullish Pin Bar Detector</h2>
+          <button type="button" class="icon-close" id="bpb-close-btn" aria-label="Close">✕</button>
+        </div>
+
+        <div class="ls-tabs">
+          <button type="button" class="ls-tab active" data-bpb-tab="inputs">Inputs</button>
+          <button type="button" class="ls-tab" data-bpb-tab="style">Style</button>
+          <button type="button" class="ls-tab" data-bpb-tab="visibility">Visibility</button>
+        </div>
+
+        <form id="bpb-config-form" class="ls-modal-body">
+          <div id="bpb-pane-inputs" class="ls-pane">
+            <div class="ls-row">
+              <label for="bpb-atr-len">ATR Length</label>
+              <input id="bpb-atr-len" type="number" min="1" max="200" class="ls-input" value="14" />
+            </div>
+            <div class="ls-row">
+              <label for="bpb-max-atr">Maximum Candle Size (ATR)</label>
+              <input id="bpb-max-atr" type="number" min="0.1" max="10" step="0.1" class="ls-input" value="0.7" />
+            </div>
+            <div class="ls-row">
+              <label for="bpb-max-body">Maximum Body %</label>
+              <input id="bpb-max-body" type="number" min="1" max="100" step="1" class="ls-input" value="30" />
+            </div>
+            <div class="ls-row">
+              <label for="bpb-min-wick">Minimum Lower Wick %</label>
+              <input id="bpb-min-wick" type="number" min="1" max="100" step="1" class="ls-input" value="60" />
+            </div>
+            <div class="ls-row">
+              <label for="bpb-max-opp">Maximum Upper Wick %</label>
+              <input id="bpb-max-opp" type="number" min="0" max="100" step="1" class="ls-input" value="20" />
+            </div>
+          </div>
+
+          <div id="bpb-pane-style" class="ls-pane hidden">
+            <div class="ls-row">
+              <label for="bpb-color">Bullish Pin Bar Triangle</label>
+              <input id="bpb-color" type="color" class="ls-color-box" value="#00ff00" />
+            </div>
+          </div>
+
+          <div id="bpb-pane-visibility" class="ls-pane hidden">
+            <div class="panel-empty">Visible on all timeframes (1m – 1M).</div>
+          </div>
+
+          <div class="ls-footer">
+            <button type="button" class="ls-btn-outline" id="bpb-reset-btn">Defaults ▾</button>
+            <div class="ls-footer-right">
+              <button type="button" class="ls-btn-outline" id="bpb-cancel-btn">Cancel</button>
+              <button type="submit" class="ls-btn-ok">Ok</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- Kotak Neo Order WebSocket Modal -->
     <div id="kotak-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kotak-modal-title">
       <div class="modal-card">

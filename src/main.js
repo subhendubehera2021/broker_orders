@@ -35,12 +35,9 @@ import {
   placeKotakOrder,
   startKotakOrderStream,
 } from './kotak-orders.js';
-import {
-  DEFAULT_LS_CONFIG,
-  LiquiditySwingsPrimitive,
-  computeLiquiditySwings,
-} from './liquidity-swings.js';
+import { DEFAULT_LS_CONFIG, LiquiditySwingsPrimitive, computeLiquiditySwings } from './liquidity-swings.js';
 import { DEFAULT_SMC_CONFIG, SmartMoneyConceptsPrimitive } from './smart-money-concepts.js';
+import { DEFAULT_BPB_CONFIG, BullishPinBarPrimitive } from './bullish-pin-bar.js';
 import { TradeOverlaysPrimitive } from './trade-overlays.js';
 
 const THEMES = {
@@ -71,6 +68,7 @@ const state = {
   showVwap: false,
   showLiquiditySwings: true,
   showSmartMoneyConcepts: true,
+  showBullishPinBar: true,
   autoLiquiditySwingOrder: false,
   scaleMode: 'normal',
   activeTool: 'crosshair',
@@ -499,12 +497,23 @@ function loadSmcConfig() {
   }
 }
 
+function loadBpbConfig() {
+  try {
+    const raw = localStorage.getItem('tv_bpb_config');
+    return raw ? { ...DEFAULT_BPB_CONFIG, ...JSON.parse(raw) } : { ...DEFAULT_BPB_CONFIG };
+  } catch {
+    return { ...DEFAULT_BPB_CONFIG };
+  }
+}
+
 let lsConfig = loadLsConfig();
 let smcConfig = loadSmcConfig();
+let bpbConfig = loadBpbConfig();
 const countdownPrimitive = new CountdownAxisPrimitive();
 const tradeOverlaysPrimitive = new TradeOverlaysPrimitive();
 const liquiditySwingsPrimitive = new LiquiditySwingsPrimitive(lsConfig);
 const smartMoneyConceptsPrimitive = new SmartMoneyConceptsPrimitive(smcConfig);
+const bullishPinBarPrimitive = new BullishPinBarPrimitive(bpbConfig);
 
 function getDrawingStorageKey() {
   return `tv_drawings_${state.symbol}`;
@@ -531,6 +540,7 @@ function createMainSeries() {
     mainSeries.detachPrimitive(tradeOverlaysPrimitive);
     mainSeries.detachPrimitive(liquiditySwingsPrimitive);
     mainSeries.detachPrimitive(smartMoneyConceptsPrimitive);
+    mainSeries.detachPrimitive(bullishPinBarPrimitive);
     chart.removeSeries(mainSeries);
   }
 
@@ -569,6 +579,8 @@ function createMainSeries() {
   mainSeries.attachPrimitive(liquiditySwingsPrimitive);
   smartMoneyConceptsPrimitive.visible = state.showSmartMoneyConcepts;
   mainSeries.attachPrimitive(smartMoneyConceptsPrimitive);
+  bullishPinBarPrimitive.visible = state.showBullishPinBar;
+  mainSeries.attachPrimitive(bullishPinBarPrimitive);
 
   drawingManager = new DrawingManager(chart, mainSeries, {
     bars: () => state.bars,
@@ -752,6 +764,7 @@ function syncSeriesData() {
 
   liquiditySwingsPrimitive.setBars(state.bars);
   smartMoneyConceptsPrimitive.setBars(state.bars);
+  bullishPinBarPrimitive.setBars(state.bars);
 
   if (state.bars.length > 0) {
     updateHeaderTicker();
@@ -815,6 +828,9 @@ function pushLiveBarToChart(bar) {
   }
   if (state.showSmartMoneyConcepts) {
     smartMoneyConceptsPrimitive.setBars(state.bars);
+  }
+  if (state.showBullishPinBar) {
+    bullishPinBarPrimitive.setBars(state.bars);
   }
   if (state.autoLiquiditySwingOrder) {
     void maybePlaceAutoLiquiditySwingOrder(false);
@@ -1873,6 +1889,18 @@ const INDICATORS_CATALOG = [
       renderActiveIndicatorsStrip();
     },
   },
+  {
+    id: 'bullish-pin-bar',
+    name: 'Small Bullish Pin Bar Detector',
+    hasSettings: true,
+    onSettings: () => openBpbConfigModal(),
+    isActive: () => state.showBullishPinBar,
+    toggle: () => {
+      state.showBullishPinBar = !state.showBullishPinBar;
+      bullishPinBarPrimitive.setVisible(state.showBullishPinBar);
+      renderActiveIndicatorsStrip();
+    },
+  },
 ];
 
 function openLsConfigModal() {
@@ -1902,6 +1930,12 @@ function getIndicatorLegendParts(ind) {
     return {
       title: 'LuxAlgo - Smart Money Concepts',
       params: `${smcConfig.mode} ${smcConfig.style} ${smcConfig.showInternalBull} ${smcConfig.showInternalBear} ${smcConfig.internalStructureSize} ${smcConfig.showSwingBull} ${smcConfig.showSwingBear} ${smcConfig.swingStructureSize} ${smcConfig.swingsLength} ${smcConfig.internalOrderBlocksSize} ${smcConfig.swingOrderBlocksSize} ${smcConfig.orderBlockFilter} ${smcConfig.orderBlockMitigation} ${smcConfig.equalHighsLowsLength} ${smcConfig.equalHighsLowsThreshold} ${smcConfig.equalHighsLowsSize} ${smcConfig.fairValueGapsExtend}`,
+    };
+  }
+  if (ind.id === 'bullish-pin-bar') {
+    return {
+      title: 'Small Bullish Pin Bar Detector',
+      params: `${bpbConfig.atrLength} ${bpbConfig.maxCandleATR} ${bpbConfig.maxBodyPercent} ${bpbConfig.minWickPercent} ${bpbConfig.maxOppositeWick}`,
     };
   }
   if (ind.id === 'sma') return { title: 'SMA', params: '20 close 0' };
@@ -2182,6 +2216,68 @@ smcConfigForm.addEventListener('submit', (e) => {
   }
   smartMoneyConceptsPrimitive.setConfig(smcConfig);
   smcConfigModal.classList.add('hidden');
+  renderIndicatorsList();
+  renderActiveIndicatorsStrip();
+});
+
+const bpbConfigModal = document.getElementById('bpb-config-modal');
+const bpbConfigForm = document.getElementById('bpb-config-form');
+const bpbCloseBtn = document.getElementById('bpb-close-btn');
+const bpbCancelBtn = document.getElementById('bpb-cancel-btn');
+const bpbResetBtn = document.getElementById('bpb-reset-btn');
+
+function openBpbConfigModal() {
+  document.getElementById('bpb-atr-len').value = String(bpbConfig.atrLength);
+  document.getElementById('bpb-max-atr').value = String(bpbConfig.maxCandleATR);
+  document.getElementById('bpb-max-body').value = String(bpbConfig.maxBodyPercent);
+  document.getElementById('bpb-min-wick').value = String(bpbConfig.minWickPercent);
+  document.getElementById('bpb-max-opp').value = String(bpbConfig.maxOppositeWick);
+  document.getElementById('bpb-color').value = bpbConfig.color;
+  bpbConfigModal.classList.remove('hidden');
+}
+
+bpbCloseBtn.addEventListener('click', () => bpbConfigModal.classList.add('hidden'));
+bpbCancelBtn.addEventListener('click', () => bpbConfigModal.classList.add('hidden'));
+
+document.querySelectorAll('[data-bpb-tab]').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.bpbTab;
+    document.querySelectorAll('[data-bpb-tab]').forEach((t) => t.classList.toggle('active', t === tab));
+    document.getElementById('bpb-pane-inputs').classList.toggle('hidden', target !== 'inputs');
+    document.getElementById('bpb-pane-style').classList.toggle('hidden', target !== 'style');
+    document.getElementById('bpb-pane-visibility').classList.toggle('hidden', target !== 'visibility');
+  });
+});
+
+bpbConfigModal.addEventListener('click', (e) => {
+  if (e.target === bpbConfigModal) bpbConfigModal.classList.add('hidden');
+});
+
+bpbResetBtn.addEventListener('click', () => {
+  bpbConfig = { ...DEFAULT_BPB_CONFIG };
+  localStorage.setItem('tv_bpb_config', JSON.stringify(bpbConfig));
+  bullishPinBarPrimitive.setConfig(bpbConfig);
+  openBpbConfigModal();
+  renderActiveIndicatorsStrip();
+});
+
+bpbConfigForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  bpbConfig = {
+    atrLength: Math.max(1, Number(document.getElementById('bpb-atr-len').value) || 14),
+    maxCandleATR: Math.max(0.1, Number(document.getElementById('bpb-max-atr').value) || 0.7),
+    maxBodyPercent: Math.max(1, Number(document.getElementById('bpb-max-body').value) || 30),
+    minWickPercent: Math.max(1, Number(document.getElementById('bpb-min-wick').value) || 60),
+    maxOppositeWick: Math.max(0, Number(document.getElementById('bpb-max-opp').value) || 20),
+    color: document.getElementById('bpb-color').value || '#00ff00',
+  };
+  localStorage.setItem('tv_bpb_config', JSON.stringify(bpbConfig));
+  if (!state.showBullishPinBar) {
+    state.showBullishPinBar = true;
+    bullishPinBarPrimitive.setVisible(true);
+  }
+  bullishPinBarPrimitive.setConfig(bpbConfig);
+  bpbConfigModal.classList.add('hidden');
   renderIndicatorsList();
   renderActiveIndicatorsStrip();
 });
