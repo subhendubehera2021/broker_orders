@@ -1766,7 +1766,33 @@ body {
 .broker-header-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
+}
+
+.broker-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #787b86;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.broker-icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+.broker-icon-btn:hover,
+.broker-icon-btn.active {
+  background: #1a1a20;
+  color: #d1d4dc;
 }
 
 .broker-toggle-btn {
@@ -1864,6 +1890,105 @@ body {
   font-size: 12px;
   font-weight: 500;
   opacity: 0.78;
+}
+
+.orders-tab-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.orders-split-tab {
+  padding: 0;
+  gap: 0;
+}
+
+.orders-tab-main {
+  padding: 6px 14px;
+}
+
+.orders-split-tab.active .orders-tab-main {
+  padding: 6px 10px 6px 14px;
+}
+
+.orders-filter-trigger {
+  display: none;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px 6px 9px;
+  border: none;
+  border-radius: 999px;
+  background: #e4e4e9;
+  color: #000000;
+  font: inherit;
+  cursor: pointer;
+}
+
+.orders-split-tab.active .orders-filter-trigger {
+  display: inline-flex;
+}
+
+.orders-filter-caret {
+  width: 11px;
+  height: 11px;
+  transition: transform 0.14s ease;
+}
+
+.orders-tab-wrap.open .orders-filter-caret {
+  transform: rotate(180deg);
+}
+
+.orders-filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 175px;
+  background: #141418;
+  border: 1px solid #2b2b33;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.orders-filter-menu.hidden {
+  display: none;
+}
+
+.orders-filter-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: #d1d4dc;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.orders-filter-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.orders-filter-item.active {
+  background: #f2f2f7;
+  color: #000000;
+  font-weight: 500;
+}
+
+.ofm-count {
+  font-size: 12px;
+  opacity: 0.72;
+  font-variant-numeric: tabular-nums;
 }
 
 .broker-table-wrap {

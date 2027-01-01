@@ -3408,19 +3408,57 @@ function getOrderSortTime(ord) {
   return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : 0;
 }
 
+let ordersFilter = 'working';
+const ORDER_FILTER_LABELS = {
+  all: 'All',
+  working: 'Working',
+  inactive: 'Inactive',
+  filled: 'Filled',
+  cancelled: 'Cancelled',
+  rejected: 'Rejected',
+};
+
+function classifyOrderCategory(ord) {
+  const s = String(ord.ordSt || ord.stat || '').toLowerCase();
+  if (isOpenOrderStatus(s)) return 'working';
+  if (s.includes('cancel')) return 'cancelled';
+  if (s.includes('reject')) return 'rejected';
+  if (s === 'complete' || s === 'traded' || s.includes('filled')) return 'filled';
+  return 'inactive';
+}
+
 function renderKotakOrders() {
   const sortedOrders = [...kotakState.orders].sort(
     (a, b) => getOrderSortTime(b) - getOrderSortTime(a),
   );
-  ordCountEl.textContent = String(sortedOrders.length);
-  if (sortedOrders.length === 0) {
+  const counts = { all: sortedOrders.length, working: 0, inactive: 0, filled: 0, cancelled: 0, rejected: 0 };
+  for (const ord of sortedOrders) {
+    counts[classifyOrderCategory(ord)] += 1;
+  }
+  document.querySelectorAll('[data-ofm-count]').forEach((el) => {
+    const key = el.dataset.ofmCount;
+    const n = counts[key] || 0;
+    el.textContent = n > 0 ? String(n) : '';
+  });
+
+  const filterLabelEl = document.getElementById('orders-filter-label');
+  if (filterLabelEl) {
+    filterLabelEl.textContent = ORDER_FILTER_LABELS[ordersFilter] || 'All';
+  }
+  const visibleOrders =
+    ordersFilter === 'all'
+      ? sortedOrders
+      : sortedOrders.filter((ord) => classifyOrderCategory(ord) === ordersFilter);
+
+  ordCountEl.textContent = String(visibleOrders.length);
+  if (visibleOrders.length === 0) {
     ordersTbody.innerHTML =
-      '<tr><td colspan="9" class="table-empty">No Kotak Neo orders today.</td></tr>';
+      '<tr><td colspan="9" class="table-empty">No Kotak Neo orders in this filter.</td></tr>';
     return;
   }
 
   ordersTbody.innerHTML = '';
-  for (const ord of sortedOrders) {
+  for (const ord of visibleOrders) {
     const sym = ord.trdSym || ord.sym || '--';
     const side = ord.trnsTp === 'B' ? 'Buy' : 'Sell';
     const qty = ord.qty ?? ord.fldQty ?? '--';
@@ -4119,7 +4157,9 @@ function toggleBrokerPanel(forceOpen = null) {
   }
   const arrow = shouldOpen ? '⌄' : '⌃';
   brokerChevron.textContent = arrow;
-  brokerRightToggleBtn.textContent = arrow;
+  brokerRightToggleBtn.innerHTML = shouldOpen
+    ? '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.75 9 11.25l4.5-4.5"/></svg>'
+    : '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.25 9 6.75l4.5 4.5"/></svg>';
 }
 
 brokerToggleBtn.addEventListener('click', () => {
@@ -4141,14 +4181,58 @@ brokerMaximizeBtn.addEventListener('click', () => {
 document.querySelectorAll('[data-broker-tab]').forEach((tab) => {
   tab.addEventListener('click', () => {
     const target = tab.dataset.brokerTab;
+    const wasActive = tab.classList.contains('active');
     document.querySelectorAll('[data-broker-tab]').forEach((t) => {
       t.classList.toggle('active', t === tab);
     });
     document.getElementById('broker-tab-positions').classList.toggle('hidden', target !== 'positions');
     document.getElementById('broker-tab-orders').classList.toggle('hidden', target !== 'orders');
     document.getElementById('broker-tab-activity').classList.toggle('hidden', target !== 'activity');
+    if (target !== 'orders') {
+      document.getElementById('orders-filter-menu')?.classList.add('hidden');
+      document.querySelector('.orders-tab-wrap')?.classList.remove('open');
+    } else if (!wasActive) {
+      document.getElementById('orders-filter-menu')?.classList.add('hidden');
+      document.querySelector('.orders-tab-wrap')?.classList.remove('open');
+    }
   });
 });
+
+const ordersFilterTrigger = document.getElementById('orders-filter-trigger');
+const ordersFilterMenu = document.getElementById('orders-filter-menu');
+const ordersTabWrap = document.querySelector('.orders-tab-wrap');
+
+if (ordersFilterTrigger && ordersFilterMenu && ordersTabWrap) {
+  ordersFilterTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const ordersTabBtn = document.getElementById('orders-tab-btn');
+    if (ordersTabBtn && !ordersTabBtn.classList.contains('active')) {
+      ordersTabBtn.click();
+    }
+    const isHidden = ordersFilterMenu.classList.toggle('hidden');
+    ordersTabWrap.classList.toggle('open', !isHidden);
+  });
+
+  ordersFilterMenu.querySelectorAll('[data-order-filter]').forEach((item) => {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      ordersFilter = item.dataset.orderFilter || 'all';
+      ordersFilterMenu.querySelectorAll('[data-order-filter]').forEach((btn) => {
+        btn.classList.toggle('active', btn === item);
+      });
+      ordersFilterMenu.classList.add('hidden');
+      ordersTabWrap.classList.remove('open');
+      renderKotakOrders();
+    });
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!ordersTabWrap.contains(e.target)) {
+      ordersFilterMenu.classList.add('hidden');
+      ordersTabWrap.classList.remove('open');
+    }
+  });
+}
 
 kotakConnectBtn.addEventListener('click', () => {
   const hasCreds = Boolean(kotakState.envConfigured || (kotakState.token && kotakState.sid));

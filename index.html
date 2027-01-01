@@ -311,15 +311,36 @@
               <div class="broker-header-actions">
                 <button type="button" class="range-btn" id="kotak-connect-btn">Connect</button>
                 <button type="button" class="range-btn" id="kotak-refresh-btn">Refresh</button>
-                <button type="button" class="range-btn" id="broker-maximize-btn" title="Maximize / Restore Panel">⤢</button>
-                <button type="button" class="range-btn" id="broker-right-toggle-btn" title="Open / Close Panel">⌃</button>
+                <button type="button" class="broker-icon-btn" id="broker-maximize-btn" title="Maximize / Restore Panel">
+                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h3v3M6.5 14.5h-3v-3M14.5 3.5l-4 4M3.5 14.5l4-4"/></svg>
+                </button>
+                <button type="button" class="broker-icon-btn" id="broker-right-toggle-btn" title="Open / Close Panel">
+                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.25 9 6.75l4.5 4.5"/></svg>
+                </button>
               </div>
             </div>
 
             <div class="broker-body hidden" id="broker-body">
               <div class="broker-tabs">
                 <button type="button" class="broker-tab active" data-broker-tab="positions">Positions <span class="tab-count" id="pos-count">0</span></button>
-                <button type="button" class="broker-tab" data-broker-tab="orders">Orders <span class="tab-count" id="ord-count">0</span></button>
+                <div class="orders-tab-wrap">
+                  <div class="broker-tab orders-split-tab" id="orders-tab-btn" data-broker-tab="orders" role="button" tabindex="0">
+                    <span class="orders-tab-main">Orders</span>
+                    <button type="button" class="orders-filter-trigger" id="orders-filter-trigger" title="Filter Orders">
+                      <span id="orders-filter-label">Working</span>
+                      <span class="tab-count" id="ord-count">0</span>
+                      <svg class="orders-filter-caret" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                    </button>
+                  </div>
+                  <div class="orders-filter-menu hidden" id="orders-filter-menu">
+                    <button type="button" class="orders-filter-item" data-order-filter="all"><span>All</span><span class="ofm-count" data-ofm-count="all"></span></button>
+                    <button type="button" class="orders-filter-item active" data-order-filter="working"><span>Working</span><span class="ofm-count" data-ofm-count="working"></span></button>
+                    <button type="button" class="orders-filter-item" data-order-filter="inactive"><span>Inactive</span><span class="ofm-count" data-ofm-count="inactive"></span></button>
+                    <button type="button" class="orders-filter-item" data-order-filter="filled"><span>Filled</span><span class="ofm-count" data-ofm-count="filled"></span></button>
+                    <button type="button" class="orders-filter-item" data-order-filter="cancelled"><span>Cancelled</span><span class="ofm-count" data-ofm-count="cancelled"></span></button>
+                    <button type="button" class="orders-filter-item" data-order-filter="rejected"><span>Rejected</span><span class="ofm-count" data-ofm-count="rejected"></span></button>
+                  </div>
+                </div>
                 <button type="button" class="broker-tab" data-broker-tab="activity">Activity log</button>
               </div>
 
