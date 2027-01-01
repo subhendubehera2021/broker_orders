@@ -1758,6 +1758,10 @@ tfDropdownBtn.addEventListener('click', (e) => {
   const isHidden = tfPopover.classList.toggle('hidden');
   tfDropdownBtn.classList.toggle('active', !isHidden);
   if (!isHidden) {
+    const rect = tfDropdownBtn.getBoundingClientRect();
+    tfPopover.style.position = 'fixed';
+    tfPopover.style.top = `${rect.bottom + 6}px`;
+    tfPopover.style.left = `${rect.left}px`;
     renderTfPopover(tfSearchInput.value);
     tfSearchInput.focus();
   }
@@ -1778,6 +1782,11 @@ chartTypeBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   const isHidden = chartTypeMenu.classList.toggle('hidden');
   chartTypeBtn.classList.toggle('active', !isHidden);
+  if (!isHidden) {
+    const rect = chartTypeBtn.getBoundingClientRect();
+    chartTypeMenu.style.top = `${rect.bottom + 6}px`;
+    chartTypeMenu.style.left = `${rect.left}px`;
+  }
 });
 
 let indActiveCat = 'technicals';
