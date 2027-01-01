@@ -198,10 +198,23 @@ body {
   background: var(--text-muted);
 }
 
+@keyframes livePulseGreen {
+  0% {
+    box-shadow: 0 0 0 0 rgba(8, 153, 129, 0.75);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(8, 153, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(8, 153, 129, 0);
+  }
+}
+
 .action-btn.live-active .live-indicator,
+.pill-action-btn.live-active .live-indicator,
 .kotak-dot.connected {
   background: var(--up);
-  box-shadow: 0 0 8px var(--up);
+  animation: livePulseGreen 1.6s ease-out infinite;
 }
 
 .kotak-dot.connecting {
@@ -284,15 +297,37 @@ body {
 }
 
 .right-rail {
-  width: 46px;
+  width: 45px;
   flex-shrink: 0;
   background: var(--bg-panel);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 8px 0;
-  gap: 6px;
+  padding: 4px 0;
+  gap: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.right-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.right-rail-spacer {
+  flex: 1;
+  min-height: 8px;
+}
+
+.right-rail .right-rail-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.right-rail .right-rail-btn svg {
+  width: 44px;
+  height: 44px;
 }
 
 .tool-btn {

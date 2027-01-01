@@ -178,6 +178,7 @@ const panelWatchlistEl = document.getElementById('panel-watchlist');
 const panelObjectsEl = document.getElementById('panel-objects');
 const railWatchlistBtn = document.getElementById('rail-watchlist-btn');
 const railObjectsBtn = document.getElementById('rail-objects-btn');
+const railAlertsBtn = document.getElementById('rail-alerts-btn');
 const utcClockEl = document.getElementById('utc-clock');
 const zoomInBtn = document.getElementById('zoom-in-btn');
 const magnetBtn = document.getElementById('magnet-btn');
@@ -3675,6 +3676,7 @@ function openPanelTab(tabName) {
 }
 
 railWatchlistBtn.addEventListener('click', () => openPanelTab('watchlist'));
+railAlertsBtn?.addEventListener('click', () => openPanelTab('objects'));
 railObjectsBtn.addEventListener('click', () => openPanelTab('objects'));
 
 document.querySelectorAll('[data-panel-tab]').forEach((tab) => {
