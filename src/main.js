@@ -162,7 +162,6 @@ const lsTopCssEl = document.getElementById('ls-top-css');
 const lsShowBtmEl = document.getElementById('ls-show-btm');
 const lsBtmCssEl = document.getElementById('ls-btm-css');
 const lsLabelSizeEl = document.getElementById('ls-label-size');
-const quickAlertBtn = document.getElementById('quick-alert-btn');
 const autoLsOrderBtn = document.getElementById('auto-ls-order-btn');
 const undoBtn = document.getElementById('undo-btn');
 const redoBtn = document.getElementById('redo-btn');
@@ -1262,7 +1261,11 @@ fyersBtn?.addEventListener('click', () => {
 });
 
 quickSymbolBtn.addEventListener('click', () => {
-  fyersModal.classList.remove('hidden');
+  showSearchListView();
+  symbolSearchInput.value = '';
+  symbolSearchModal.classList.remove('hidden');
+  symbolSearchInput.focus();
+  void runFyersSymbolSearch();
 });
 
 fyersClose.addEventListener('click', () => {
@@ -1410,33 +1413,118 @@ const LINE_TOOL_GROUPS = [
   {
     title: 'LINES',
     items: [
-      { kind: 'trend-line', label: 'Trendline', shortcut: '⌥ T' },
-      { kind: 'ray', label: 'Ray', shortcut: '' },
-      { kind: 'info-line', label: 'Info line', shortcut: '' },
-      { kind: 'extended-line', label: 'Extended line', shortcut: '' },
-      { kind: 'trend-angle', label: 'Trend angle', shortcut: '' },
-      { kind: 'horizontal-line', label: 'Horizontal line', shortcut: '⌥ H' },
-      { kind: 'horizontal-ray', label: 'Horizontal ray', shortcut: '⌥ J' },
-      { kind: 'vertical-line', label: 'Vertical line', shortcut: '⌥ V' },
-      { kind: 'cross-line', label: 'Crossline', shortcut: '⌥ C' },
+      {
+        kind: 'trend-line',
+        label: 'Trendline',
+        shortcut: '⌥ T',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.354 21.354l14-14-.707-.707-14 14z"/><path d="M22.5 7c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'ray',
+        label: 'Ray',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M8.354 20.354l5-5-.707-.707-5 5z"/><path d="M16.354 12.354l8-8-.707-.707-8 8z"/><path d="M14.5 15c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM6.5 23c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'info-line',
+        label: 'Info line',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero" clip-rule="evenodd"><path d="M22.4989 4C21.6705 4 20.9989 4.67157 20.9989 5.5C20.9989 5.91456 21.1664 6.28904 21.4387 6.56106C21.7106 6.83282 22.0848 7 22.4989 7C23.3274 7 23.9989 6.32843 23.9989 5.5C23.9989 4.67157 23.3274 4 22.4989 4ZM19.9989 5.5C19.9989 4.11929 21.1182 3 22.4989 3C23.8796 3 24.9989 4.11929 24.9989 5.5C24.9989 6.88071 23.8796 8 22.4989 8C21.9899 8 21.5159 7.8475 21.1209 7.58617L7.58575 21.1214C7.84733 21.5165 8 21.9907 8 22.5C8 23.8807 6.88071 25 5.5 25C4.11929 25 3 23.8807 3 22.5C3 21.1193 4.11929 20 5.5 20C6.00932 20 6.48351 20.1527 6.87864 20.4143L20.4136 6.87929C20.1518 6.48403 19.9989 6.0096 19.9989 5.5ZM5.5 21C4.67157 21 4 21.6716 4 22.5C4 23.3284 4.67157 24 5.5 24C6.32843 24 7 23.3284 7 22.5C7 22.0856 6.83265 21.7113 6.56066 21.4393C6.28867 21.1673 5.91435 21 5.5 21Z"/><path d="M16 19.5C16 18.1193 17.1193 17 18.5 17H23.5C24.8807 17 26 18.1193 26 19.5V22.5C26 23.8807 24.8807 25 23.5 25H18.5C17.1193 25 16 23.8807 16 22.5V19.5ZM18.5 18C17.6716 18 17 18.6716 17 19.5V22.5C17 23.3284 17.6716 24 18.5 24H23.5C24.3284 24 25 23.3284 25 22.5V19.5C25 18.6716 24.3284 18 23.5 18H18.5Z"/></g></svg>',
+      },
+      {
+        kind: 'extended-line',
+        label: 'Extended line',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M4.354 25.354l5-5-.707-.707-5 5z"/><path d="M12.354 17.354l5-5-.707-.707-5 5z"/><path d="M20.354 9.354l5-5-.707-.707-5 5z"/><path d="M18.5 12c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM10.5 20c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'trend-angle',
+        label: 'Trend angle',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M15.5 22.5c0-2.697-1.073-5.225-2.947-7.089l-.705.709c1.687 1.679 2.652 3.952 2.652 6.38h1z"/><path d="M7.354 21.354l14-14-.707-.707-14 14z"/><path d="M7.5 23h16.5v-1h-16.5z"/><path d="M22.5 7c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'horizontal-line',
+        label: 'Horizontal line',
+        shortcut: '⌥ H',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M4 15h8.5v-1h-8.5zM16.5 15h8.5v-1h-8.5z"/><path d="M14.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'horizontal-ray',
+        label: 'Horizontal ray',
+        shortcut: '⌥ J',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M8.5 15h16.5v-1h-16.5z"/><path d="M6.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'vertical-line',
+        label: 'Vertical line',
+        shortcut: '⌥ V',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M15 12.5v-8.5h-1v8.5zM14 16.5v8.5h1v-8.5z"/><path d="M14.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'cross-line',
+        label: 'Crossline',
+        shortcut: '⌥ C',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M4 15h8.5v-1h-8.5zM16.5 15h8.5v-1h-8.5z"/><path d="M15 12v-8.5h-1v8.5zM14 16.5v8.5h1v-8.5z"/><path d="M14.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
     ],
   },
   {
     title: 'CHANNELS',
     items: [
-      { kind: 'parallel-channel', label: 'Parallel channel', shortcut: '' },
-      { kind: 'regression-trend', label: 'Regression trend', shortcut: '' },
-      { kind: 'flat-top-bottom', label: 'Flat top/bottom', shortcut: '' },
-      { kind: 'disjoint-channel', label: 'Disjoint channel', shortcut: '' },
+      {
+        kind: 'parallel-channel',
+        label: 'Parallel channel',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M8.354 18.354l10-10-.707-.707-10 10zM12.354 25.354l5-5-.707-.707-5 5z"/><path d="M20.354 17.354l5-5-.707-.707-5 5z"/><path d="M19.5 8c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM6.5 21c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM18.5 20c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'regression-trend',
+        label: 'Regression trend',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.551 17.98l13.284-7.033-.468-.884-13.284 7.033z"/><path d="M6 11.801l16-8.471v4.17h1v-5.83l-18 9.529v5.301h1z"/><path d="M6 24.67v-4.17h-1v5.83l18-9.529v-5.301h-1v4.699z"/><path d="M5.5 20c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM22.5 11c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'flat-top-bottom',
+        label: 'Flat top/bottom',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.5 23h13v-1h-13z"/><path d="M7.55 13.088l13.29-6.254-.426-.905-13.29 6.254z"/><path d="M5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 15c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM22.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM22.5 7c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'disjoint-channel',
+        label: 'Disjoint channel',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M20.534 4.664l-13.318 4.701.333.943 13.318-4.701zM20.802 22.371l-13.285-4.689-.333.943 13.285 4.689z"/><path d="M5.5 12c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM22.5 6c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 19c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM22.5 25c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
     ],
   },
   {
     title: 'PITCHFORKS',
     items: [
-      { kind: 'pitchfork', label: 'Pitchfork', shortcut: '' },
-      { kind: 'schiff-pitchfork', label: 'Schiff pitchfork', shortcut: '' },
-      { kind: 'modified-schiff-pitchfork', label: 'Modified Schiff pitchfork', shortcut: '' },
-      { kind: 'inside-pitchfork', label: 'Inside pitchfork', shortcut: '' },
+      {
+        kind: 'pitchfork',
+        label: 'Pitchfork',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.275 21.432l12.579-12.579-.707-.707-12.579 12.579z"/><path d="M6.69 13.397l7.913 7.913.707-.707-7.913-7.913zM7.149 10.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M18.149 21.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 13c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM16.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'schiff-pitchfork',
+        label: 'Schiff pitchfork',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M10.275 20.432l11.579-11.579-.707-.707-11.579 11.579z"/><path d="M8.336 13.043l8.621 8.621.707-.707-8.621-8.621zM9.149 10.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M20.149 21.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M6.5 23h10v-1h-10z"/><path d="M4.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM7.5 13c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM18.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'modified-schiff-pitchfork',
+        label: 'Modified Schiff pitchfork',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.854 22.854l14-14-.707-.707-14 14z"/><path d="M8.336 13.043l8.621 8.621.707-.707-8.621-8.621zM9.149 10.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M20.149 21.558l7.058-7.058-.707-.707-7.058 7.058z"/><path d="M5.5 23h11v-1h-11z"/><path d="M7.5 13c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM18.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM3.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
+      {
+        kind: 'inside-pitchfork',
+        label: 'Inside pitchfork',
+        shortcut: '',
+        svg: '<svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M6.5 23h12v-1h-12z"/><path d="M21.596 20.715l3.091-9.66-.952-.305-3.091 9.66z"/><path d="M8.413 22.664l1.95-6.094-.952-.305-1.95 6.094z"/><path d="M11.602 12.695l3.085-9.641-.952-.305-3.085 9.641z"/><path d="M11.783 16.167l6.817 5.454.625-.781-6.817-5.454z"/><path d="M15.976 18.652l3.711-11.598-.952-.305-3.711 11.598z"/><path d="M4.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM10.5 16c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM20.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>',
+      },
     ],
   },
 ];
@@ -1458,10 +1546,11 @@ function renderLinesPopover() {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `lines-item${state.activeTool === item.kind ? ' active' : ''}`;
-      btn.innerHTML = `<span>${item.label}</span>${item.shortcut ? `<span class="lines-item-shortcut">${item.shortcut}</span>` : ''}`;
+      btn.innerHTML = `<span class="lines-item-icon">${item.svg}</span><span class="lines-item-label">${item.label}</span>${item.shortcut ? `<span class="lines-item-shortcut">${item.shortcut}</span>` : ''}`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         linesToolBtn.dataset.tool = item.kind;
+        linesToolBtn.innerHTML = `${item.svg}<span class="tool-caret">▸</span>`;
         setActiveTool(item.kind);
         linesPopover.classList.add('hidden');
       });
@@ -1473,7 +1562,7 @@ function renderLinesPopover() {
 linesToolBtn.addEventListener('click', (e) => {
   e.stopPropagation();
   const rect = linesToolBtn.getBoundingClientRect();
-  linesPopover.style.top = `${Math.round(rect.top)}px`;
+  linesPopover.style.top = `${Math.max(8, Math.min(Math.round(rect.top) - 24, window.innerHeight - 540))}px`;
   renderLinesPopover();
   linesPopover.classList.toggle('hidden');
 });
@@ -2020,7 +2109,7 @@ const TF_GROUPS = [
   { title: 'HOURS', items: ['1H', '2H', '3H', '4H'] },
   { title: 'DAYS', items: ['1D', '1W', '1M'] },
 ];
-const TF_FAVORITES = new Set(['1m', '3m', '5m', '15m', '1H', '1D']);
+const TF_FAVORITES = new Set(['1m', '3m', '5m', '15m']);
 
 function selectTimeframe(tf) {
   state.timeframe = tf;
@@ -2060,7 +2149,8 @@ function renderTfPopover(filter = '') {
       if (TF_FAVORITES.has(tf)) {
         const star = document.createElement('span');
         star.className = 'tf-chip-star';
-        star.textContent = '★';
+        star.innerHTML =
+          '<svg viewBox="0 0 18 18" width="12" height="12" fill="none"><path fill="currentColor" d="M9 1l2.35 4.76 5.26.77-3.8 3.7.9 5.24L9 13l-4.7 2.47.9-5.23-3.8-3.71 5.25-.77L9 1z"/></svg>';
         btn.appendChild(star);
       }
       btn.addEventListener('click', () => {
@@ -2693,17 +2783,6 @@ redoBtn.addEventListener('click', () => {
       title: entry.item.label.startsWith('H-Line') ? '' : entry.item.label,
     });
   }
-});
-
-quickAlertBtn.addEventListener('click', () => {
-  if (state.bars.length === 0) return;
-  const lastClose = state.bars[state.bars.length - 1].close;
-  addChartPriceLine({
-    price: lastClose,
-    color: '#f59e0b',
-    lineStyle: LineStyle.Dashed,
-    title: `Alert ${lastClose.toFixed(2)}`,
-  });
 });
 
 quickSellBtn.addEventListener('click', () => {
@@ -3419,6 +3498,8 @@ async function runFyersSymbolSearch() {
 
 symbolPillBtn.addEventListener('click', () => {
   showSearchListView();
+  const currentQuery = (symbolPillLabel?.textContent || state.symbol.split(':').pop() || '').trim();
+  symbolSearchInput.value = currentQuery;
   symbolSearchModal.classList.remove('hidden');
   symbolSearchInput.focus();
   symbolSearchInput.select();
@@ -4889,9 +4970,10 @@ function toggleBrokerPanel(forceOpen = null) {
     brokerMaximizeBtn.classList.remove('active');
   }
   brokerToggleBtn.classList.toggle('open', shouldOpen);
+  brokerRightToggleBtn.title = shouldOpen ? 'Close panel' : 'Open panel';
   brokerRightToggleBtn.innerHTML = shouldOpen
-    ? '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.75 9 11.25l4.5-4.5"/></svg>'
-    : '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.25 9 6.75l4.5 4.5"/></svg>';
+    ? '<svg viewBox="0 0 19 12" width="19" height="12" fill="none"><path stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" d="M1 4l8.5 6.5L18 4"/></svg>'
+    : '<svg viewBox="0 0 19 12" width="19" height="12" fill="none"><path stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" d="M1 8l8.5-6.5L18 8"/></svg>';
 }
 
 brokerToggleBtn.addEventListener('click', () => {

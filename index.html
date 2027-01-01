@@ -82,12 +82,11 @@
         <div class="topbar-group">
           <button type="button" class="symbol-pill" id="symbol-pill-btn" title="Search FYERS Symbol">
             <span id="symbol-pill-label" class="symbol-pill-label">CRUDEOIL27JANFUT</span>
-            <span class="symbol-pill-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 5v14M8 8h3v7H8zM16 4v16M16 9h3v6h-3z"/></svg>
-            </span>
           </button>
 
-          <button type="button" class="circle-plus-btn" id="quick-symbol-btn" title="Open FYERS Symbol &amp; Token">+</button>
+          <button type="button" class="circle-plus-btn" id="quick-symbol-btn" title="Search Symbol" aria-label="Search Symbol">
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M13.5 6a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM4 14.5a9.5 9.5 0 1 1 19 0 9.5 9.5 0 0 1-19 0z"/><path fill="currentColor" d="M9 14h4v-4h1v4h4v1h-4v4h-1v-4H9v-1z"/></svg>
+          </button>
 
           <div class="divider"></div>
 
@@ -98,18 +97,19 @@
                 <button type="button" class="seg-btn" data-tf="3m">3m</button>
                 <button type="button" class="seg-btn" data-tf="5m">5m</button>
                 <button type="button" class="seg-btn" data-tf="15m">15m</button>
-                <button type="button" class="seg-btn" data-tf="1H">1h</button>
-                <button type="button" class="seg-btn" data-tf="1D">D</button>
               </div>
-              <button type="button" class="top-icon-btn tf-chevron-btn" id="tf-dropdown-btn" title="All Chart Intervals">
-                <svg class="chevron-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+              <button type="button" class="top-icon-btn tf-chevron-btn" id="tf-dropdown-btn" title="Chart interval" aria-label="Chart interval">
+                <svg viewBox="0 0 16 8" width="16" height="8"><path fill="currentColor" d="M0 1.475l7.396 6.04.596.485.593-.49L16 1.39 14.807 0 7.393 6.122 8.58 6.12 1.186.08z"/></svg>
               </button>
             </div>
             <div id="tf-popover" class="tf-popover hidden">
               <div class="tf-popover-head">
                 <span>Chart interval</span>
+                <button type="button" class="tf-edit-btn" id="tf-edit-btn" title="Edit list" aria-label="Edit list">
+                  <svg viewBox="0 0 18 18" width="18" height="18" fill="none"><path fill="currentColor" d="M12.174 3c.39-.004.781.148 1.079.445l1.303 1.299c.292.291.443.682.444 1.065.001.384-.148.76-.44 1.055L13.378 8.05l-6.513 6.507a1.5 1.5 0 0 1-1.06.438H3.003v-2.801a1.5 1.5 0 0 1 .438-1.06L9.95 4.621l1.187-1.18a1.5 1.5 0 0 1 1.038-.44M4.15 11.842a.5.5 0 0 0-.146.354v1.801h1.802a.5.5 0 0 0 .353-.145l6.157-6.153-2.013-2.015zm8.398-7.69a.5.5 0 0 0-.706 0l-.831.826 2.013 2.014.828-.832a.5.5 0 0 0-.002-.707z"/></svg>
+                </button>
               </div>
-              <input id="tf-search-input" type="text" class="tf-search-input" placeholder="Search: 5m, 2h, 1D" autocomplete="off" />
+              <input id="tf-search-input" type="text" class="tf-search-input" placeholder="Search or add: 5m, 2h, 1D" autocomplete="off" />
               <div id="tf-sections" class="tf-sections"></div>
             </div>
           </div>
@@ -124,11 +124,6 @@
           <button type="button" class="top-icon-btn" id="quick-options-btn" title="Option Chain for Current Chart">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/></svg>
             <span>Options</span>
-          </button>
-
-          <button type="button" class="top-icon-btn" id="quick-alert-btn" title="Add Alert at Last Price (Alt+A)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3 2 6M22 6l-3-3"/></svg>
-            <span>Alert</span>
           </button>
 
           <button type="button" class="pill-action-btn" id="auto-ls-order-btn" title="Auto-place 1 order on active Liquidity Swing level (no duplicates)">
@@ -183,56 +178,56 @@
         <!-- Left Drawing Toolbar -->
         <aside class="left-toolbar" id="drawing-toolbar" aria-label="Drawing Tools">
           <button type="button" class="tool-btn active" data-tool="crosshair" title="Crosshair (Esc)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M12 2.5V9M12 15v6.5M2.5 12H9M15 12h6.5"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor"><path d="M18 15h8v-1h-8z"/><path d="M14 18v8h1v-8zM14 3v8h1v-8zM3 15h8v-1h-8z"/></g></svg>
           </button>
           <div class="tool-flyout-wrap">
             <button type="button" class="tool-btn" id="lines-tool-btn" data-tool="trend-line" title="Lines, Channels &amp; Pitchforks">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="18.5" r="2.1"/><circle cx="18.5" cy="5.5" r="2.1"/><path d="M7.1 16.9 16.9 7.1"/></svg>
+              <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M7.354 21.354l14-14-.707-.707-14 14z"/><path d="M22.5 7c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>
               <span class="tool-caret">▸</span>
             </button>
             <div id="lines-popover" class="lines-popover hidden" role="menu"></div>
           </div>
           <button type="button" class="tool-btn" data-tool="fib-retracement" title="Fib Retracement">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"><path d="M3.5 5.5h17M3.5 9.8h12.5M19.5 9.8h1M3.5 14.2h17M3.5 18.5h1.5M8.5 18.5h12"/><circle cx="17.8" cy="9.8" r="1.6"/><circle cx="6.8" cy="18.5" r="1.6"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M3 5h22v-1h-22z"/><path d="M3 17h22v-1h-22z"/><path d="M3 11h19.5v-1h-19.5z"/><path d="M5.5 23h19.5v-1h-19.5z"/><path d="M3.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM24.5 12c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="long-position" title="Long Position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 13h17M5 4.5h14V13H5zM5 13h14v6.5H5z"/><path d="m9.2 10 2.8-2.8L14.8 10"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M20.449 8.505l2.103 9.112.974-.225-2.103-9.112zM13.943 14.011l7.631 4.856.537-.844-7.631-4.856zM14.379 11.716l4.812-3.609-.6-.8-4.812 3.609zM10.96 13.828l-4.721 6.744.819.573 4.721-6.744zM6.331 20.67l2.31-13.088-.985-.174-2.31 13.088zM9.041 7.454l1.995 3.492.868-.496-1.995-3.492z"/><path d="M8.5 7c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM5.5 24c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM12.5 14c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM20.5 8c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5zM23.5 21c.828 0 1.5-.672 1.5-1.5s-.672-1.5-1.5-1.5-1.5.672-1.5 1.5.672 1.5 1.5 1.5zm0 1c-1.381 0-2.5-1.119-2.5-2.5s1.119-2.5 2.5-2.5 2.5 1.119 2.5 2.5-1.119 2.5-2.5 2.5z"/></g></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="short-position" title="Short Position">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11h17M5 4.5h14V11H5zM5 11h14v8.5H5z"/><path d="m9.2 14 2.8 2.8L14.8 14"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M5.5 20c1.2 0 2.22.86 2.45 2H25v1H7.95a2.5 2.5 0 1 1-2.45-3m0 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3m9.52-7q.53 0 .93.2l.2.1q.27.17.46.43l.06.1q.2.3.25.73v.02h-.82v-.01a1 1 0 0 0-.36-.55 1.2 1.2 0 0 0-.73-.2q-.22 0-.4.06l-.12.04a1 1 0 0 0-.36.3 1 1 0 0 0-.13.43v.01q0 .2.09.34t.26.25q.19.1.48.2l.76.21q.71.2 1.06.57l.08.1q.27.36.27.9v.02q0 .45-.2.81l-.07.1a2 2 0 0 1-.72.62q-.45.22-1.02.22-.42 0-.77-.1l-.22-.1a2 2 0 0 1-.7-.55 2 2 0 0 1-.3-.84v-.02h.86v.01q.1.36.39.57t.76.22q.34 0 .59-.11a1 1 0 0 0 .4-.31l.06-.1q.09-.17.08-.36a1 1 0 0 0-.1-.38l-.1-.1a1.5 1.5 0 0 0-.65-.34l-.78-.21q-.46-.13-.77-.34-.3-.21-.45-.51-.14-.3-.14-.73 0-.5.24-.88l.06-.09q.24-.32.61-.5.43-.23.96-.23M25 12H5v-1h20zM5.5 4c1.2 0 2.22.86 2.45 2H25v1H7.95A2.5 2.5 0 1 1 5.5 4m0 1a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3"/></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="rectangle" title="Rectangle">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="6" width="16" height="12" rx="1.5"/><circle cx="4" cy="6" r="1.5" fill="currentColor"/><circle cx="20" cy="18" r="1.5" fill="currentColor"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="nonzero"><path d="M1.789 23l.859-.854.221-.228c.18-.19.38-.409.597-.655.619-.704 1.238-1.478 1.815-2.298.982-1.396 1.738-2.776 2.177-4.081 1.234-3.667 5.957-4.716 8.923-1.263 3.251 3.785-.037 9.38-5.379 9.38h-9.211zm9.211-1c4.544 0 7.272-4.642 4.621-7.728-2.45-2.853-6.225-2.015-7.216.931-.474 1.408-1.273 2.869-2.307 4.337-.599.852-1.241 1.653-1.882 2.383l-.068.078h6.853z"/><path d="M18.182 6.002l-1.419 1.286c-1.031.935-1.075 2.501-.096 3.48l1.877 1.877c.976.976 2.553.954 3.513-.045l5.65-5.874-.721-.693-5.65 5.874c-.574.596-1.507.609-2.086.031l-1.877-1.877c-.574-.574-.548-1.48.061-2.032l1.419-1.286-.672-.741z"/></g></svg>
           </button>
           <button type="button" class="tool-btn" data-tool="text" title="Text">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.8V5h14v1.8M12 5v14M9.2 19h5.6"/></svg>
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M8 6.5c0-.28.22-.5.5-.5H14v16h-2v1h5v-1h-2V6h5.5c.28 0 .5.22.5.5V9h1V6.5c0-.83-.67-1.5-1.5-1.5h-12C7.67 5 7 5.67 7 6.5V9h1V6.5Z"/></svg>
           </button>
 
           <div class="tool-divider"></div>
 
-          <button type="button" class="tool-btn" data-tool="price-range" title="Price Range Measure">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="m16.8 3.2 4 4L7.2 20.8l-4-4zM13.5 6.5l2.1 2.1M10.5 9.5l1.6 1.6M7.5 12.5l2.1 2.1"/></svg>
+          <button type="button" class="tool-btn" data-tool="price-range" title="Measure">
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M2 9.75a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h24a1.5 1.5 0 0 0 1.5-1.5v-5.5a1.5 1.5 0 0 0-1.5-1.5zm0 1h3v2.5h1v-2.5h3.25v3.9h1v-3.9h3.25v2.5h1v-2.5h3.25v3.9h1v-3.9H22v2.5h1v-2.5h3a.5.5 0 0 1 .5.5v5.5a.5.5 0 0 1-.5.5H2a.5.5 0 0 1-.5-.5v-5.5a.5.5 0 0 1 .5-.5z" transform="rotate(-45 14 14)"/></svg>
           </button>
-          <button type="button" class="tool-btn" id="zoom-in-btn" title="Zoom In">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m19.8 19.8-4.5-4.5M10.5 7.8v5.4M7.8 10.5h5.4"/></svg>
+          <button type="button" class="tool-btn" id="zoom-in-btn" title="Zoom in">
+            <svg viewBox="0 0 28 28" width="28" height="28" fill="currentColor"><path d="M17.646 18.354l4 4 .708-.708-4-4z"/><path d="M12.5 21a8.5 8.5 0 1 1 0-17 8.5 8.5 0 0 1 0 17zm0-1a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15z"/><path d="M9 13h7v-1H9z"/><path d="M13 16V9h-1v7z"/></svg>
           </button>
 
           <div class="tool-divider"></div>
 
-          <button type="button" class="tool-btn" id="magnet-btn" title="Weak Magnet (Snap to OHLC)">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.5v7a5.8 5.8 0 0 0 11.6 0v-7h-3.2v7a2.6 2.6 0 0 1-5.2 0v-7zM6.2 7.8h3.2M14.6 7.8h3.2"/></svg>
+          <button type="button" class="tool-btn" id="magnet-btn" title="Magnet mode (Snap to OHLC)">
+            <svg viewBox="0 0 28 28" width="28" height="28"><g fill="currentColor" fill-rule="evenodd"><path fill-rule="nonzero" d="M14 10a2 2 0 0 0-2 2v11H6V12c0-4.416 3.584-8 8-8s8 3.584 8 8v11h-6V12a2 2 0 0 0-2-2zm-3 2a3 3 0 0 1 6 0v10h4V12c0-3.864-3.136-7-7-7s-7 3.136-7 7v10h4V12z"/><path d="M6.5 18h5v1h-5zm10 0h5v1h-5z"/></g></svg>
           </button>
-          <button type="button" class="tool-btn" id="keep-drawing-btn" title="Stay in Drawing Mode">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16.8 9.2-9.2 3.2 3.2L7.2 20H4zM14.2 6.6l1.8-1.8 3.2 3.2-1.8 1.8"/><circle cx="18" cy="17.5" r="2.2"/></svg>
+          <button type="button" class="tool-btn" id="keep-drawing-btn" title="Keep drawing">
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M17.27 4.56a2.5 2.5 0 0 0-3.54 0l-.58.59-9 9-1 1-.15.14V20h4.7l.15-.15 1-1 9-9 .59-.58a2.5 2.5 0 0 0 0-3.54l-1.17-1.17Zm-2.83.7a1.5 1.5 0 0 1 2.12 0l1.17 1.18a1.5 1.5 0 0 1 0 2.12l-.23.23-3.3-3.29.24-.23Zm-.94.95 3.3 3.29-8.3 8.3-3.3-3.3 8.3-8.3Zm-9 9 3.3 3.29-.5.5H4v-3.3l.5-.5Zm16.5.29a1.5 1.5 0 0 0-3 0V18h4.5c.83 0 1.5.67 1.5 1.5v4c0 .83-.67 1.5-1.5 1.5h-6a1.5 1.5 0 0 1-1.5-1.5v-4c0-.83.67-1.5 1.5-1.5h.5v-2.5a2.5 2.5 0 0 1 5 0v.5h-1v-.5ZM16.5 19a.5.5 0 0 0-.5.5v4c0 .28.22.5.5.5h6a.5.5 0 0 0 .5-.5v-4a.5.5 0 0 0-.5-.5h-6Zm2.5 4v-2h1v2h-1Z"/></svg>
           </button>
-          <button type="button" class="tool-btn" id="lock-drawings-btn" title="Lock All Drawings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="10.8" width="13" height="9" rx="2"/><path d="M8.8 10.8V7.8a3.2 3.2 0 0 1 6.4 0v3"/><circle cx="12" cy="15.3" r="1" fill="currentColor"/></svg>
+          <button type="button" class="tool-btn" id="lock-drawings-btn" title="Lock drawings and indicators">
+            <svg viewBox="0 0 28 28" width="28" height="28" fill="none"><path fill="currentColor" d="M9.877 3.607a3.997 3.997 0 0 1 5.508 1.27l.026.043-.848.53-.01-.017-.005.004a2.998 2.998 0 0 0-5.474 2.226 3 3 0 0 0 .302.79l.08.133L10.964 11H19.5l.256.012A2.5 2.5 0 0 1 22 13.5v7a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 6 20.5v-7a2.5 2.5 0 0 1 2.244-2.488L8.5 11h1.27L8.612 9.15a4 4 0 0 1-.58-1.645 4 4 0 0 1 1.845-3.898M8.5 12A1.5 1.5 0 0 0 7 13.5v7A1.5 1.5 0 0 0 8.5 22h11a1.5 1.5 0 0 0 1.5-1.5v-7a1.5 1.5 0 0 0-1.5-1.5zm5.5 3a1 1 0 0 1 1 1v2a1 1 0 0 1-2 0v-2a1 1 0 0 1 1-1"/></svg>
           </button>
-          <button type="button" class="tool-btn" id="hide-drawings-btn" title="Hide All Drawings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 12s3.8-5.8 9.8-5.8S21.8 12 21.8 12s-3.8 5.8-9.8 5.8S2.2 12 2.2 12Z"/><circle cx="12" cy="12" r="2.6"/></svg>
+          <button type="button" class="tool-btn" id="hide-drawings-btn" title="Hide all drawings">
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M5 10.76l-.41-.72-.03-.04.03-.04a15 15 0 012.09-2.9c1.47-1.6 3.6-3.12 6.32-3.12 2.73 0 4.85 1.53 6.33 3.12a15.01 15.01 0 012.08 2.9l.03.04-.03.04a15 15 0 01-2.09 2.9c-1.47 1.6-3.6 3.12-6.32 3.12-2.73 0-4.85-1.53-6.33-3.12a15 15 0 01-1.66-2.18zm17.45-.98L22 10l.45.22-.01.02a5.04 5.04 0 01-.15.28 16.01 16.01 0 01-2.23 3.1c-1.56 1.69-3.94 3.44-7.06 3.44-3.12 0-5.5-1.75-7.06-3.44a16 16 0 01-2.38-3.38v-.02h-.01L4 10l-.45-.22.01-.02a5.4 5.4 0 01.15-.28 16 16 0 012.23-3.1C7.5 4.69 9.88 2.94 13 2.94c3.12 0 5.5 1.75 7.06 3.44a16.01 16.01 0 012.38 3.38v.02h.01zM22 10l.45-.22.1.22-.1.22L22 10zM3.55 9.78L4 10l-.45.22-.1-.22.1-.22zm6.8.22A2.6 2.6 0 0113 7.44 2.6 2.6 0 0115.65 10 2.6 2.6 0 0113 12.56 2.6 2.6 0 0110.35 10zM13 6.44A3.6 3.6 0 009.35 10 3.6 3.6 0 0013 13.56c2 0 3.65-1.58 3.65-3.56A3.6 3.6 0 0013 6.44zm7.85 12l.8-.8.7.71-.79.8a.5.5 0 000 .7l.59.59c.2.2.5.2.7 0l1.8-1.8.7.71-1.79 1.8a1.5 1.5 0 01-2.12 0l-.59-.59a1.5 1.5 0 010-2.12zM16.5 21.5l-.35-.35a.5.5 0 00-.07.07l-1 1.5-1 1.5a.5.5 0 00.42.78h4a2.5 2.5 0 001.73-.77A2.5 2.5 0 0021 22.5a2.5 2.5 0 00-.77-1.73A2.5 2.5 0 0018.5 20a3.1 3.1 0 00-1.65.58 5.28 5.28 0 00-.69.55v.01h-.01l.35.36zm.39.32l-.97 1.46-.49.72h3.07c.34 0 .72-.17 1.02-.48.3-.3.48-.68.48-1.02 0-.34-.17-.72-.48-1.02-.3-.3-.68-.48-1.02-.48-.35 0-.75.18-1.1.42a4.27 4.27 0 00-.51.4z"/></svg>
           </button>
-          <button type="button" class="tool-btn" id="clear-drawings-btn" title="Remove All Drawings &amp; Lines">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M4.2 6.8h15.6M9.2 6.8V4.5h5.6v2.3M7.2 6.8l.9 12.7h7.8l.9-12.7M10.2 10.5v5.5M13.8 10.5v5.5"/></svg>
+          <button type="button" class="tool-btn" id="clear-drawings-btn" title="Remove objects">
+            <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M18 7h5v1h-2.01l-1.33 14.64a1.5 1.5 0 0 1-1.5 1.36H9.84a1.5 1.5 0 0 1-1.49-1.36L7.01 8H5V7h5V6c0-1.1.9-2 2-2h4a2 2 0 0 1 2 2v1Zm-6-2a1 1 0 0 0-1 1v1h6V6a1 1 0 0 0-1-1h-4ZM8.02 8l1.32 14.54a.5.5 0 0 0 .5.46h8.33a.5.5 0 0 0 .5-.46L19.99 8H8.02Z"/></svg>
           </button>
         </aside>
 
@@ -266,7 +261,9 @@
 
             <button type="button" id="hover-plus-btn" class="hover-plus-btn hidden" title="Add Alert, Order or Line">+</button>
             <div id="drawing-action-bar" class="drawing-action-bar hidden">
-              <span class="dab-grip" aria-hidden="true">⋮⋮</span>
+              <span class="dab-grip" aria-hidden="true">
+                <svg viewBox="0 0 8 12" width="8" height="12" fill="currentColor"><rect width="2" height="2" rx="1"/><rect width="2" height="2" rx="1" y="5"/><rect width="2" height="2" rx="1" y="10"/><rect width="2" height="2" rx="1" x="6"/><rect width="2" height="2" rx="1" x="6" y="5"/><rect width="2" height="2" rx="1" x="6" y="10"/></svg>
+              </span>
               <label class="dab-btn dab-color-wrap" title="Line Color">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m4 17 9.5-9.5 3 3L7 20H4zM15 6l3 3"/></svg>
                 <span id="dab-color-bar" class="dab-color-bar"></span>
@@ -279,16 +276,16 @@
                 <span id="dab-style-label">---</span>
               </button>
               <button type="button" class="dab-btn" id="dab-alert-btn" title="Add Alert at Price">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="7"/><path d="M12 10v3l2 1.5M5 4 3 6M19 4l2 2"/></svg>
+                <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="m19.54 4.5 3.96 4.32-.74.68-3.96-4.32.74-.68ZM7.46 4.5 3.5 8.82l.74.68L8.2 5.18l-.74-.68ZM19.74 10.33A7.5 7.5 0 0 1 21 14.5v.5h1v-.5a8.5 8.5 0 1 0-8.5 8.5h.5v-1h-.5a7.5 7.5 0 1 1 6.24-11.67Z"/><path fill="currentColor" d="M13 9v5h-3v1h4V9h-1ZM19 20v-4h1v4h4v1h-4v4h-1v-4h-4v-1h4Z"/></svg>
               </button>
               <button type="button" class="dab-btn" id="dab-lock-btn" title="Lock / Unlock Drawing">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3"/></svg>
+                <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" fill-rule="evenodd" d="M14 6a3 3 0 0 0-3 3v3h8.5a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 6 21.5v-7A2.5 2.5 0 0 1 8.5 12H10V9a4 4 0 0 1 8 0h-1a3 3 0 0 0-3-3zm-1 11a1 1 0 1 1 2 0v2a1 1 0 1 1-2 0v-2zm-6-2.5c0-.83.67-1.5 1.5-1.5h11c.83 0 1.5.67 1.5 1.5v7c0 .83-.67 1.5-1.5 1.5h-11A1.5 1.5 0 0 1 7 21.5v-7z"/></svg>
               </button>
               <button type="button" class="dab-btn" id="dab-hide-btn" title="Hide Selected">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg>
               </button>
               <button type="button" class="dab-btn danger" id="dab-delete-btn" title="Delete Selected (Del)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/></svg>
+                <svg viewBox="0 0 28 28" width="28" height="28"><path fill="currentColor" d="M18 7h5v1h-2.01l-1.33 14.64a1.5 1.5 0 0 1-1.5 1.36H9.84a1.5 1.5 0 0 1-1.49-1.36L7.01 8H5V7h5V6c0-1.1.9-2 2-2h4a2 2 0 0 1 2 2v1Zm-6-2a1 1 0 0 0-1 1v1h6V6a1 1 0 0 0-1-1h-4ZM8.02 8l1.32 14.54a.5.5 0 0 0 .5.46h8.33a.5.5 0 0 0 .5-.46L19.99 8H8.02Z"/></svg>
               </button>
             </div>
             <div id="plus-menu" class="plus-menu hidden" role="menu"></div>
@@ -383,11 +380,11 @@
               </div>
               <div class="broker-header-actions">
                 <button type="button" class="range-btn broker-connect-pill-btn" id="kotak-connect-btn">Connect Broker</button>
-                <button type="button" class="broker-icon-btn" id="broker-right-toggle-btn" title="Open / Close Panel">
-                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.25 9 6.75l4.5 4.5"/></svg>
+                <button type="button" class="broker-icon-btn" id="broker-right-toggle-btn" title="Open panel" aria-label="Open panel">
+                  <svg viewBox="0 0 19 12" width="19" height="12" fill="none"><path stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" d="M1 8l8.5-6.5L18 8"/></svg>
                 </button>
-                <button type="button" class="broker-icon-btn" id="broker-maximize-btn" title="Maximize / Restore Panel">
-                  <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 3.5h3v3M6.5 14.5h-3v-3M14.5 3.5l-4 4M3.5 14.5l4-4"/></svg>
+                <button type="button" class="broker-icon-btn" id="broker-maximize-btn" title="Maximize panel" aria-label="Maximize panel">
+                  <svg viewBox="0 0 28 28" width="28" height="28" fill="none"><path fill="currentColor" d="M7 15v6h6v1H6v-7zm15-9v7h-1V7h-6V6z"/></svg>
                 </button>
               </div>
             </div>
