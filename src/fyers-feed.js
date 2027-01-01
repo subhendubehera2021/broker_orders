@@ -126,40 +126,6 @@ export function startFyersFeed({
   let stopped = false;
   let eventSource = null;
   let reconnectTimer = null;
-  let quotePollTimer = null;
-  let wsConnected = false;
-  let lastTickAt = 0;
-
-  async function pollQuoteFallback() {
-    if (stopped) return;
-    if (wsConnected && Date.now() - lastTickAt < 4000) return;
-    try {
-      const headers = {};
-      if (auth && auth.trim()) headers.Authorization = auth.trim();
-      const res = await fetch(`/fyers-api/data/quotes?symbols=${encodeURIComponent(symbol.trim())}`, {
-        headers,
-      });
-      if (!res.ok || stopped) return;
-      const json = await res.json();
-      const q = json?.d?.[0]?.v;
-      const ltp = Number(q?.lp);
-      if (!Number.isFinite(ltp) || ltp <= 0) return;
-      onTick?.({
-        ltp,
-        open: Number(q.open_price) || ltp,
-        high: Number(q.high_price) || ltp,
-        low: Number(q.low_price) || ltp,
-        close: ltp,
-        volume: Number(q.volume) || 0,
-        timestampSec: Number(q.tt) || Math.floor(Date.now() / 1000),
-      });
-      if (!wsConnected) {
-        onStatus?.('connected', `Live (Quote fallback) · ${symbol}`);
-      }
-    } catch {
-      // ignore transient quote poll failures
-    }
-  }
 
   function openStream() {
     if (stopped) return;
@@ -183,10 +149,8 @@ export function startFyersFeed({
       if (stopped) return;
       try {
         const data = JSON.parse(ev.data);
-        wsConnected = data.status === 'connected';
         onStatus?.(data.status, data.message);
         if (data.status === 'disconnected') {
-          void pollQuoteFallback();
           clearTimeout(reconnectTimer);
           reconnectTimer = setTimeout(openStream, 4000);
         }
@@ -199,8 +163,6 @@ export function startFyersFeed({
       if (stopped) return;
       try {
         const tick = JSON.parse(ev.data);
-        lastTickAt = Date.now();
-        wsConnected = true;
         onTick?.(tick);
       } catch {
         // ignore malformed tick
@@ -209,8 +171,6 @@ export function startFyersFeed({
 
     eventSource.addEventListener('fyers_error', (ev) => {
       if (stopped) return;
-      wsConnected = false;
-      void pollQuoteFallback();
       try {
         const data = JSON.parse(ev.data);
         onError?.(data.message || 'FYERS stream error');
@@ -223,8 +183,6 @@ export function startFyersFeed({
 
     eventSource.onerror = () => {
       if (stopped) return;
-      wsConnected = false;
-      void pollQuoteFallback();
       onStatus?.('connecting', 'Reconnecting to FYERS stream...');
     };
   }
@@ -244,15 +202,11 @@ export function startFyersFeed({
     if (stopped) return;
 
     openStream();
-    quotePollTimer = setInterval(() => {
-      void pollQuoteFallback();
-    }, 1500);
   })();
 
   return () => {
     stopped = true;
     clearTimeout(reconnectTimer);
-    clearInterval(quotePollTimer);
     eventSource?.close();
   };
 }
