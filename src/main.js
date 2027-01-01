@@ -1388,26 +1388,30 @@ function pickActiveLiquiditySwingTarget() {
       : computeLiquiditySwings(state.bars, lsConfig);
 
   const filterVal = Number(lsConfig.filterValue) || 0;
-  const candidates = [];
-
-  for (const sw of swings.highs || []) {
-    if (sw.crossed) continue;
+  const visibleHighs = (swings.highs || []).filter((sw) => {
     const metric = lsConfig.filterOptions === 'Volume' ? sw.vol : sw.count;
-    if (metric <= filterVal) continue;
+    return metric > filterVal;
+  });
+  if (!visibleHighs.length) return null;
 
-    if (sw.top > lastClose) {
-      candidates.push({
-        sw,
-        transactionType: 'B',
-        triggerPrice: Number(sw.top.toFixed(2)),
-        price: Number((sw.top + 0.6).toFixed(2)),
-      });
+  // Only the latest Swing High is eligible (never fall back to older unbroken swings)
+  const latestHigh = visibleHighs[visibleHighs.length - 1];
+  if (latestHigh.crossed || latestHigh.top <= lastClose) return null;
+
+  // If any candle after the swing pivot crossed the line, it is invalid
+  const lsLen = Math.max(2, Number(lsConfig.length) || 14);
+  for (let i = latestHigh.x1Idx + lsLen; i < state.bars.length; i += 1) {
+    if (state.bars[i].high > latestHigh.top || state.bars[i].close > latestHigh.top) {
+      return null;
     }
   }
 
-  if (!candidates.length) return null;
-  candidates.sort((a, b) => b.sw.x1Idx - a.sw.x1Idx);
-  return candidates[0];
+  return {
+    sw: latestHigh,
+    transactionType: 'B',
+    triggerPrice: Number(latestHigh.top.toFixed(2)),
+    price: Number((latestHigh.top + 0.6).toFixed(2)),
+  };
 }
 
 async function maybePlaceAutoLiquiditySwingOrder(notifyIfSkipped = false) {
