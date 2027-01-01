@@ -29,6 +29,7 @@ export interface FyersRoutesOptions {
   pagePath?: string;
   cookiePrefix?: string;
   swaggerTag?: string;
+  includeAppIdInSession?: boolean;
 }
 
 export function registerFyersRoutes(
@@ -40,6 +41,7 @@ export function registerFyersRoutes(
     pagePath = "/fyers",
     cookiePrefix = "fyers",
     swaggerTag = "Fyers",
+    includeAppIdInSession = false,
   }: FyersRoutesOptions,
 ): void {
   const loginStates = new Map<string, number>();
@@ -154,6 +156,7 @@ export function registerFyersRoutes(
             properties: {
               authenticated: { type: "boolean" },
               accessToken: { type: "string" },
+              ...(includeAppIdInSession ? { appId: { type: "string" } } : {}),
             },
           },
         },
@@ -168,7 +171,11 @@ export function registerFyersRoutes(
         clearCookie(reply, sessionCookie, cookiePath);
         return { authenticated: false };
       }
-      return { authenticated: true, accessToken: session.accessToken };
+      return {
+        authenticated: true,
+        accessToken: session.accessToken,
+        ...(includeAppIdInSession && config ? { appId: config.appId } : {}),
+      };
     },
   );
 

@@ -74,7 +74,9 @@ URL in that Fyers app, then set the exact same value in
 host with the same callback path. Start login from `/fyers/tv-historical`.
 Its token session is separate from `/fyers` and is in-memory, so it ends on
 logout or service restart. The four login/callback/session/logout endpoints
-are listed in Swagger under **Fyers TV Historical Data**.
+are listed in Swagger under **Fyers TV Historical Data**. Its authenticated
+`GET /api/fyers/tv-historical/auth/session` response includes `appId` and
+`accessToken`.
 
 For the separate PFyers login/session, set `PFYERS_APP_ID`,
 `PFYERS_SECRET_KEY`, and `PFYERS_REDIRECT_URI`. Register

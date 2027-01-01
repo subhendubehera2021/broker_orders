@@ -227,6 +227,11 @@ describe("app routes", () => {
     assert.ok(openapi.paths["/api/fyers/tv-historical/auth/callback"]);
     assert.ok(openapi.paths["/api/fyers/tv-historical/auth/session"]);
     assert.ok(openapi.paths["/api/fyers/tv-historical/auth/logout"]);
+    assert.deepEqual(
+      openapi.paths["/api/fyers/tv-historical/auth/session"].get.responses["200"]
+        .content["application/json"].schema.properties.appId,
+      { type: "string" },
+    );
     assert.ok(openapi.paths["/api/pfyers/auth/login"]);
     assert.ok(openapi.paths["/api/pfyers/auth/callback"]);
     assert.ok(openapi.paths["/api/pfyers/auth/session"]);

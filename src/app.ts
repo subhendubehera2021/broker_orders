@@ -324,6 +324,7 @@ export function buildApp({
       pagePath: "/fyers/tv-historical",
       cookiePrefix: "fyers_tv_historical",
       swaggerTag: "Fyers TV Historical Data",
+      includeAppIdInSession: true,
     });
     registerFyersRoutes(api, {
       ...(config.pfyers ? { config: config.pfyers } : {}),

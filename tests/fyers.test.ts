@@ -235,6 +235,7 @@ describe("Fyers login routes", () => {
     assert.deepEqual(tvSession.json(), {
       authenticated: true,
       accessToken: "tv-sample-code",
+      appId: "test-app-id",
     });
     assert.deepEqual(
       (await app.inject("/api/fyers/auth/session", {
