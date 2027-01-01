@@ -863,6 +863,7 @@ function startFyersConnection({ auth = '', symbol }) {
   state.symbol = symbol;
   state.auth = auth;
   resetChartSeries();
+  let fyersDisconnectAlerted = false;
 
   state.stopFeed = startFyersFeed({
     auth,
@@ -882,8 +883,32 @@ function startFyersConnection({ auth = '', symbol }) {
         chart.timeScale().fitContent();
       }
     },
-    onStatus: setFyersStatus,
-    onError: (msg) => setFyersStatus('error', msg),
+    onStatus: (status, message) => {
+      setFyersStatus(status, message);
+      if (status === 'connected' && !String(message || '').includes('Quote fallback')) {
+        fyersDisconnectAlerted = false;
+      } else if (status === 'disconnected' && !fyersDisconnectAlerted) {
+        fyersDisconnectAlerted = true;
+        showToast({
+          title: 'FYERS WebSocket Disconnected',
+          message: message || 'Using quote fallback & reconnecting...',
+          type: 'error',
+          duration: 5000,
+        });
+      }
+    },
+    onError: (msg) => {
+      setFyersStatus('error', msg);
+      if (!fyersDisconnectAlerted) {
+        fyersDisconnectAlerted = true;
+        showToast({
+          title: 'FYERS WebSocket Disconnected',
+          message: msg || 'Stream error — using quote fallback',
+          type: 'error',
+          duration: 5000,
+        });
+      }
+    },
   });
 }
 
@@ -4131,6 +4156,14 @@ function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotak
     onStatus: (status, message) => {
       setKotakOrderStatus(status, message);
       appendKotakActivity(message);
+      if (status === 'disconnected') {
+        showToast({
+          title: 'Kotak WebSocket Disconnected',
+          message: message || 'Order stream disconnected',
+          type: 'error',
+          duration: 5000,
+        });
+      }
     },
     onOrder: (order) => {
       appendKotakActivity(`Order update: ${order.trdSym || order.nOrdNo || ''} ${order.ordSt || ''}`);
@@ -4146,6 +4179,12 @@ function connectKotakOrders({ token = '', sid = '', baseUrl = 'https://cis.kotak
     onError: (msg) => {
       setKotakOrderStatus('error', msg);
       appendKotakActivity(`Error: ${msg}`);
+      showToast({
+        title: 'Kotak WebSocket Error',
+        message: msg || 'Order stream disconnected',
+        type: 'error',
+        duration: 5000,
+      });
     },
   });
 
