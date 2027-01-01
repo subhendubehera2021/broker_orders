@@ -319,8 +319,22 @@ export async function cancelKotakOrder({ orderNumber, amo = 'NO', tradingSymbol 
   return parseKotakJson(res);
 }
 
+export function roundToTickSize(value, tickSize = 0.05) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  const rounded = Math.round(num / tickSize) * tickSize;
+  return rounded.toFixed(2);
+}
+
 export async function placeKotakOrder(creds, order) {
-  const body = new URLSearchParams({ jData: JSON.stringify(order) });
+  const normalized = { ...order };
+  if (normalized.pr !== undefined && Number(normalized.pr) > 0) {
+    normalized.pr = roundToTickSize(normalized.pr);
+  }
+  if (normalized.tp !== undefined && Number(normalized.tp) > 0) {
+    normalized.tp = roundToTickSize(normalized.tp);
+  }
+  const body = new URLSearchParams({ jData: JSON.stringify(normalized) });
   const res = await fetch('/kotak-trade/quick/order/rule/ms/place', {
     method: 'POST',
     headers: {
@@ -527,8 +541,8 @@ export async function placeBrintoKotakOrder({
     quantity: String(quantity),
     product,
     orderType,
-    price: String(price),
-    triggerPrice: String(triggerPrice),
+    price: roundToTickSize(price),
+    triggerPrice: roundToTickSize(triggerPrice),
     validity,
     tag: tag || `tv_${Date.now()}`,
   };
@@ -575,13 +589,13 @@ export async function modifyBrintoKotakOrder({
     quantity: String(quantity),
     product,
     orderType,
-    price: String(price),
+    price: roundToTickSize(price),
     validity,
     filledQuantity: String(filledQuantity),
     disclosedQuantity: String(disclosedQuantity),
     marketProtection: String(marketProtection),
     dateDays: String(dateDays),
-    triggerPrice: String(triggerPrice),
+    triggerPrice: roundToTickSize(triggerPrice),
   };
   if (instrumentToken) {
     payload.instrumentToken = String(instrumentToken);
