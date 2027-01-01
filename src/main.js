@@ -135,8 +135,6 @@ const orderQtyEl = document.getElementById('order-qty');
 const quickSellBtn = document.getElementById('quick-sell-btn');
 const quickBuyBtn = document.getElementById('quick-buy-btn');
 
-const chartTypeBtn = document.getElementById('chart-type-btn');
-const chartTypeMenu = document.getElementById('chart-type-menu');
 const quickSymbolBtn = document.getElementById('quick-symbol-btn');
 const tfDropdownBtn = document.getElementById('tf-dropdown-btn');
 const tfPopover = document.getElementById('tf-popover');
@@ -1322,7 +1320,8 @@ function applyTheme(themeName) {
     rightPriceScale: { borderColor: palette.borderColor },
     timeScale: { borderColor: palette.borderColor },
   });
-  themeBtn.textContent = themeName === 'dark' ? 'Light' : 'Dark';
+  themeBtn?.classList.toggle('is-dark', themeName === 'dark');
+  themeBtn.title = themeName === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme';
 }
 
 const chartStage = document.querySelector('.chart-stage');
@@ -1997,12 +1996,6 @@ document.addEventListener('click', (e) => {
       closePlusMenu();
     }
   }
-  if (!chartTypeMenu.classList.contains('hidden')) {
-    if (!chartTypeMenu.contains(e.target) && !chartTypeBtn.contains(e.target)) {
-      chartTypeMenu.classList.add('hidden');
-      chartTypeBtn.classList.remove('active');
-    }
-  }
   if (!tfPopover.classList.contains('hidden')) {
     if (!tfPopover.contains(e.target) && !tfDropdownBtn.contains(e.target)) {
       tfPopover.classList.add('hidden');
@@ -2086,7 +2079,6 @@ function renderTfPopover(filter = '') {
 
 tfDropdownBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  chartTypeMenu.classList.add('hidden');
   const isHidden = tfPopover.classList.toggle('hidden');
   tfDropdownBtn.classList.toggle('active', !isHidden);
   if (!isHidden) {
@@ -2107,17 +2099,6 @@ tfSearchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
     const first = tfSectionsEl.querySelector('.tf-chip');
     first?.click();
-  }
-});
-
-chartTypeBtn.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const isHidden = chartTypeMenu.classList.toggle('hidden');
-  chartTypeBtn.classList.toggle('active', !isHidden);
-  if (!isHidden) {
-    const rect = chartTypeBtn.getBoundingClientRect();
-    chartTypeMenu.style.top = `${rect.bottom + 6}px`;
-    chartTypeMenu.style.left = `${rect.left}px`;
   }
 });
 
@@ -2655,7 +2636,6 @@ function renderIndicatorsList() {
 }
 
 indicatorsBtn.addEventListener('click', () => {
-  chartTypeMenu.classList.add('hidden');
   indicatorsModal.classList.remove('hidden');
   indSearchInput.focus();
   indSearchInput.select();
@@ -3482,19 +3462,6 @@ document.getElementById('timeframe-group').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-tf]');
   if (!btn) return;
   selectTimeframe(btn.dataset.tf);
-});
-
-chartTypeMenu.addEventListener('click', (e) => {
-  const btn = e.target.closest('[data-type]');
-  if (!btn) return;
-  state.chartType = btn.dataset.type;
-  chartTypeMenu.querySelectorAll('[data-type]').forEach((el) => {
-    el.classList.toggle('active', el === btn);
-  });
-  chartTypeMenu.classList.add('hidden');
-  chartTypeBtn.classList.remove('active');
-  createMainSeries();
-  syncSeriesData();
 });
 
 function setScaleMode(mode) {
@@ -5245,55 +5212,66 @@ kotakForm.addEventListener('submit', (e) => {
   toggleBrokerPanel(true);
 });
 
+function hideAppLoader() {
+  const loader = document.getElementById('app-loader');
+  if (!loader || loader.classList.contains('fade-out')) return;
+  loader.classList.add('fade-out');
+  setTimeout(() => loader.remove(), 320);
+}
+
 async function initApp() {
-  const savedTheme = localStorage.getItem('tv_theme');
-  if (savedTheme === 'light' || savedTheme === 'dark') {
-    applyTheme(savedTheme);
-  }
-  resetChartSeries();
-
-  const [fyersOutcome, kotakOutcome] = await Promise.allSettled([
-    fetch('/fyers-config').then((r) => (r.ok ? r.json() : null)),
-    fetch('/kotak-order-config').then((r) => (r.ok ? r.json() : null)),
-  ]);
-
-  const cfg = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
-  const kCfg = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
-
-  if (kCfg) {
-    kotakState.envConfigured = Boolean(kCfg.configured);
-    kotakState.envToken = kCfg.token || '';
-    kotakState.envSid = kCfg.sid || '';
-    kotakState.marketToken = kCfg.marketToken || '';
-    if (kCfg.baseUrl) {
-      kotakState.baseUrl = kCfg.baseUrl;
-      kotakBaseUrlEl.value = kCfg.baseUrl;
+  try {
+    const savedTheme = localStorage.getItem('tv_theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      applyTheme(savedTheme);
     }
-    if (kCfg.configured) {
-      connectKotakOrders({ token: kCfg.token || '', sid: kCfg.sid || '', baseUrl: kCfg.baseUrl });
-    }
-  }
+    resetChartSeries();
 
-  if (cfg) {
-    state.envConfigured = Boolean(cfg.configured);
-    state.envAuth = cfg.auth || '';
-    if (cfg.symbol) {
-      fyersSymbolEl.value = cfg.symbol;
-      state.symbol = cfg.symbol;
-      updateSymbolPillLabel(cfg.symbol);
-      void syncLotSizeForSymbol(cfg.symbol);
-    }
-  }
+    const [fyersOutcome, kotakOutcome] = await Promise.allSettled([
+      fetch('/fyers-config').then((r) => (r.ok ? r.json() : null)),
+      fetch('/kotak-order-config').then((r) => (r.ok ? r.json() : null)),
+    ]);
 
-  if (canStartActiveFeed()) {
-    startFyersConnection({
-      auth: '',
-      symbol: state.symbol,
-    });
-  } else {
-    setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
+    const cfg = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
+    const kCfg = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
+
+    if (kCfg) {
+      kotakState.envConfigured = Boolean(kCfg.configured);
+      kotakState.envToken = kCfg.token || '';
+      kotakState.envSid = kCfg.sid || '';
+      kotakState.marketToken = kCfg.marketToken || '';
+      if (kCfg.baseUrl) {
+        kotakState.baseUrl = kCfg.baseUrl;
+        kotakBaseUrlEl.value = kCfg.baseUrl;
+      }
+      if (kCfg.configured) {
+        connectKotakOrders({ token: kCfg.token || '', sid: kCfg.sid || '', baseUrl: kCfg.baseUrl });
+      }
+    }
+
+    if (cfg) {
+      state.envConfigured = Boolean(cfg.configured);
+      state.envAuth = cfg.auth || '';
+      if (cfg.symbol) {
+        fyersSymbolEl.value = cfg.symbol;
+        state.symbol = cfg.symbol;
+        updateSymbolPillLabel(cfg.symbol);
+        void syncLotSizeForSymbol(cfg.symbol);
+      }
+    }
+
+    if (canStartActiveFeed()) {
+      startFyersConnection({
+        auth: '',
+        symbol: state.symbol,
+      });
+    } else {
+      setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
+    }
+    updateTradePillUI();
+  } finally {
+    hideAppLoader();
   }
-  updateTradePillUI();
 }
 
 void initApp();

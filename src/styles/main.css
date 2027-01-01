@@ -3240,6 +3240,20 @@ body {
   border-color: #2b2b33;
 }
 
+html[data-theme='light'] .ls-modal-card,
+html[data-theme='light'] .modal-card,
+html[data-theme='light'] .ind-modal-card,
+html[data-theme='light'] .search-modal-card {
+  background: var(--bg-elevated, #ffffff);
+  border-color: var(--border, #e0e3eb);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.16);
+}
+
+html[data-theme='light'] .cat-pill.active {
+  background: #131722;
+  color: #ffffff;
+}
+
 .ls-row {
   min-height: 32px;
 }
@@ -3346,6 +3360,112 @@ body {
 }
 
 /* Header Trade Pill & Broker Hub Modal */
+.theme-switch-btn {
+  border: 1px solid #2b2e39;
+  background: #14161c;
+  padding: 2px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.theme-switch-btn:hover {
+  border-color: #454a5c;
+  background: #1a1d25;
+}
+
+.theme-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 50px;
+  height: 22px;
+}
+
+.theme-switch-icon {
+  position: relative;
+  z-index: 2;
+  width: 25px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #787b86;
+  transition: color 0.18s ease;
+}
+
+.theme-switch-icon svg {
+  width: 13px;
+  height: 13px;
+}
+
+.theme-switch-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 24px;
+  height: 22px;
+  border-radius: 999px;
+  background: #2962ff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease;
+  z-index: 1;
+}
+
+.theme-switch-btn.is-dark .theme-switch-thumb {
+  transform: translateX(26px);
+  background: #2a2e39;
+}
+
+.theme-switch-btn.is-dark .theme-switch-icon.moon {
+  color: #ffffff;
+}
+
+.theme-switch-btn:not(.is-dark) .theme-switch-icon.sun {
+  color: #ffffff;
+}
+
+html[data-theme='light'] .theme-switch-btn {
+  background: #f0f3fa;
+  border-color: #d0d4de;
+}
+
+html[data-theme='light'] .theme-switch-btn:hover {
+  background: #e4e9f5;
+  border-color: #b5bccb;
+}
+
+html[data-theme='light'] .theme-switch-btn:not(.is-dark) .theme-switch-thumb {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme='light'] .theme-switch-btn:not(.is-dark) .theme-switch-icon.sun {
+  color: #f59e0b;
+}
+
+html[data-theme='light'] .theme-switch-icon.moon {
+  color: #64748b;
+}
+
+html[data-theme='light'] .trade-pill-wrap,
+html[data-theme='light'] .trade-pill-wrap.connected {
+  background: #f0f3fa;
+  border-color: #d0d4de;
+}
+
+html[data-theme='light'] .trade-pill-btn {
+  color: #131722;
+}
+
+html[data-theme='light'] .trade-pill-btn:hover {
+  background: #e4e9f5;
+  color: #000000;
+}
+
 .trade-pill-wrap {
   position: relative;
   display: inline-flex;
