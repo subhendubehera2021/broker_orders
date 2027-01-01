@@ -1348,24 +1348,17 @@ function pickActiveLiquiditySwingTarget() {
   const filterVal = Number(lsConfig.filterValue) || 0;
   const candidates = [];
 
-  for (const sw of [...(swings.highs || []), ...(swings.lows || [])]) {
+  for (const sw of swings.highs || []) {
     if (sw.crossed) continue;
     const metric = lsConfig.filterOptions === 'Volume' ? sw.vol : sw.count;
     if (metric <= filterVal) continue;
 
-    if (sw.kind === 'high' && sw.top > lastClose) {
+    if (sw.top > lastClose) {
       candidates.push({
         sw,
         transactionType: 'B',
         triggerPrice: Number(sw.top.toFixed(2)),
         price: Number((sw.top + 0.6).toFixed(2)),
-      });
-    } else if (sw.kind === 'low' && sw.btm < lastClose) {
-      candidates.push({
-        sw,
-        transactionType: 'S',
-        triggerPrice: Number(sw.btm.toFixed(2)),
-        price: Number(Math.max(0.05, sw.btm - 0.6).toFixed(2)),
       });
     }
   }
@@ -1415,7 +1408,7 @@ async function maybePlaceAutoLiquiditySwingOrder(notifyIfSkipped = false) {
     if (notifyIfSkipped) {
       showToast({
         title: 'Auto Order Waiting',
-        message: 'No active uncrossed Liquidity Swing level found.',
+        message: 'No active uncrossed Liquidity Swing High level found above price.',
         type: 'info',
         duration: 3500,
       });
