@@ -126,11 +126,6 @@
             </button>
           </div>
 
-          <button type="button" class="top-icon-btn" id="quick-options-btn" title="Option Chain for Current Chart">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M9 9v11M15 9v11"/></svg>
-            <span>Options</span>
-          </button>
-
           <button type="button" class="pill-action-btn" id="auto-ls-order-btn" title="Auto-place 1 order on active Liquidity Swing level (no duplicates)">
             <span class="live-indicator"></span>
             <span>Auto</span>
@@ -143,6 +138,12 @@
           </button>
           <button type="button" class="top-icon-btn" id="redo-btn" title="Redo">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>
+          </button>
+        </div>
+
+        <div class="topbar-group topbar-center">
+          <button type="button" class="top-icon-btn quick-options-icon-btn" id="quick-options-btn" title="Option Chain for Current Chart" aria-label="Option Chain for Current Chart">
+            <img class="option-chain-icon" src="https://assets.fyers.in/global-components/trade-icons/topBar/Option-chain-light.svg" alt="" aria-hidden="true" width="24" height="24">
           </button>
         </div>
 
@@ -370,7 +371,7 @@
               <button type="button" class="range-btn" data-days="all">All</button>
             </div>
             <div class="bottom-right">
-              <span id="utc-clock" class="utc-clock">--:--:--</span>
+              <button type="button" id="utc-clock" class="utc-clock" aria-label="Timezone" title="Timezone">--:--:-- UTC+5:30</button>
               <div class="bottom-divider"></div>
               <button type="button" class="range-btn" id="toggle-pct" title="Percentage Scale">%</button>
               <button type="button" class="range-btn" id="toggle-log" title="Logarithmic Scale">log</button>
@@ -604,32 +605,60 @@
 
         <div id="options-chain-view" class="search-view hidden">
           <div class="oc-header">
-            <button type="button" class="icon-close oc-back-btn" id="oc-back-btn" title="Back to Search">‹</button>
-            <span id="oc-title" class="oc-title">CRUDEOIL Options</span>
-            <button type="button" class="icon-close" id="oc-close-btn" aria-label="Close">✕</button>
+            <button type="button" class="oc-nav-btn oc-back-btn" id="oc-back-btn" title="Back to Search" aria-label="Back">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18"><path fill="currentColor" d="M12.92 1.92 5.85 9l7.07 7.08-.84.84-7.5-7.5L4.15 9l.43-.42 7.5-7.5z"/></svg>
+            </button>
+            <span id="oc-title" class="oc-title">NIFTY Options</span>
+            <button type="button" class="oc-nav-btn oc-close-btn" id="oc-close-btn" aria-label="Close">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14 14" width="14" height="14"><path stroke="currentColor" stroke-width="1.2" d="m1.5 1.5 11 11m0-11-11 11" vector-effect="non-scaling-stroke"/></svg>
+            </button>
           </div>
-          <div id="oc-expiries" class="oc-expiries"></div>
+          <div class="oc-picker-root">
+            <button type="button" class="oc-picker-arrow left hidden" id="oc-exp-left" aria-label="Scroll expiries left">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18"><path fill="currentColor" d="M9.84 9 6.62 5.33l.76-.66L11.16 9l-3.78 4.33-.76-.66L9.84 9Z"/></svg>
+            </button>
+            <div id="oc-expiries" class="oc-expiries"></div>
+            <button type="button" class="oc-picker-arrow right hidden" id="oc-exp-right" aria-label="Scroll expiries right">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18"><path fill="currentColor" d="M9.84 9 6.62 5.33l.76-.66L11.16 9l-3.78 4.33-.76-.66L9.84 9Z"/></svg>
+            </button>
+          </div>
           <div class="oc-strategy-bar">
-            <div class="oc-strategy-tabs">
-              <span class="oc-stab active">Single</span>
-              <span class="oc-stab">Verticals</span>
+            <div class="oc-exp-group">
+              <span class="oc-exp-month">Single</span>
+              <div class="oc-exp-days">
+                <button type="button" class="oc-strategy-btn active" data-strategy="single" aria-selected="true">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="16" height="16"><path fill="currentColor" d="M13.85 5.15a.5.5 0 0 1 0 .7l-8 8a.5.5 0 0 1-.7-.7l8-8a.5.5 0 0 1 .7 0ZM4.5 5.5a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm8 7a1 1 0 1 1 2 0 1 1 0 0 1-2 0Z"/></svg>
+                  <span>Calls and puts</span>
+                </button>
+              </div>
             </div>
-            <div class="oc-strategy-pills">
-              <span class="oc-spill active">✓ Calls and puts</span>
-              <span class="oc-spill">↗ Bullish</span>
-              <span class="oc-spill">↘ Bearish</span>
+            <div class="oc-exp-group">
+              <span class="oc-exp-month">Verticals</span>
+              <div class="oc-exp-days">
+                <button type="button" class="oc-strategy-btn" data-strategy="bullish" aria-selected="false">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="16" height="16"><path fill="currentColor" d="M14.5 5h-3a.5.5 0 0 0 0 1h1.8l-3.8 3.8-2.65-2.65a.5.5 0 0 0-.7 0l-3.5 3.5a.5.5 0 0 0 .7.7L6.5 8.21l2.65 2.64a.5.5 0 0 0 .7 0L14 6.71V8.5a.5.5 0 0 0 1 0v-3a.5.5 0 0 0-.5-.5Z"/></svg>
+                  <span>Bullish</span>
+                </button>
+                <button type="button" class="oc-strategy-btn" data-strategy="bearish" aria-selected="false">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="16" height="16"><path fill="currentColor" d="M14.5 13h-3a.5.5 0 0 1 0-1h1.8L9.5 8.2 6.85 10.85a.5.5 0 0 1-.7 0l-3.5-3.5a.5.5 0 1 1 .7-.7L6.5 9.79l2.65-2.64a.5.5 0 0 1 .7 0L14 11.29V9.5a.5.5 0 0 1 1 0v3a.5.5 0 0 1-.5.5Z"/></svg>
+                  <span>Bearish</span>
+                </button>
+              </div>
             </div>
           </div>
           <div class="oc-table-head">
             <div class="oc-side-title">Calls</div>
-            <div class="oc-strike-title">↑ Strike</div>
+            <div class="oc-strike-title"></div>
             <div class="oc-side-title">Puts</div>
           </div>
           <div class="oc-sub-head">
             <span>LTP</span>
             <span>Volume</span>
             <span>Open int</span>
-            <span class="oc-strike-col">Strike</span>
+            <button type="button" id="oc-strike-sort-btn" class="oc-strike-sort-btn" title="Sort by strike">
+              <span>Strike</span>
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="14" height="14"><path fill="currentColor" d="m9 14.5 4.5-3.94-1-1.12-2.75 2.4V4h-1.5v7.85L5.49 9.44l-.98 1.12L9 14.5Z"/></svg>
+            </button>
             <span>Open int</span>
             <span>Volume</span>
             <span>LTP</span>

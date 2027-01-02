@@ -54,7 +54,7 @@ import { TradeOverlaysPrimitive } from './chart/trade-overlays.js';
 const THEMES = {
   dark: {
     background: '#000000',
-    textColor: '#b2b5be',
+    textColor: '#d1d4dc',
     gridColor: 'rgba(255, 255, 255, 0.06)',
     borderColor: '#222228',
     crosshairLabel: '#2a2e39',
@@ -293,8 +293,8 @@ const chart = createChart(chartContainer, {
   layout: {
     background: { type: ColorType.Solid, color: THEMES.dark.background },
     textColor: THEMES.dark.textColor,
-    fontSize: 13,
-    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
+    fontSize: 12,
+    fontFamily: "-apple-system, BlinkMacSystemFont, 'Trebuchet MS', Roboto, Ubuntu, sans-serif",
   },
   localization: {
     timeFormatter: (time) => {
@@ -305,8 +305,8 @@ const chart = createChart(chartContainer, {
     },
   },
   grid: {
-    vertLines: { color: THEMES.dark.gridColor, style: LineStyle.Dotted },
-    horzLines: { color: THEMES.dark.gridColor, style: LineStyle.Dotted },
+    vertLines: { color: THEMES.dark.gridColor, style: LineStyle.Solid },
+    horzLines: { color: THEMES.dark.gridColor, style: LineStyle.Solid },
   },
   crosshair: {
     mode: CrosshairMode.Normal,
@@ -324,6 +324,9 @@ const chart = createChart(chartContainer, {
   rightPriceScale: {
     borderColor: THEMES.dark.borderColor,
     autoScale: true,
+    minimumWidth: 68,
+    ticksVisible: false,
+    tickMarkDensity: 5.5,
     scaleMargins: { top: 0.1, bottom: 0.2 },
   },
   timeScale: {
@@ -348,6 +351,36 @@ const volumeSeries = chart.addSeries(HistogramSeries, {
 chart.priceScale('volume').applyOptions({
   scaleMargins: { top: 0.82, bottom: 0 },
 });
+
+chartContainer.addEventListener(
+  'wheel',
+  (e) => {
+    const rect = chartContainer.getBoundingClientRect();
+    const priceScale = chart.priceScale('right');
+    const scaleWidth = priceScale.width() || 74;
+    if (e.clientX < rect.right - scaleWidth) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+
+    const range = priceScale.getVisibleRange();
+    if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to) || range.to <= range.from) {
+      return;
+    }
+
+    const span = range.to - range.from;
+    const factor = e.deltaY < 0 ? 0.85 : 1 / 0.85;
+    const nextSpan = Math.max(0.05, span * factor);
+    const mid = (range.from + range.to) / 2;
+
+    priceScale.applyOptions({ autoScale: false });
+    priceScale.setVisibleRange({
+      from: mid - nextSpan / 2,
+      to: mid + nextSpan / 2,
+    });
+  },
+  { passive: false, capture: true },
+);
 
 const smaSeries = chart.addSeries(LineSeries, {
   color: '#f59e0b',
@@ -581,6 +614,25 @@ function createMainSeries() {
     chart.removeSeries(mainSeries);
   }
 
+function priceAutoscaleProvider(original) {
+  const res = original();
+  if (res && res.priceRange) {
+    const { minValue, maxValue } = res.priceRange;
+    if (Number.isFinite(minValue) && Number.isFinite(maxValue) && maxValue < 500) {
+      const span = maxValue - minValue;
+      const minSpan = 50;
+      if (span < minSpan) {
+        const mid = (minValue + maxValue) / 2;
+        res.priceRange = {
+          minValue: Math.max(0, mid - minSpan / 2),
+          maxValue: mid + minSpan / 2,
+        };
+      }
+    }
+  }
+  return res;
+}
+
   if (state.chartType === 'candlestick') {
     const cs = getEffectiveChartColors();
     mainSeries = chart.addSeries(CandlestickSeries, {
@@ -590,6 +642,7 @@ function createMainSeries() {
       wickUpColor: cs.upColor,
       wickDownColor: cs.downColor,
       lastValueVisible: false,
+      autoscaleInfoProvider: priceAutoscaleProvider,
     });
   } else if (state.chartType === 'bar') {
     const cs = getEffectiveChartColors();
@@ -597,6 +650,7 @@ function createMainSeries() {
       upColor: cs.upColor,
       downColor: cs.downColor,
       lastValueVisible: false,
+      autoscaleInfoProvider: priceAutoscaleProvider,
     });
   } else if (state.chartType === 'area') {
     mainSeries = chart.addSeries(AreaSeries, {
@@ -605,12 +659,14 @@ function createMainSeries() {
       bottomColor: 'rgba(41, 98, 255, 0.02)',
       lineWidth: 2,
       lastValueVisible: false,
+      autoscaleInfoProvider: priceAutoscaleProvider,
     });
   } else {
     mainSeries = chart.addSeries(LineSeries, {
       color: '#2962ff',
       lineWidth: 2,
       lastValueVisible: false,
+      autoscaleInfoProvider: priceAutoscaleProvider,
     });
   }
 
@@ -2969,7 +3025,7 @@ document.getElementById('range-group').addEventListener('click', (e) => {
 
 function updateUtcClock() {
   const now = new Date();
-  utcClockEl.textContent = `${now.toTimeString().slice(0, 8)} IST`;
+  utcClockEl.textContent = `${now.toTimeString().slice(0, 8)} UTC+5:30`;
 }
 updateUtcClock();
 setInterval(updateUtcClock, 1000);
@@ -3378,6 +3434,54 @@ chart.subscribeCrosshairMove((param) => {
 let searchCategory = 'All';
 let searchDebounceTimer = null;
 let activeOptionUnderlying = null;
+let ocStrikeSortAsc = true;
+let lastOptionChainRender = null;
+
+const ocExpLeftBtn = document.getElementById('oc-exp-left');
+const ocExpRightBtn = document.getElementById('oc-exp-right');
+const ocStrikeSortBtn = document.getElementById('oc-strike-sort-btn');
+
+function updateOcPickerArrows() {
+  if (!ocExpiriesEl || !ocExpLeftBtn || !ocExpRightBtn) return;
+  const maxScroll = ocExpiriesEl.scrollWidth - ocExpiriesEl.clientWidth;
+  ocExpLeftBtn.classList.toggle('hidden', ocExpiriesEl.scrollLeft <= 2);
+  ocExpRightBtn.classList.toggle('hidden', maxScroll <= 2 || ocExpiriesEl.scrollLeft >= maxScroll - 2);
+}
+
+if (ocExpiriesEl) {
+  ocExpiriesEl.addEventListener('scroll', updateOcPickerArrows);
+}
+if (ocExpLeftBtn) {
+  ocExpLeftBtn.addEventListener('click', () => {
+    ocExpiriesEl.scrollBy({ left: -180, behavior: 'smooth' });
+  });
+}
+if (ocExpRightBtn) {
+  ocExpRightBtn.addEventListener('click', () => {
+    ocExpiriesEl.scrollBy({ left: 180, behavior: 'smooth' });
+  });
+}
+
+document.querySelectorAll('.oc-strategy-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.oc-strategy-btn').forEach((b) => {
+      b.classList.remove('active');
+      b.setAttribute('aria-selected', 'false');
+    });
+    btn.classList.add('active');
+    btn.setAttribute('aria-selected', 'true');
+  });
+});
+
+if (ocStrikeSortBtn) {
+  ocStrikeSortBtn.addEventListener('click', () => {
+    ocStrikeSortAsc = !ocStrikeSortAsc;
+    ocStrikeSortBtn.classList.toggle('desc', !ocStrikeSortAsc);
+    if (lastOptionChainRender) {
+      renderOptionChainRows(lastOptionChainRender.item, lastOptionChainRender.chain);
+    }
+  });
+}
 
 function resolveOptionChainTarget(symbolStr) {
   const sym = String(symbolStr || '').toUpperCase();
@@ -3483,7 +3587,9 @@ async function loadOptionsChain(item, timestamp = '') {
       for (const exp of exps) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `oc-exp-btn${String(exp.expiry) === String(activeExp) ? ' active' : ''}`;
+        const isActive = String(exp.expiry) === String(activeExp);
+        btn.className = `oc-exp-btn${isActive ? ' active' : ''}`;
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
         btn.textContent = exp.dayLabel;
         btn.title = exp.date;
         btn.addEventListener('click', () => {
@@ -3495,97 +3601,110 @@ async function loadOptionsChain(item, timestamp = '') {
       group.appendChild(daysEl);
       ocExpiriesEl.appendChild(group);
     }
+    requestAnimationFrame(updateOcPickerArrows);
 
     if (chain.strikes.length === 0) {
+      lastOptionChainRender = null;
       ocRowsEl.innerHTML = '<div class="panel-empty">No option strikes returned for this symbol.</div>';
       return;
     }
 
-    const maxOi = Math.max(
-      1,
-      ...chain.strikes.flatMap((s) => [s.ce?.oi || 0, s.pe?.oi || 0]),
-    );
-
-    ocRowsEl.innerHTML = '';
-    let spotInserted = false;
-
-    for (const row of chain.strikes) {
-      if (!spotInserted && chain.spotPrice !== null && row.strike >= chain.spotPrice) {
-        spotInserted = true;
-        const divider = document.createElement('div');
-        divider.className = 'oc-spot-divider';
-        divider.innerHTML = `<span class="oc-spot-pill">${item.shortName} ${chain.spotPrice.toLocaleString()}</span>`;
-        ocRowsEl.appendChild(divider);
-      }
-
-      const ceItm = chain.spotPrice !== null && row.strike < chain.spotPrice;
-      const peItm = chain.spotPrice !== null && row.strike > chain.spotPrice;
-      const ceOiPct = Math.round(((row.ce?.oi || 0) / maxOi) * 100);
-      const peOiPct = Math.round(((row.pe?.oi || 0) / maxOi) * 100);
-
-      const rowEl = document.createElement('div');
-      rowEl.className = 'oc-row';
-
-      const ceBtn = document.createElement('button');
-      ceBtn.type = 'button';
-      ceBtn.className = `oc-side ce${ceItm ? ' itm' : ''}`;
-      ceBtn.innerHTML = row.ce
-        ? `<span>${row.ce.ltp.toFixed(2)}</span>
-           <span>${row.ce.volume.toLocaleString()}</span>
-           <span class="oc-oi-wrap">
-             <span class="oc-oi-val ce">${row.ce.oi.toLocaleString()}</span>
-             <span class="oc-oi-bar-track ce"><span class="oc-oi-bar ce" style="width:${ceOiPct}%"></span></span>
-           </span>`
-        : '<span>--</span><span>--</span><span>--</span>';
-      if (row.ce?.symbol) {
-        ceBtn.addEventListener('click', () => {
-          symbolSearchModal.classList.add('hidden');
-          switchChartSymbol(row.ce.symbol);
-        });
-      }
-
-      const strikeEl = document.createElement('div');
-      strikeEl.className = 'oc-strike-cell';
-      strikeEl.textContent = row.strike.toLocaleString();
-
-      const peBtn = document.createElement('button');
-      peBtn.type = 'button';
-      peBtn.className = `oc-side pe${peItm ? ' itm' : ''}`;
-      peBtn.innerHTML = row.pe
-        ? `<span class="oc-oi-wrap">
-             <span class="oc-oi-val pe">${row.pe.oi.toLocaleString()}</span>
-             <span class="oc-oi-bar-track pe"><span class="oc-oi-bar pe" style="width:${peOiPct}%"></span></span>
-           </span>
-           <span>${row.pe.volume.toLocaleString()}</span>
-           <span>${row.pe.ltp.toFixed(2)}</span>`
-        : '<span>--</span><span>--</span><span>--</span>';
-      if (row.pe?.symbol) {
-        peBtn.addEventListener('click', () => {
-          symbolSearchModal.classList.add('hidden');
-          switchChartSymbol(row.pe.symbol);
-        });
-      }
-
-      rowEl.appendChild(ceBtn);
-      rowEl.appendChild(strikeEl);
-      rowEl.appendChild(peBtn);
-      ocRowsEl.appendChild(rowEl);
-    }
-
-    requestAnimationFrame(() => {
-      const spotEl = ocRowsEl.querySelector('.oc-spot-divider');
-      if (spotEl) {
-        ocRowsEl.scrollTop = Math.max(
-          0,
-          spotEl.offsetTop - ocRowsEl.offsetTop - ocRowsEl.clientHeight / 2 + spotEl.offsetHeight / 2,
-        );
-      } else {
-        ocRowsEl.scrollTop = Math.max(0, (ocRowsEl.scrollHeight - ocRowsEl.clientHeight) / 2);
-      }
-    });
+    lastOptionChainRender = { item, chain };
+    renderOptionChainRows(item, chain);
   } catch (err) {
     ocRowsEl.innerHTML = `<div class="panel-empty">${err.message || 'Failed to load option chain'}</div>`;
   }
+}
+
+function renderOptionChainRows(item, chain) {
+  const maxOi = Math.max(
+    1,
+    ...chain.strikes.flatMap((s) => [s.ce?.oi || 0, s.pe?.oi || 0]),
+  );
+
+  const orderedStrikes = ocStrikeSortAsc ? chain.strikes : [...chain.strikes].reverse();
+
+  ocRowsEl.innerHTML = '';
+  let spotInserted = false;
+
+  for (const row of orderedStrikes) {
+    if (
+      !spotInserted &&
+      chain.spotPrice !== null &&
+      (ocStrikeSortAsc ? row.strike >= chain.spotPrice : row.strike <= chain.spotPrice)
+    ) {
+      spotInserted = true;
+      const divider = document.createElement('div');
+      divider.className = 'oc-spot-divider';
+      divider.innerHTML = `<span class="oc-spot-pill">${item.shortName} ${chain.spotPrice.toLocaleString()}</span>`;
+      ocRowsEl.appendChild(divider);
+    }
+
+    const ceItm = chain.spotPrice !== null && row.strike < chain.spotPrice;
+    const peItm = chain.spotPrice !== null && row.strike > chain.spotPrice;
+    const ceOiPct = Math.round(((row.ce?.oi || 0) / maxOi) * 100);
+    const peOiPct = Math.round(((row.pe?.oi || 0) / maxOi) * 100);
+
+    const rowEl = document.createElement('div');
+    rowEl.className = 'oc-row';
+
+    const ceBtn = document.createElement('button');
+    ceBtn.type = 'button';
+    ceBtn.className = `oc-side ce${ceItm ? ' itm' : ''}`;
+    ceBtn.innerHTML = row.ce
+      ? `<span>${row.ce.ltp.toFixed(2)}</span>
+         <span>${row.ce.volume.toLocaleString()}</span>
+         <span class="oc-oi-wrap">
+           <span class="oc-oi-val ce">${row.ce.oi.toLocaleString()}</span>
+           <span class="oc-oi-bar-track ce"><span class="oc-oi-bar ce" style="width:${ceOiPct}%"></span></span>
+         </span>`
+      : '<span>--</span><span>--</span><span>--</span>';
+    if (row.ce?.symbol) {
+      ceBtn.addEventListener('click', () => {
+        symbolSearchModal.classList.add('hidden');
+        switchChartSymbol(row.ce.symbol);
+      });
+    }
+
+    const strikeEl = document.createElement('div');
+    strikeEl.className = 'oc-strike-cell';
+    strikeEl.textContent = row.strike.toLocaleString();
+
+    const peBtn = document.createElement('button');
+    peBtn.type = 'button';
+    peBtn.className = `oc-side pe${peItm ? ' itm' : ''}`;
+    peBtn.innerHTML = row.pe
+      ? `<span class="oc-oi-wrap">
+           <span class="oc-oi-val pe">${row.pe.oi.toLocaleString()}</span>
+           <span class="oc-oi-bar-track pe"><span class="oc-oi-bar pe" style="width:${peOiPct}%"></span></span>
+         </span>
+         <span>${row.pe.volume.toLocaleString()}</span>
+         <span>${row.pe.ltp.toFixed(2)}</span>`
+      : '<span>--</span><span>--</span><span>--</span>';
+    if (row.pe?.symbol) {
+      peBtn.addEventListener('click', () => {
+        symbolSearchModal.classList.add('hidden');
+        switchChartSymbol(row.pe.symbol);
+      });
+    }
+
+    rowEl.appendChild(ceBtn);
+    rowEl.appendChild(strikeEl);
+    rowEl.appendChild(peBtn);
+    ocRowsEl.appendChild(rowEl);
+  }
+
+  requestAnimationFrame(() => {
+    const spotEl = ocRowsEl.querySelector('.oc-spot-divider');
+    if (spotEl) {
+      ocRowsEl.scrollTop = Math.max(
+        0,
+        spotEl.offsetTop - ocRowsEl.offsetTop - ocRowsEl.clientHeight / 2 + spotEl.offsetHeight / 2,
+      );
+    } else {
+      ocRowsEl.scrollTop = Math.max(0, (ocRowsEl.scrollHeight - ocRowsEl.clientHeight) / 2);
+    }
+  });
 }
 
 ocBackBtn.addEventListener('click', showSearchListView);
@@ -3957,7 +4076,7 @@ function updatePriceCountdownPill() {
 
   const scaleW = chart.priceScale('right').width();
   if (scaleW > 20) {
-    priceCountdownPill.style.minWidth = `${Math.max(60, Math.round(scaleW - 6))}px`;
+    priceCountdownPill.style.minWidth = `${Math.max(54, Math.round(scaleW - 8))}px`;
   }
   priceCountdownPill.style.top = `${Math.round(clampedY)}px`;
   priceCountdownPill.style.background = bg;
