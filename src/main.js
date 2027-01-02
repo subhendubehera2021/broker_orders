@@ -5379,11 +5379,11 @@ async function initApp() {
     resetChartSeries();
 
     const [fyersOutcome, kotakOutcome] = await Promise.allSettled([
-      fetch('/fyers-config').then((r) => (r.ok ? r.json() : null)),
+      fetchBrintoFyersSession(),
       fetch('/kotak-order-config').then((r) => (r.ok ? r.json() : null)),
     ]);
 
-    const cfg = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
+    const fyersSess = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
     const kCfg = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
 
     if (kCfg) {
@@ -5400,24 +5400,25 @@ async function initApp() {
       }
     }
 
-    if (cfg) {
-      state.envConfigured = Boolean(cfg.configured);
-      state.envAuth = cfg.auth || '';
-      if (cfg.symbol) {
-        fyersSymbolEl.value = cfg.symbol;
-        state.symbol = cfg.symbol;
-        updateSymbolPillLabel(cfg.symbol);
-        void syncLotSizeForSymbol(cfg.symbol);
-      }
+    if (fyersSess?.authenticated && fyersSess?.accessToken) {
+      const fyersAuth = buildFyersAuth(fyersSess.appId || '', fyersSess.accessToken);
+      state.envConfigured = true;
+      state.envAuth = fyersAuth;
+      state.auth = fyersAuth;
+      if (fyersAppIdEl && fyersSess.appId) fyersAppIdEl.value = fyersSess.appId;
+      if (fyersTokenEl) fyersTokenEl.value = fyersSess.accessToken;
     }
+
+    updateSymbolPillLabel(state.symbol);
+    void syncLotSizeForSymbol(state.symbol);
 
     if (canStartActiveFeed()) {
       startFyersConnection({
-        auth: '',
+        auth: state.auth || '',
         symbol: state.symbol,
       });
     } else {
-      setFyersStatus('disconnected', 'Set FYERS_TOKEN in .env or connect via FYERS');
+      setFyersStatus('disconnected', 'Connect via FYERS or Kotak Neo');
     }
     updateTradePillUI();
   } finally {

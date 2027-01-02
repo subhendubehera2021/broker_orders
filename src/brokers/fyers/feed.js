@@ -55,13 +55,24 @@ export function buildFyersAuth(appId, token) {
   return cleanAppId ? `${cleanAppId}:${cleanToken}` : cleanToken;
 }
 
+const BRINTO_FYERS_APP_ID = 'ALDOPB3HR2-100';
+const BRINTO_FYERS_LOGIN_PAYLOAD = {
+  appId: BRINTO_FYERS_APP_ID,
+  secretKey: 'F710LMYMEO',
+  redirectUri: 'https://trade.brinto.in/api/fyers/auth/callback',
+  tokenRequestField: 'appIdHash',
+};
+
 export async function fetchBrintoFyersSession() {
-  const path = '/api/fyers/tv-historical/auth/session';
+  const path = `/api/fyers/auth/session-details?appId=${encodeURIComponent(BRINTO_FYERS_APP_ID)}`;
   try {
     const res = await fetch(`https://trade.brinto.in${path}`, {
       method: 'GET',
       cache: 'no-store',
-      headers: { accept: 'application/json' },
+      headers: {
+        accept: 'application/json',
+        'x-api-key': 'SKB9178',
+      },
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.message || `FYERS session HTTP ${res.status}`);
@@ -82,12 +93,18 @@ export async function fetchBrintoFyersSession() {
 }
 
 export async function fetchBrintoFyersLogin() {
-  const path = '/api/fyers/tv-historical/auth/login';
+  const path = '/api/fyers/auth/login';
+  const body = JSON.stringify(BRINTO_FYERS_LOGIN_PAYLOAD);
   try {
     const res = await fetch(`https://trade.brinto.in${path}`, {
-      method: 'GET',
+      method: 'POST',
       cache: 'no-store',
-      headers: { accept: 'application/json' },
+      headers: {
+        accept: 'application/json',
+        'x-api-key': 'SKB9178',
+        'Content-Type': 'application/json',
+      },
+      body,
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data?.message || `FYERS login HTTP ${res.status}`);
@@ -95,9 +112,13 @@ export async function fetchBrintoFyersLogin() {
   } catch (err) {
     if (err instanceof TypeError) {
       const fallbackRes = await fetch(`/brinto-api${path}`, {
-        method: 'GET',
+        method: 'POST',
         cache: 'no-store',
-        headers: { accept: 'application/json' },
+        headers: {
+          accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body,
       });
       const data = await fallbackRes.json();
       if (!fallbackRes.ok) throw new Error(data?.message || `FYERS login HTTP ${fallbackRes.status}`);
@@ -144,7 +165,7 @@ async function parseJsonResponse(res) {
     const msg = json?.message || json?.errmsg || `FYERS HTTP ${res.status}`;
     const isAuthError = json?.code === -16 || /could not authenticate/i.test(msg);
     if (isAuthError) {
-      void openFyersLoginTab().catch(() => {});
+      void openFyersLoginTab().catch(() => { });
     }
     const err = new Error(msg);
     err.code = json?.code;
