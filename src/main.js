@@ -23,8 +23,10 @@ import {
   FYERS_PRESETS,
   applyTickToBars,
   buildFyersAuth,
+  fetchBrintoFyersSession,
   fetchFyersHistory,
   fetchFyersOptionChain,
+  openFyersLoginTab,
   startFyersFeed,
 } from './brokers/fyers/feed.js';
 import {
@@ -1210,6 +1212,9 @@ function startFyersConnection({ auth = '', symbol }) {
     onError: (msg) => {
       setFyersStatus('error', msg);
       appendCandlesActivity(`Error: ${msg}`);
+      if (state.feedSource === 'fyers' && /could not authenticate|-16/i.test(String(msg || ''))) {
+        void openFyersLoginTab().catch(() => {});
+      }
       if (!fyersDisconnectAlerted) {
         fyersDisconnectAlerted = true;
         showToast({
@@ -5268,8 +5273,39 @@ if (tradeBrokerBtn && tradeBrokerModal) {
     }
     kotakModal.classList.remove('hidden');
   });
-  hubFyersBtn?.addEventListener('click', () => {
+  hubFyersBtn?.addEventListener('click', async () => {
     tradeBrokerModal.classList.add('hidden');
+    try {
+      const data = await fetchBrintoFyersSession();
+      if (data?.authenticated && data?.accessToken) {
+        const auth = buildFyersAuth(data.appId || '', data.accessToken);
+        if (fyersAppIdEl && data.appId) fyersAppIdEl.value = data.appId;
+        if (fyersTokenEl) fyersTokenEl.value = data.accessToken;
+        state.auth = auth;
+        state.feedSource = 'fyers';
+        localStorage.setItem('tv_feed_source', 'fyers');
+        updateTradePillUI();
+        startFyersConnection({ auth, symbol: state.symbol });
+        showToast({
+          title: 'FYERS Chart Connected',
+          message: `Chart feed active (${data.appId || 'FYERS'})`,
+          type: 'success',
+          duration: 3000,
+        });
+        return;
+      }
+      await openFyersLoginTab({ force: true });
+      setFyersStatus('error', 'FYERS login required');
+      showToast({
+        title: 'FYERS Login Opened',
+        message: 'Complete FYERS login in the new tab, then click FYERS again to connect.',
+        type: 'info',
+        duration: 5000,
+      });
+      return;
+    } catch (err) {
+      setFyersStatus('error', err?.message || 'Failed to load FYERS session');
+    }
     state.feedSource = 'fyers';
     localStorage.setItem('tv_feed_source', 'fyers');
     updateTradePillUI();

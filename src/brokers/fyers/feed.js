@@ -55,6 +55,75 @@ export function buildFyersAuth(appId, token) {
   return cleanAppId ? `${cleanAppId}:${cleanToken}` : cleanToken;
 }
 
+export async function fetchBrintoFyersSession() {
+  const path = '/api/fyers/tv-historical/auth/session';
+  try {
+    const res = await fetch(`https://trade.brinto.in${path}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.message || `FYERS session HTTP ${res.status}`);
+    return data;
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const fallbackRes = await fetch(`/brinto-api${path}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      const data = await fallbackRes.json();
+      if (!fallbackRes.ok) throw new Error(data?.message || `FYERS session HTTP ${fallbackRes.status}`);
+      return data;
+    }
+    throw err;
+  }
+}
+
+export async function fetchBrintoFyersLogin() {
+  const path = '/api/fyers/tv-historical/auth/login';
+  try {
+    const res = await fetch(`https://trade.brinto.in${path}`, {
+      method: 'GET',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.message || `FYERS login HTTP ${res.status}`);
+    return data;
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const fallbackRes = await fetch(`/brinto-api${path}`, {
+        method: 'GET',
+        cache: 'no-store',
+        headers: { accept: 'application/json' },
+      });
+      const data = await fallbackRes.json();
+      if (!fallbackRes.ok) throw new Error(data?.message || `FYERS login HTTP ${fallbackRes.status}`);
+      return data;
+    }
+    throw err;
+  }
+}
+
+let lastFyersLoginAt = 0;
+
+export async function openFyersLoginTab({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && now - lastFyersLoginAt < 5000) {
+    return null;
+  }
+  lastFyersLoginAt = now;
+  const data = await fetchBrintoFyersLogin();
+  const loginUrl = data?.loginUrl;
+  if (!loginUrl) {
+    throw new Error('FYERS loginUrl missing in response');
+  }
+  window.open(loginUrl, '_blank', 'noopener,noreferrer');
+  return loginUrl;
+}
+
 function buildHeaders(auth) {
   const headers = { 'Content-Type': 'application/json' };
   if (auth && auth.trim()) {
@@ -72,7 +141,15 @@ async function parseJsonResponse(res) {
     throw new Error(`FYERS API returned non-JSON (${res.status}): ${text.slice(0, 140)}`);
   }
   if (!res.ok || json?.s === 'error') {
-    throw new Error(json?.message || json?.errmsg || `FYERS HTTP ${res.status}`);
+    const msg = json?.message || json?.errmsg || `FYERS HTTP ${res.status}`;
+    const isAuthError = json?.code === -16 || /could not authenticate/i.test(msg);
+    if (isAuthError) {
+      void openFyersLoginTab().catch(() => {});
+    }
+    const err = new Error(msg);
+    err.code = json?.code;
+    err.isAuthError = isAuthError;
+    throw err;
   }
   return json;
 }
