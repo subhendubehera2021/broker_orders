@@ -3917,6 +3917,15 @@ function toggleFullscreen() {
   }
 }
 
+function syncFullscreenSwitchUI() {
+  const isFs = Boolean(document.fullscreenElement);
+  fullscreenBtn?.classList.toggle('is-fullscreen', isFs);
+  if (fullscreenBtn) {
+    fullscreenBtn.title = isFs ? 'Exit Fullscreen (F)' : 'Fullscreen (F)';
+  }
+}
+
+document.addEventListener('fullscreenchange', syncFullscreenSwitchUI);
 fullscreenBtn.addEventListener('click', toggleFullscreen);
 
 let activePanelTab = 'watchlist';

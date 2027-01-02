@@ -4297,6 +4297,36 @@ html[data-theme='light'] .lock-switch-btn.is-locked .theme-switch-thumb {
   background: #0078d4;
 }
 
+.fullscreen-switch-btn .theme-switch-thumb {
+  background: #2a2e39;
+}
+
+.fullscreen-switch-btn:not(.is-fullscreen) .theme-switch-icon.screen-out {
+  color: #ffffff;
+}
+
+.fullscreen-switch-btn.is-fullscreen .theme-switch-thumb {
+  transform: translateX(26px);
+  background: #2962ff;
+}
+
+.fullscreen-switch-btn.is-fullscreen .theme-switch-icon.screen-in {
+  color: #ffffff;
+}
+
+html[data-theme='light'] .fullscreen-switch-btn:not(.is-fullscreen) .theme-switch-thumb {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme='light'] .fullscreen-switch-btn:not(.is-fullscreen) .theme-switch-icon.screen-out {
+  color: #131722;
+}
+
+html[data-theme='light'] .fullscreen-switch-btn.is-fullscreen .theme-switch-thumb {
+  background: #2962ff;
+}
+
 html[data-theme='light'] .theme-switch-btn {
   background: #f0f3fa;
   border-color: #d0d4de;
