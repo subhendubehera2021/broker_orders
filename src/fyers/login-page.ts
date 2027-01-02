@@ -46,7 +46,7 @@ export function renderFyersPage(): string {
         <label for="token-request-field">Fyers token request field</label>
         <select id="token-request-field" name="tokenRequestField">
           <option value="appIdHash">appIdHash (standard Fyers / TV Historical Data)</option>
-          <option value="appId">appId (PFyers)</option>
+          <option value="APP_ID">APP_ID (PFyers)</option>
         </select>
         <div class="actions">
           <button id="login-button" type="submit">Continue to Fyers</button>

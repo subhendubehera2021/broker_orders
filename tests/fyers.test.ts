@@ -53,7 +53,7 @@ describe("FyersClient", () => {
   });
 
   it("supports both Fyers token request formats", async () => {
-    for (const tokenRequestField of ["appIdHash", "appId"] as const) {
+    for (const tokenRequestField of ["appIdHash", "APP_ID"] as const) {
       let capturedInit: RequestInit | undefined;
       const client = new FyersClient(
         {
@@ -72,7 +72,7 @@ describe("FyersClient", () => {
       assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
         grant_type: "authorization_code",
         [tokenRequestField]:
-          tokenRequestField === "appId"
+          tokenRequestField === "APP_ID"
             ? "test-app-id"
             : createHash("sha256").update("test-app-id:test-secret").digest("hex"),
         code: "authorization-code",
@@ -123,7 +123,7 @@ describe("Fyers generic login APIs", () => {
     const logins = await Promise.all(
       [
         { appId: "tv-app-id", secretKey: "tv-secret", tokenRequestField: "appIdHash" },
-        { appId: "p-app-id", secretKey: "p-secret", tokenRequestField: "appId" },
+        { appId: "p-app-id", secretKey: "p-secret", tokenRequestField: "APP_ID" },
       ].map(async (account) => {
         const response = await app.inject({
           method: "POST",
