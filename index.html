@@ -4,7 +4,138 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>TradingView — FYERS Lightweight Charts</title>
+    <script>
+      if (sessionStorage.getItem('tv_lock_unlocked') === '1') {
+        document.documentElement.classList.add('tv-unlocked-boot');
+      }
+    </script>
     <style>
+      html.tv-unlocked-boot #win-lock-screen,
+      html.tv-unlocked-boot #win-lock-loader {
+        display: none !important;
+      }
+      html:not(.tv-unlocked-boot) #app-loader,
+      html:not(.tv-unlocked-boot) .app-shell {
+        display: none !important;
+      }
+      #win-lock-loader {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background:
+          radial-gradient(circle at 22% 24%, rgba(0, 120, 212, 0.45) 0%, transparent 48%),
+          radial-gradient(circle at 78% 74%, rgba(56, 189, 248, 0.26) 0%, transparent 50%),
+          radial-gradient(circle at 52% 48%, rgba(30, 58, 138, 0.55) 0%, rgba(7, 11, 20, 0.98) 75%);
+        color: #ffffff;
+        font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+        transition: opacity 0.25s ease, visibility 0.25s ease;
+      }
+      #win-lock-loader.fade-out {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .win-lock-loader-ring {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        border: 3px solid rgba(255, 255, 255, 0.14);
+        border-top-color: #4cc2ff;
+        animation: appLoaderSpin 0.8s linear infinite;
+      }
+      .win-lock-loader-text {
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        color: rgba(255, 255, 255, 0.82);
+      }
+      #win-lock-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 52% 48%, rgba(30, 58, 138, 0.55) 0%, #070b14 75%);
+        color: #ffffff;
+        font-family: 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      #win-lock-screen.hidden {
+        display: none;
+      }
+      #win-lock-screen .win-lock-content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 28px;
+        width: 100%;
+        max-width: 400px;
+        padding: 24px;
+      }
+      #win-lock-screen .win-lock-time {
+        font-size: 64px;
+        font-weight: 600;
+        line-height: 1.05;
+        text-align: center;
+      }
+      #win-lock-screen .win-lock-date {
+        margin-top: 6px;
+        font-size: 17px;
+        text-align: center;
+        color: rgba(255, 255, 255, 0.88);
+      }
+      #win-lock-screen .win-lock-card {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 28px 24px 22px;
+        border-radius: 12px;
+        background: rgba(24, 28, 38, 0.62);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+      }
+      #win-lock-screen .win-lock-avatar {
+        width: 84px;
+        height: 84px;
+        border-radius: 50%;
+        background: rgba(255, 255, 255, 0.14);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-bottom: 14px;
+      }
+      #win-lock-screen .win-pin-box {
+        display: flex;
+        align-items: center;
+        width: 248px;
+        height: 38px;
+        background: rgba(15, 18, 25, 0.85);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-bottom: 2px solid #0078d4;
+        border-radius: 4px;
+      }
+      #win-lock-screen .win-pin-box input {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        border: none;
+        outline: none;
+        background: transparent;
+        color: #ffffff;
+        padding: 0 10px 0 12px;
+      }
+      #win-lock-screen .win-pin-icon-btn,
+      #win-lock-screen .win-pin-submit-btn,
+      #win-lock-screen .win-link-btn {
+        background: transparent;
+        border: none;
+        color: rgba(255, 255, 255, 0.75);
+      }
       html,
       body {
         margin: 0;
@@ -72,6 +203,10 @@
     />
   </head>
   <body>
+    <div id="win-lock-loader" aria-live="polite" aria-label="Securing workspace">
+      <div class="win-lock-loader-ring"></div>
+      <div class="win-lock-loader-text">Securing workspace...</div>
+    </div>
     <div id="app-loader" aria-live="polite" aria-label="Loading application">
       <div class="app-loader-spinner"></div>
       <div class="app-loader-text">Loading trading workspace...</div>
@@ -153,6 +288,17 @@
           </button>
           <button type="button" class="top-icon-btn" id="fullscreen-btn" title="Fullscreen">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+          </button>
+          <button type="button" class="theme-switch-btn lock-switch-btn" id="lock-screen-btn" title="Lock Terminal (Ctrl+L)" aria-label="Lock or Unlock Terminal">
+            <span class="theme-switch-track">
+              <span class="theme-switch-icon unlock">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8" width="11" height="7.5" rx="1.8"/><path d="M6 8V5.8a3 3 0 0 1 5.6-1.5"/></svg>
+              </span>
+              <span class="theme-switch-icon lock">
+                <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8" width="11" height="7.5" rx="1.8"/><path d="M6 8V5.8a3 3 0 0 1 6 0V8"/></svg>
+              </span>
+              <span class="theme-switch-thumb"></span>
+            </span>
           </button>
           <button type="button" class="theme-switch-btn is-dark" id="theme-btn" title="Switch to Light Theme" aria-label="Toggle Dark/Light Theme">
             <span class="theme-switch-track">
@@ -1450,6 +1596,50 @@
           <div class="modal-actions">
             <button type="button" class="action-btn" id="chart-settings-reset">Reset Default</button>
             <button type="button" class="primary-btn" id="chart-settings-done">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Windows 11 Style Lock Screen -->
+    <div id="win-lock-screen" class="win-lock-screen" role="dialog" aria-modal="true" aria-label="Lock Screen">
+      <div class="win-lock-backdrop"></div>
+      <div class="win-lock-content">
+        <div class="win-lock-clock-wrap">
+          <div id="win-lock-time" class="win-lock-time">15:56</div>
+          <div id="win-lock-date" class="win-lock-date">Saturday, January 2</div>
+        </div>
+
+        <div class="win-lock-card" id="win-lock-card">
+          <div class="win-lock-avatar">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="44" height="44"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.42 0-8 2.24-8 5v1.5a.5.5 0 0 0 .5.5h15a.5.5 0 0 0 .5-.5V19c0-2.76-3.58-5-8-5Z"/></svg>
+          </div>
+          <div class="win-lock-user">Trader</div>
+          <div id="win-lock-subtitle" class="win-lock-subtitle">Enter 6-digit PIN to unlock</div>
+
+          <div class="win-pin-box" id="win-pin-box">
+            <input
+              id="win-pin-input"
+              type="password"
+              inputmode="numeric"
+              pattern="[0-9]*"
+              maxlength="6"
+              autocomplete="off"
+              placeholder="PIN"
+              aria-label="6-digit PIN"
+            />
+            <button type="button" id="win-pin-eye-btn" class="win-pin-icon-btn" title="Show/Hide PIN" aria-label="Show or hide PIN">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="16" height="16"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+            <button type="button" id="win-pin-submit-btn" class="win-pin-submit-btn" title="Unlock" aria-label="Unlock">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+            </button>
+          </div>
+
+          <div id="win-lock-error" class="win-lock-error"></div>
+
+          <div class="win-lock-actions">
+            <button type="button" id="win-change-pin-btn" class="win-link-btn">Change PIN</button>
           </div>
         </div>
       </div>

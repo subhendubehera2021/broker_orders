@@ -3909,14 +3909,15 @@ screenshotBtn.addEventListener('click', () => {
   link.click();
 });
 
-fullscreenBtn.addEventListener('click', () => {
-  const shell = document.querySelector('.app-shell');
+function toggleFullscreen() {
   if (!document.fullscreenElement) {
-    void shell?.requestFullscreen?.();
+    void document.documentElement.requestFullscreen?.();
   } else {
     void document.exitFullscreen?.();
   }
-});
+}
+
+fullscreenBtn.addEventListener('click', toggleFullscreen);
 
 let activePanelTab = 'watchlist';
 
@@ -6171,4 +6172,259 @@ chartSettingsReset?.addEventListener('click', () => {
   applyChartColorSettings(true);
 });
 
-void initApp();
+/* Windows 11 Style 6-Digit Lock Screen */
+const LOCK_UNLOCKED_SESSION_KEY = 'tv_lock_unlocked';
+
+const winLockScreenEl = document.getElementById('win-lock-screen');
+const winLockLoaderEl = document.getElementById('win-lock-loader');
+const winLockTimeEl = document.getElementById('win-lock-time');
+const winLockDateEl = document.getElementById('win-lock-date');
+const winLockSubtitleEl = document.getElementById('win-lock-subtitle');
+const winPinBoxEl = document.getElementById('win-pin-box');
+const winPinInputEl = document.getElementById('win-pin-input');
+const winPinEyeBtn = document.getElementById('win-pin-eye-btn');
+const winPinSubmitBtn = document.getElementById('win-pin-submit-btn');
+const winLockErrorEl = document.getElementById('win-lock-error');
+const winChangePinBtn = document.getElementById('win-change-pin-btn');
+const lockScreenBtn = document.getElementById('lock-screen-btn');
+
+let lockMode = 'unlock'; // 'unlock' | 'verify-old' | 'set-new'
+let pendingCurrentPin = '';
+let isValidatingPin = false;
+
+function updateWinLockClock() {
+  if (!winLockTimeEl || !winLockDateEl) return;
+  const now = new Date();
+  winLockTimeEl.textContent = now.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  winLockDateEl.textContent = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+}
+
+function setLockMode(mode) {
+  lockMode = mode;
+  if (winLockErrorEl) {
+    winLockErrorEl.style.color = '';
+    winLockErrorEl.textContent = '';
+  }
+  if (winPinInputEl) winPinInputEl.value = '';
+  if (mode === 'unlock') {
+    pendingCurrentPin = '';
+    if (winLockSubtitleEl) winLockSubtitleEl.textContent = 'Enter 6-digit PIN to unlock';
+    if (winChangePinBtn) winChangePinBtn.textContent = 'Change PIN';
+  } else if (mode === 'verify-old') {
+    pendingCurrentPin = '';
+    if (winLockSubtitleEl) winLockSubtitleEl.textContent = 'Enter current 6-digit PIN';
+    if (winChangePinBtn) winChangePinBtn.textContent = 'Back to Unlock';
+  } else if (mode === 'set-new') {
+    if (winLockSubtitleEl) winLockSubtitleEl.textContent = 'Enter new 6-digit PIN';
+    if (winChangePinBtn) winChangePinBtn.textContent = 'Cancel';
+  }
+}
+
+function openWinLockScreen({ immediate = false } = {}) {
+  if (!winLockScreenEl) return;
+  sessionStorage.removeItem(LOCK_UNLOCKED_SESSION_KEY);
+  lockScreenBtn?.classList.add('is-locked');
+  setLockMode('unlock');
+  updateWinLockClock();
+  const show = () => {
+    document.documentElement.classList.remove('tv-unlocked-boot');
+    winLockScreenEl.classList.remove('hidden');
+    requestAnimationFrame(() => winPinInputEl?.focus());
+  };
+  if (immediate) {
+    show();
+  } else {
+    setTimeout(show, 150);
+  }
+}
+
+function triggerPinError(msg) {
+  if (winLockErrorEl) {
+    winLockErrorEl.style.color = '';
+    winLockErrorEl.textContent = msg;
+  }
+  if (winPinInputEl) {
+    winPinInputEl.value = '';
+    winPinInputEl.focus();
+  }
+  if (winPinBoxEl) {
+    winPinBoxEl.classList.remove('shake');
+    void winPinBoxEl.offsetWidth;
+    winPinBoxEl.classList.add('shake');
+  }
+}
+
+async function validatePasscodeApi(passcode) {
+  const res = await fetch('/api/auth/validate-passcode', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok && Boolean(data?.valid), error: data?.error };
+}
+
+async function submitWinPin() {
+  if (isValidatingPin) return;
+  const val = (winPinInputEl?.value || '').replace(/\D/g, '');
+  if (val.length !== 6) {
+    triggerPinError('Please enter a 6-digit passcode.');
+    return;
+  }
+
+  isValidatingPin = true;
+  if (winPinInputEl) winPinInputEl.disabled = true;
+  if (winPinSubmitBtn) winPinSubmitBtn.disabled = true;
+
+  try {
+    if (lockMode === 'verify-old') {
+      const result = await validatePasscodeApi(val);
+      if (result.ok) {
+        pendingCurrentPin = val;
+        setLockMode('set-new');
+      } else {
+        triggerPinError(result.error || 'Current PIN is incorrect. Try again.');
+      }
+      return;
+    }
+
+    if (lockMode === 'set-new') {
+      const res = await fetch('/api/auth/change-passcode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPasscode: pendingCurrentPin, newPasscode: val }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data?.ok) {
+        setLockMode('unlock');
+        if (winLockErrorEl) {
+          winLockErrorEl.style.color = '#86efac';
+          winLockErrorEl.textContent = '6-digit PIN updated. Enter PIN to unlock.';
+        }
+      } else {
+        triggerPinError(data?.error || 'Failed to update PIN.');
+      }
+      return;
+    }
+
+    const result = await validatePasscodeApi(val);
+    if (result.ok) {
+      sessionStorage.setItem(LOCK_UNLOCKED_SESSION_KEY, '1');
+      document.getElementById('app-loader')?.classList.remove('fade-out');
+      document.documentElement.classList.add('tv-unlocked-boot');
+      lockScreenBtn?.classList.remove('is-locked');
+      winLockScreenEl?.classList.add('hidden');
+      if (winPinInputEl) winPinInputEl.value = '';
+      if (winLockErrorEl) {
+        winLockErrorEl.style.color = '';
+        winLockErrorEl.textContent = '';
+      }
+      ensureAppInitialized();
+      requestAnimationFrame(() => {
+        chart.resize(chartContainer.clientWidth, chartContainer.clientHeight);
+      });
+    } else {
+      triggerPinError(result.error || 'The PIN is incorrect. Try again.');
+    }
+  } catch {
+    triggerPinError('Passcode validation failed. Try again.');
+  } finally {
+    isValidatingPin = false;
+    if (winPinInputEl) winPinInputEl.disabled = false;
+    if (winPinSubmitBtn) winPinSubmitBtn.disabled = false;
+    if (!winLockScreenEl?.classList.contains('hidden')) {
+      winPinInputEl?.focus();
+    }
+  }
+}
+
+winPinInputEl?.addEventListener('input', () => {
+  const cleaned = winPinInputEl.value.replace(/\D/g, '').slice(0, 6);
+  if (winPinInputEl.value !== cleaned) {
+    winPinInputEl.value = cleaned;
+  }
+  if (winLockErrorEl && winLockErrorEl.textContent) {
+    winLockErrorEl.style.color = '';
+    winLockErrorEl.textContent = '';
+  }
+  if (cleaned.length === 6) {
+    void submitWinPin();
+  }
+});
+
+winPinInputEl?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    void submitWinPin();
+  }
+});
+
+winPinSubmitBtn?.addEventListener('click', () => {
+  void submitWinPin();
+});
+
+winPinEyeBtn?.addEventListener('click', () => {
+  if (!winPinInputEl) return;
+  winPinInputEl.type = winPinInputEl.type === 'password' ? 'text' : 'password';
+  winPinInputEl.focus();
+});
+
+winChangePinBtn?.addEventListener('click', () => {
+  if (lockMode === 'unlock') {
+    setLockMode('verify-old');
+  } else {
+    setLockMode('unlock');
+  }
+  winPinInputEl?.focus();
+});
+
+lockScreenBtn?.addEventListener('click', openWinLockScreen);
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && !e.target?.matches('input, textarea')) {
+    e.preventDefault();
+    openWinLockScreen();
+    return;
+  }
+  if (
+    e.key.toLowerCase() === 'f' &&
+    !e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey &&
+    !e.shiftKey &&
+    (!e.target?.matches('input, textarea, select, [contenteditable]') || e.target === winPinInputEl)
+  ) {
+    e.preventDefault();
+    toggleFullscreen();
+  }
+});
+
+let appInitialized = false;
+function ensureAppInitialized() {
+  if (appInitialized) return;
+  appInitialized = true;
+  void initApp();
+}
+
+updateWinLockClock();
+setInterval(updateWinLockClock, 1000);
+if (sessionStorage.getItem(LOCK_UNLOCKED_SESSION_KEY) === '1') {
+  winLockLoaderEl?.classList.add('fade-out');
+  winLockScreenEl?.classList.add('hidden');
+  ensureAppInitialized();
+} else {
+  openWinLockScreen({ immediate: true });
+  setTimeout(() => {
+    winLockLoaderEl?.classList.add('fade-out');
+    requestAnimationFrame(() => winPinInputEl?.focus());
+  }, 320);
+}

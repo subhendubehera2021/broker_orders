@@ -27,6 +27,7 @@ export default defineConfig(({ mode }) => {
     .trim()
     .replace(/\/+$/, '');
   const kotakOrderApiKey = (env.KOTAK_ORDER_API_KEY || 'SKB9178').trim();
+  let activeLockPasscode = (env.LOCK_PASSCODE || env.VITE_LOCK_PASSCODE || '766254').trim();
 
   let activeSocket = null;
   let activeAuth = '';
@@ -311,6 +312,73 @@ export default defineConfig(({ mode }) => {
       {
         name: 'fyers-env-and-stream',
         configureServer(server) {
+          server.middlewares.use('/api/auth/validate-passcode', (req, res) => {
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ valid: false, error: 'Method not allowed' }));
+              return;
+            }
+            let raw = '';
+            req.on('data', (chunk) => {
+              raw += chunk;
+            });
+            req.on('end', () => {
+              res.setHeader('Content-Type', 'application/json');
+              try {
+                const body = JSON.parse(raw || '{}');
+                const passcode = String(body.passcode ?? body.pin ?? '').trim();
+                if (passcode && passcode === activeLockPasscode) {
+                  res.statusCode = 200;
+                  res.end(JSON.stringify({ valid: true }));
+                } else {
+                  res.statusCode = 401;
+                  res.end(JSON.stringify({ valid: false, error: 'The PIN is incorrect. Try again.' }));
+                }
+              } catch {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ valid: false, error: 'Invalid request body' }));
+              }
+            });
+          });
+
+          server.middlewares.use('/api/auth/change-passcode', (req, res) => {
+            if (req.method !== 'POST') {
+              res.statusCode = 405;
+              res.setHeader('Content-Type', 'application/json');
+              res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+              return;
+            }
+            let raw = '';
+            req.on('data', (chunk) => {
+              raw += chunk;
+            });
+            req.on('end', () => {
+              res.setHeader('Content-Type', 'application/json');
+              try {
+                const body = JSON.parse(raw || '{}');
+                const currentPasscode = String(body.currentPasscode || '').trim();
+                const newPasscode = String(body.newPasscode || '').trim();
+                if (currentPasscode !== activeLockPasscode) {
+                  res.statusCode = 401;
+                  res.end(JSON.stringify({ ok: false, error: 'Current PIN is incorrect. Try again.' }));
+                  return;
+                }
+                if (!/^\d{6}$/.test(newPasscode)) {
+                  res.statusCode = 400;
+                  res.end(JSON.stringify({ ok: false, error: 'New PIN must be 6 digits.' }));
+                  return;
+                }
+                activeLockPasscode = newPasscode;
+                res.statusCode = 200;
+                res.end(JSON.stringify({ ok: true }));
+              } catch {
+                res.statusCode = 400;
+                res.end(JSON.stringify({ ok: false, error: 'Invalid request body' }));
+              }
+            });
+          });
+
           server.middlewares.use('/kotak-order-config', (_req, res) => {
             res.setHeader('Content-Type', 'application/json');
             res.end(
