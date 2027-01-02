@@ -15,6 +15,7 @@ const config: AppConfig = {
   host: "127.0.0.1",
   port: 3000,
   apiKey: "SKB9178",
+  neoMarketToken: "bharati-market-data-token",
   openOrderPriceStep: 1,
   autoSellStopLossRupees: 5,
   webAccessPasscode: "SKB9178",
@@ -508,6 +509,7 @@ describe("app routes", () => {
     assert.deepEqual(bharatiSessionDetails.json(), {
       authenticated: true,
       session: bharatiSession,
+      NEO_MARKET_TOKEN: "bharati-market-data-token",
     });
     const cancelWithoutApiKey = await app.inject({
       method: "POST",
@@ -611,6 +613,44 @@ describe("app routes", () => {
     assert.equal(orderInput?.instrumentToken, undefined);
     assert.equal(orderInput?.quantity, "65");
     assert.equal(orderInput?.amo, "YES");
+  });
+
+  it("requires NEO_MARKET_TOKEN before returning Bharati session details", async () => {
+    const app = buildApp({
+      config: {
+        ...config,
+        neoMarketToken: undefined,
+        bharatiKotakNeo: {
+          consumerKey: "bharati-consumer",
+          mobileNumber: "+911111111111",
+          ucc: "BHARATI",
+          mpin: "123456",
+          financialKey: "bharati-financial",
+        },
+      },
+      bharatiKotakNeoClient: {
+        async login() {
+          return authenticatedSession;
+        },
+      },
+    });
+    apps.push(app);
+
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/bharati/kotak-neo/auth/login",
+      payload: { totp: "123456" },
+    });
+    assert.equal(login.statusCode, 200);
+
+    const sessionDetails = await app.inject({
+      url: "/api/bharati/kotak-neo/auth/session-details",
+      headers: { "x-api-key": config.apiKey },
+    });
+    assert.equal(sessionDetails.statusCode, 503);
+    assert.deepEqual(sessionDetails.json(), {
+      error: "NEO_MARKET_TOKEN is not configured",
+    });
   });
 
   it("documents and completes Paytm Money login without exposing broker tokens", async () => {

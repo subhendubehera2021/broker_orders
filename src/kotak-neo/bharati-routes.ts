@@ -118,7 +118,7 @@ export function registerBharatiKotakNeoRoutes(
         tags: ["Bharati Kotak Neo"],
         summary: "Get Bharati Kotak Neo authentication session details",
         description:
-          "Returns Bharati's stored Kotak Neo session, including bearer tokens. Requires this app's x-api-key header; treat the response as highly sensitive.",
+          "Returns Bharati's stored Kotak Neo session and the configured NEO_MARKET_TOKEN. Requires this app's x-api-key header; treat the response as highly sensitive.",
         headers: {
           type: "object",
           properties: { "x-api-key": { type: "string" } },
@@ -127,9 +127,13 @@ export function registerBharatiKotakNeoRoutes(
         response: {
           200: {
             type: "object",
-            required: ["authenticated", "session"],
+            required: ["authenticated", "session", "NEO_MARKET_TOKEN"],
             properties: {
               authenticated: { type: "boolean", const: true },
+              NEO_MARKET_TOKEN: {
+                type: "string",
+                description: "Sensitive Kotak Neo market-data token from the environment.",
+              },
               session: {
                 type: "object",
                 required: ["sid", "tradeToken"],
@@ -147,6 +151,7 @@ export function registerBharatiKotakNeoRoutes(
           },
           401: errorResponseSchema,
           404: errorResponseSchema,
+          503: errorResponseSchema,
         },
       },
     },
@@ -159,7 +164,14 @@ export function registerBharatiKotakNeoRoutes(
       if (!session) {
         return reply.code(404).send({ error: "No active Bharati Kotak Neo session found" });
       }
-      return { authenticated: true, session };
+      if (!config.neoMarketToken) {
+        return reply.code(503).send({ error: "NEO_MARKET_TOKEN is not configured" });
+      }
+      return {
+        authenticated: true,
+        session,
+        NEO_MARKET_TOKEN: config.neoMarketToken,
+      };
     },
   );
 

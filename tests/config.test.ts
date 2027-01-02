@@ -28,6 +28,7 @@ const validEnvironment: NodeJS.ProcessEnv = {
   KOTAK_NEO_NIFTY_INDEX_TOKEN: "Nifty 50",
   KOTAK_NEO_NIFTY_INDEX_SEGMENT: "nse_cm",
   KOTAK_NEO_REQUEST_TIMEOUT_MS: "10000",
+  NEO_MARKET_TOKEN: "market-data-token",
 };
 
 describe("loadConfig", () => {
@@ -36,6 +37,7 @@ describe("loadConfig", () => {
       host: "127.0.0.1",
       port: 3000,
       apiKey: "SKB9178",
+      neoMarketToken: "market-data-token",
       openOrderPriceStep: 1,
       autoSellStopLossRupees: 5,
       webAccessPasscode: "SKB9178",
@@ -64,6 +66,15 @@ describe("loadConfig", () => {
         requestTimeoutMs: 10000,
       },
     });
+  });
+
+  it("allows the optional NEO market token to be unset", () => {
+    const { neoMarketToken, ...config } = loadConfig({
+      ...validEnvironment,
+      NEO_MARKET_TOKEN: undefined,
+    });
+    assert.equal(neoMarketToken, undefined);
+    assert.equal(config.apiKey, "SKB9178");
   });
 
   it("enables Sahi only when both API credentials are configured", () => {

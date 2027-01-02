@@ -102,6 +102,9 @@ primary Kotak Neo account. Bharati cancel and modify APIs use
 `KOTAK_NEO_CANCEL_ORDER_PATH` and `KOTAK_NEO_MODIFY_ORDER_PATH`. Other Bharati
 order paths and the order source use the primary Kotak Neo settings by default
 and can be overridden with the corresponding `BHARATI_KOTAK_NEO_*` settings.
+Set `NEO_MARKET_TOKEN` in `.env`; the authenticated
+`GET /api/bharati/kotak-neo/auth/session-details` response includes it as a
+top-level `NEO_MARKET_TOKEN` field. This endpoint returns `503` if it is unset.
 
 ## Endpoints
 

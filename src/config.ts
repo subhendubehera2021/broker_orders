@@ -27,6 +27,7 @@ export interface AppConfig {
   host: string;
   port: number;
   apiKey: string;
+  neoMarketToken?: string;
   webAccessPasscode: string;
   openOrderPriceStep: number;
   autoSellStopLossRupees: number;
@@ -145,6 +146,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   );
 
   const apiKey = env.API_KEY?.trim() || env.X_API_KEY?.trim() || webAccessPasscode;
+  const neoMarketToken = env.NEO_MARKET_TOKEN?.trim() || undefined;
   const paytmMoneyApiKey = env.PAYTM_MONEY_API_KEY?.trim() || undefined;
   const paytmMoneyApiSecretKey = env.PAYTM_MONEY_API_SECRET_KEY?.trim() || undefined;
   if (Boolean(paytmMoneyApiKey) !== Boolean(paytmMoneyApiSecretKey)) {
@@ -172,6 +174,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     host: requiredValue(env.HOST, "HOST"),
     port,
     apiKey,
+    ...(neoMarketToken ? { neoMarketToken } : {}),
     webAccessPasscode,
     openOrderPriceStep,
     autoSellStopLossRupees,
