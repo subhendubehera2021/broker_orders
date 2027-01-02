@@ -279,7 +279,7 @@ body {
 }
 
 .left-toolbar {
-  width: 52px;
+  width: 58px;
   flex-shrink: 0;
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
@@ -332,8 +332,8 @@ body {
 
 .tool-btn {
   position: relative;
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -347,8 +347,8 @@ body {
 }
 
 .tool-btn svg {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
 }
 
 .tool-btn:hover {
@@ -595,27 +595,33 @@ html[data-theme='light'] .tool-btn.active {
   position: absolute;
   top: 0;
   z-index: 7;
-  width: 22px;
+  width: 24px;
   height: 22px;
   padding: 0;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  font-family: 'Inter', sans-serif;
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1;
+  border-radius: 5px;
+  border: none;
+  background: #2a2e39;
+  color: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
   will-change: transform;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .hover-plus-btn.is-hovered {
-  background: var(--bg-hover);
-  border-color: var(--text-muted);
+  background: #363a45;
+  color: #ffffff;
+}
+
+html[data-theme='light'] .hover-plus-btn {
+  background: #4c525e;
+  color: #ffffff;
+}
+
+html[data-theme='light'] .hover-plus-btn.is-hovered {
+  background: #363a45;
 }
 
 .chart-stage.plus-cursor {
@@ -4839,4 +4845,293 @@ html[data-theme='light'] .broker-profile-pop-name {
 html[data-theme='light'] .broker-profile-item {
   background: #f8fafc;
   border-color: rgba(15, 23, 42, 0.08);
+}
+
+/* Live toggle inside broker pill */
+.trade-live-btn {
+  border: none;
+  border-left: 1px solid #2b2e39;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  height: 28px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.trade-live-btn:hover {
+  background: #2a2d38;
+  color: #ffffff;
+}
+
+.trade-live-btn.live-active {
+  color: #34d399;
+}
+
+.trade-live-btn.live-active .live-indicator {
+  background: var(--up);
+  animation: livePulseGreen 1.6s ease-out infinite;
+}
+
+html[data-theme='light'] .trade-live-btn {
+  border-left-color: #d1d5db;
+  color: #6b7280;
+}
+
+html[data-theme='light'] .trade-live-btn:hover {
+  background: #f0f3fa;
+  color: #131722;
+}
+
+html[data-theme='light'] .trade-live-btn.live-active {
+  color: #059669;
+}
+
+.trade-live-btn.is-connecting {
+  color: #f59e0b;
+}
+
+.trade-live-btn.is-connecting .live-indicator {
+  background: #f59e0b;
+}
+
+.trade-live-btn.is-reconnect {
+  color: #f87171;
+}
+
+.trade-live-btn.is-reconnect .live-indicator {
+  background: #ef4444;
+}
+
+html[data-theme='light'] .trade-live-btn.is-connecting {
+  color: #d97706;
+}
+
+html[data-theme='light'] .trade-live-btn.is-reconnect {
+  color: #dc2626;
+}
+
+/* TradingView Bottom-Center Hover Chart Navigation Bar */
+.chart-nav-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 50px;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 0.16s ease;
+}
+
+.chart-nav-bar:hover,
+.chart-nav-bar:focus-within {
+  opacity: 1;
+}
+
+.chart-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.chart-nav-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 4px;
+  background: rgba(42, 46, 57, 0.78);
+  color: #b2b5be;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.chart-nav-btn:hover {
+  background: rgba(54, 60, 78, 0.95);
+  color: #ffffff;
+}
+
+html[data-theme='light'] .chart-nav-btn {
+  background: rgba(240, 243, 250, 0.92);
+  color: #434651;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme='light'] .chart-nav-btn:hover {
+  background: #e0e3eb;
+  color: #131722;
+}
+
+/* Chart Settings Gear & Modal */
+.chart-settings-gear-btn {
+  position: absolute;
+  right: 18px;
+  bottom: 4px;
+  z-index: 12;
+  width: 24px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #787b86;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.chart-settings-gear-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #d1d4dc;
+}
+
+html[data-theme='light'] .chart-settings-gear-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: #131722;
+}
+
+.chart-settings-card {
+  max-width: 420px;
+  border-radius: 12px;
+  background: rgba(19, 21, 28, 0.94);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+}
+
+.chart-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.chart-preset-btn {
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  border-radius: 8px;
+  padding: 9px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.chart-preset-btn:hover {
+  background: var(--bg-hover);
+}
+
+.chart-preset-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.preset-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.preset-swatches i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: inline-block;
+}
+
+.chart-color-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.chart-color-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+.chart-color-field input[type='color'] {
+  width: 28px;
+  height: 22px;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+html[data-theme='light'] .chart-settings-card {
+  background: rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme='light'] .chart-preset-btn,
+html[data-theme='light'] .chart-color-field {
+  background: #f8fafc;
+}
+
+/* Unified Stacked Price + Countdown Pill on Right Price Scale */
+.price-countdown-pill {
+  position: absolute;
+  right: 3px;
+  top: 0;
+  transform: translateY(-50%);
+  z-index: 6;
+  min-width: 68px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background: #089981;
+  color: #ffffff;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.price-countdown-pill.hidden {
+  display: none;
+}
+
+.pcp-price {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  letter-spacing: 0.01em;
+}
+
+.pcp-timer {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  margin-top: 1px;
 }

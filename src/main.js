@@ -54,7 +54,7 @@ import { TradeOverlaysPrimitive } from './chart/trade-overlays.js';
 const THEMES = {
   dark: {
     background: '#000000',
-    textColor: '#787b86',
+    textColor: '#b2b5be',
     gridColor: 'rgba(255, 255, 255, 0.06)',
     borderColor: '#222228',
     crosshairLabel: '#2a2e39',
@@ -293,6 +293,7 @@ const chart = createChart(chartContainer, {
   layout: {
     background: { type: ColorType.Solid, color: THEMES.dark.background },
     textColor: THEMES.dark.textColor,
+    fontSize: 13,
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, sans-serif",
   },
   localization: {
@@ -482,7 +483,7 @@ class CountdownPriceAxisView {
   }
 
   visible() {
-    return Boolean(this._source.series && this._source.bars.length > 0);
+    return false;
   }
 }
 
@@ -581,17 +582,21 @@ function createMainSeries() {
   }
 
   if (state.chartType === 'candlestick') {
+    const cs = getEffectiveChartColors();
     mainSeries = chart.addSeries(CandlestickSeries, {
-      upColor: '#089981',
-      downColor: '#f23645',
+      upColor: cs.upColor,
+      downColor: cs.downColor,
       borderVisible: false,
-      wickUpColor: '#089981',
-      wickDownColor: '#f23645',
+      wickUpColor: cs.upColor,
+      wickDownColor: cs.downColor,
+      lastValueVisible: false,
     });
   } else if (state.chartType === 'bar') {
+    const cs = getEffectiveChartColors();
     mainSeries = chart.addSeries(BarSeries, {
-      upColor: '#089981',
-      downColor: '#f23645',
+      upColor: cs.upColor,
+      downColor: cs.downColor,
+      lastValueVisible: false,
     });
   } else if (state.chartType === 'area') {
     mainSeries = chart.addSeries(AreaSeries, {
@@ -599,11 +604,13 @@ function createMainSeries() {
       topColor: 'rgba(41, 98, 255, 0.35)',
       bottomColor: 'rgba(41, 98, 255, 0.02)',
       lineWidth: 2,
+      lastValueVisible: false,
     });
   } else {
     mainSeries = chart.addSeries(LineSeries, {
       color: '#2962ff',
       lineWidth: 2,
+      lastValueVisible: false,
     });
   }
 
@@ -810,6 +817,7 @@ function syncSeriesData() {
   }
   countdownPrimitive.bars = state.bars;
   countdownPrimitive.refresh();
+  updatePriceCountdownPill();
 }
 
 function resetChartSeries() {
@@ -885,22 +893,37 @@ function setFyersStatus(status, message) {
     fyersDot.classList.remove('connected', 'connecting', 'error');
   }
   fyersStatusMsg.classList.remove('connected', 'error', 'neutral');
+  if (toggleLiveBtn) {
+    toggleLiveBtn.classList.remove('live-active', 'is-connecting', 'is-reconnect');
+  }
 
   if (status === 'connected') {
     fyersDot?.classList.add('connected');
     fyersStatusMsg.classList.add('connected');
     if (fyersBtnLabel) fyersBtnLabel.textContent = 'FYERS Live';
+    toggleLiveBtn?.classList.add('live-active');
+    if (liveLabelEl) liveLabelEl.textContent = 'Live';
+    if (toggleLiveBtn) toggleLiveBtn.title = message || 'WebSocket Live · Click to Reconnect';
   } else if (status === 'connecting') {
     fyersDot?.classList.add('connecting');
     fyersStatusMsg.classList.add('neutral');
     if (fyersBtnLabel) fyersBtnLabel.textContent = 'Connecting...';
+    toggleLiveBtn?.classList.add('is-connecting');
+    if (liveLabelEl) liveLabelEl.textContent = 'Connecting';
+    if (toggleLiveBtn) toggleLiveBtn.title = message || 'Connecting...';
   } else if (status === 'error') {
     fyersDot?.classList.add('error');
     fyersStatusMsg.classList.add('error');
     if (fyersBtnLabel) fyersBtnLabel.textContent = 'FYERS Error';
+    toggleLiveBtn?.classList.add('is-reconnect');
+    if (liveLabelEl) liveLabelEl.textContent = 'Reconnect';
+    if (toggleLiveBtn) toggleLiveBtn.title = message || 'Connection Error · Click to Reconnect';
   } else {
     fyersStatusMsg.classList.add('neutral');
     if (fyersBtnLabel) fyersBtnLabel.textContent = 'FYERS';
+    toggleLiveBtn?.classList.add('is-reconnect');
+    if (liveLabelEl) liveLabelEl.textContent = 'Reconnect';
+    if (toggleLiveBtn) toggleLiveBtn.title = message || 'Disconnected · Click to Reconnect';
   }
 
   fyersStatusMsg.textContent = message;
@@ -919,15 +942,16 @@ function fitTodayCandles() {
     chart.timeScale().fitContent();
     return;
   }
-  const toIstDay = (unixSec) => new Date((unixSec + 19800) * 1000).toISOString().slice(0, 10);
-  const lastBar = state.bars[state.bars.length - 1];
-  const targetDay = toIstDay(lastBar.time);
-  const firstToday = state.bars.find((b) => toIstDay(b.time) === targetDay);
-  if (firstToday && lastBar.time > firstToday.time) {
-    chart.timeScale().setVisibleRange({ from: firstToday.time, to: lastBar.time });
-  } else {
-    chart.timeScale().fitContent();
-  }
+  const lastIdx = state.bars.length - 1;
+  const maxVisibleBars = 198;
+  const fromIdx = Math.max(0, lastIdx - (maxVisibleBars - 1));
+  const count = Math.max(1, lastIdx - fromIdx + 1);
+  const rightPad = Math.max(2, Math.round(count / 19));
+
+  chart.timeScale().setVisibleLogicalRange({
+    from: fromIdx - 1,
+    to: lastIdx + rightPad,
+  });
 }
 
 const KOTAK_INDEX_NEOSYMBOL = {
@@ -1160,11 +1184,14 @@ function startKotakMarketFeed({ symbol, timeframe, onHistory, onTick, onStatus, 
   };
 }
 
-function startFyersConnection({ auth = '', symbol }) {
+function startFyersConnection({ auth = '', symbol, silent = false }) {
   stopFyersConnection();
   state.symbol = symbol;
   state.auth = auth || state.envAuth || '';
-  resetChartSeries();
+  if (!silent) {
+    resetChartSeries();
+    applyChartColorSettings(false);
+  }
   let fyersDisconnectAlerted = false;
   let firstTickLogged = false;
   let lastLoggedBarTime = null;
@@ -1180,7 +1207,9 @@ function startFyersConnection({ auth = '', symbol }) {
       state.bars = bars;
       syncSeriesData();
       syncChartTradeOverlays();
-      fitTodayCandles();
+      if (!silent) {
+        fitTodayCandles();
+      }
       appendCandlesActivity(`History loaded: ${bars.length} candles for ${symbol} (${state.timeframe})`);
     },
     onTick: (tick) => {
@@ -1317,23 +1346,96 @@ fyersForm.addEventListener('submit', (e) => {
   fyersModal.classList.add('hidden');
 });
 
+const CHART_COLOR_PRESETS = {
+  default: {
+    preset: 'default',
+    upColor: '#089981',
+    downColor: '#f23645',
+    background: '#000000',
+    gridColor: '#121316',
+  },
+  charcoal: {
+    preset: 'charcoal',
+    upColor: '#089981',
+    downColor: '#f23645',
+    background: '#0f1012',
+    gridColor: '#1f2228',
+  },
+  'tv-navy': {
+    preset: 'tv-navy',
+    upColor: '#089981',
+    downColor: '#f23645',
+    background: '#131722',
+    gridColor: '#1e222d',
+  },
+};
+
+function loadChartColorSettings() {
+  try {
+    const raw = localStorage.getItem('tv_chart_colors');
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return { ...CHART_COLOR_PRESETS.default, ...parsed };
+    }
+  } catch {
+    // ignore
+  }
+  return { ...CHART_COLOR_PRESETS.default };
+}
+
+let chartColorSettings = loadChartColorSettings();
+
+function getEffectiveChartColors() {
+  return chartColorSettings || CHART_COLOR_PRESETS.default;
+}
+
+function applyChartColorSettings(save = true) {
+  if (save) {
+    localStorage.setItem('tv_chart_colors', JSON.stringify(chartColorSettings));
+  }
+  const palette = THEMES[state.theme];
+  const isCustomOrPreset = chartColorSettings.preset !== 'default';
+  const bg = state.theme === 'dark' && isCustomOrPreset ? chartColorSettings.background : palette.background;
+  const grid = state.theme === 'dark' && isCustomOrPreset ? chartColorSettings.gridColor : palette.gridColor;
+
+  chart.applyOptions({
+    layout: {
+      background: { type: ColorType.Solid, color: bg },
+      textColor: palette.textColor,
+    },
+    grid: {
+      vertLines: { color: grid },
+      horzLines: { color: grid },
+    },
+  });
+
+  if (mainSeries) {
+    if (state.chartType === 'candlestick') {
+      mainSeries.applyOptions({
+        upColor: chartColorSettings.upColor,
+        downColor: chartColorSettings.downColor,
+        wickUpColor: chartColorSettings.upColor,
+        wickDownColor: chartColorSettings.downColor,
+      });
+    } else if (state.chartType === 'bar') {
+      mainSeries.applyOptions({
+        upColor: chartColorSettings.upColor,
+        downColor: chartColorSettings.downColor,
+      });
+    }
+  }
+}
+
 function applyTheme(themeName) {
   state.theme = themeName;
   localStorage.setItem('tv_theme', themeName);
   document.documentElement.setAttribute('data-theme', themeName);
   const palette = THEMES[themeName];
   chart.applyOptions({
-    layout: {
-      background: { type: ColorType.Solid, color: palette.background },
-      textColor: palette.textColor,
-    },
-    grid: {
-      vertLines: { color: palette.gridColor },
-      horzLines: { color: palette.gridColor },
-    },
     rightPriceScale: { borderColor: palette.borderColor },
     timeScale: { borderColor: palette.borderColor },
   });
+  applyChartColorSettings(false);
   themeBtn?.classList.toggle('is-dark', themeName === 'dark');
   themeBtn.title = themeName === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme';
 }
@@ -1637,6 +1739,7 @@ function switchChartSymbol(nextSymbol, hintLotSize = null) {
     });
   } else {
     resetChartSeries();
+    applyChartColorSettings(false);
   }
 }
 
@@ -2144,6 +2247,7 @@ function selectTimeframe(tf) {
     });
   } else {
     resetChartSeries();
+    applyChartColorSettings(false);
   }
 }
 
@@ -3249,7 +3353,7 @@ chart.subscribeCrosshairMove((param) => {
     if (price !== null && Number.isFinite(price)) {
       hoveredPrice = price;
       const scaleWidth = chart.priceScale('right').width();
-      hoverPlusBtn.style.right = `${Math.max(48, Math.round(scaleWidth + 6))}px`;
+      hoverPlusBtn.style.right = `${Math.max(48, Math.round(scaleWidth + 3))}px`;
       hoverPlusBtn.style.transform = `translate3d(0, calc(${Math.round(param.point.y)}px - 50%), 0)`;
       hoverPlusBtn.classList.remove('hidden');
     }
@@ -3738,15 +3842,56 @@ renderWatchlistPanel();
 renderObjectsPanel();
 
 toggleLiveBtn.addEventListener('click', () => {
-  state.isLive = !state.isLive;
-  toggleLiveBtn.classList.toggle('live-active', state.isLive);
-  liveLabelEl.textContent = state.isLive ? 'Live' : 'Paused';
+  state.isLive = true;
+  if (canStartActiveFeed()) {
+    setFyersStatus('connecting', 'Reconnecting...');
+    startFyersConnection({ auth: state.auth || '', symbol: state.symbol, silent: true });
+  } else if (state.feedSource === 'kotak') {
+    hubKotakBtn?.click();
+  } else {
+    void openFyersLoginTab({ force: true, appId: state.fyersAppId || DEFAULT_FYERS_APP_ID }).catch(() => {});
+  }
 });
 
 fitBtn.addEventListener('click', () => {
   chart.priceScale('right').applyOptions({ autoScale: true });
   chart.timeScale().fitContent();
   fitBtn.classList.add('active');
+});
+
+document.getElementById('chart-zoom-out-btn')?.addEventListener('click', () => {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const pad = Math.max(4, (range.to - range.from) * 0.2);
+  chart.timeScale().setVisibleLogicalRange({ from: range.from - pad, to: range.to + pad });
+});
+
+document.getElementById('chart-zoom-in-btn')?.addEventListener('click', () => {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const span = range.to - range.from;
+  if (span <= 8) return;
+  const pad = span * 0.15;
+  chart.timeScale().setVisibleLogicalRange({ from: range.from + pad, to: range.to - pad });
+});
+
+document.getElementById('chart-scroll-left-btn')?.addEventListener('click', () => {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const step = Math.max(5, (range.to - range.from) * 0.25);
+  chart.timeScale().setVisibleLogicalRange({ from: range.from - step, to: range.to - step });
+});
+
+document.getElementById('chart-scroll-right-btn')?.addEventListener('click', () => {
+  const range = chart.timeScale().getVisibleLogicalRange();
+  if (!range) return;
+  const step = Math.max(5, (range.to - range.from) * 0.25);
+  chart.timeScale().setVisibleLogicalRange({ from: range.from + step, to: range.to + step });
+});
+
+document.getElementById('chart-reset-btn')?.addEventListener('click', () => {
+  chart.priceScale('right').applyOptions({ autoScale: true });
+  fitTodayCandles();
 });
 
 themeBtn.addEventListener('click', () => {
@@ -3781,7 +3926,56 @@ function updateBarCountdown() {
   const remaining = step - (nowSec % step);
   countdownPrimitive.countdownText = formatCountdown(remaining);
   countdownPrimitive.refresh();
+  updatePriceCountdownPill();
 }
+
+const priceCountdownPill = document.getElementById('price-countdown-pill');
+const pcpPriceEl = document.getElementById('pcp-price');
+const pcpTimerEl = document.getElementById('pcp-timer');
+
+function updatePriceCountdownPill() {
+  if (!priceCountdownPill || !mainSeries || !state.bars || state.bars.length === 0) {
+    priceCountdownPill?.classList.add('hidden');
+    return;
+  }
+  const last = state.bars[state.bars.length - 1];
+  const y = mainSeries.priceToCoordinate(last.close);
+  if (y === null || !Number.isFinite(y)) {
+    priceCountdownPill.classList.add('hidden');
+    return;
+  }
+  const maxY = Math.max(24, chartContainer.clientHeight - 44);
+  const clampedY = Math.max(20, Math.min(maxY, y));
+  const cs = getEffectiveChartColors();
+  const isUp = last.close >= last.open;
+  const bg =
+    state.chartType === 'candlestick' || state.chartType === 'bar'
+      ? isUp
+        ? cs.upColor
+        : cs.downColor
+      : '#2962ff';
+
+  const scaleW = chart.priceScale('right').width();
+  if (scaleW > 20) {
+    priceCountdownPill.style.minWidth = `${Math.max(60, Math.round(scaleW - 6))}px`;
+  }
+  priceCountdownPill.style.top = `${Math.round(clampedY)}px`;
+  priceCountdownPill.style.background = bg;
+  if (pcpPriceEl) {
+    pcpPriceEl.textContent = Number(last.close).toLocaleString('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+  if (pcpTimerEl) {
+    pcpTimerEl.textContent = countdownPrimitive.countdownText || '--:--';
+  }
+  priceCountdownPill.classList.remove('hidden');
+}
+
+chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+  requestAnimationFrame(updatePriceCountdownPill);
+});
 
 updateBarCountdown();
 setInterval(updateBarCountdown, 1000);
@@ -5508,6 +5702,7 @@ async function initApp() {
       applyTheme(savedTheme);
     }
     resetChartSeries();
+    applyChartColorSettings(false);
 
     if (state.feedSource === 'kotak') {
       const kData = await fetchBrintoKotakSession().catch(() => null);
@@ -5764,6 +5959,73 @@ kotakTotpForm?.addEventListener('submit', async (e) => {
   } finally {
     if (kotakTotpSubmitBtn) kotakTotpSubmitBtn.disabled = false;
   }
+});
+
+const chartSettingsBtn = document.getElementById('chart-settings-btn');
+const chartSettingsModal = document.getElementById('chart-settings-modal');
+const chartSettingsClose = document.getElementById('chart-settings-close');
+const chartSettingsDone = document.getElementById('chart-settings-done');
+const chartSettingsReset = document.getElementById('chart-settings-reset');
+const chartPresetGrid = document.getElementById('chart-preset-grid');
+const csUpColorEl = document.getElementById('cs-up-color');
+const csDownColorEl = document.getElementById('cs-down-color');
+const csBgColorEl = document.getElementById('cs-bg-color');
+const csGridColorEl = document.getElementById('cs-grid-color');
+
+function syncChartSettingsModalUI() {
+  if (csUpColorEl) csUpColorEl.value = chartColorSettings.upColor;
+  if (csDownColorEl) csDownColorEl.value = chartColorSettings.downColor;
+  if (csBgColorEl) csBgColorEl.value = chartColorSettings.background;
+  if (csGridColorEl) csGridColorEl.value = chartColorSettings.gridColor;
+  chartPresetGrid?.querySelectorAll('.chart-preset-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.preset === chartColorSettings.preset);
+  });
+}
+
+chartSettingsBtn?.addEventListener('click', () => {
+  syncChartSettingsModalUI();
+  chartSettingsModal?.classList.remove('hidden');
+});
+
+const closeChartSettingsModal = () => chartSettingsModal?.classList.add('hidden');
+chartSettingsClose?.addEventListener('click', closeChartSettingsModal);
+chartSettingsDone?.addEventListener('click', closeChartSettingsModal);
+chartSettingsModal?.addEventListener('click', (e) => {
+  if (e.target === chartSettingsModal) closeChartSettingsModal();
+});
+
+chartPresetGrid?.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-preset]');
+  if (!btn) return;
+  const presetKey = btn.dataset.preset;
+  const preset = CHART_COLOR_PRESETS[presetKey];
+  if (!preset) return;
+  chartColorSettings = { ...preset };
+  syncChartSettingsModalUI();
+  applyChartColorSettings(true);
+});
+
+const onCustomColorInput = () => {
+  chartColorSettings = {
+    preset: 'custom',
+    upColor: csUpColorEl?.value || '#089981',
+    downColor: csDownColorEl?.value || '#f23645',
+    background: csBgColorEl?.value || '#0f1012',
+    gridColor: csGridColorEl?.value || '#1f2228',
+  };
+  syncChartSettingsModalUI();
+  applyChartColorSettings(true);
+};
+
+csUpColorEl?.addEventListener('input', onCustomColorInput);
+csDownColorEl?.addEventListener('input', onCustomColorInput);
+csBgColorEl?.addEventListener('input', onCustomColorInput);
+csGridColorEl?.addEventListener('input', onCustomColorInput);
+
+chartSettingsReset?.addEventListener('click', () => {
+  chartColorSettings = { ...CHART_COLOR_PRESETS.default };
+  syncChartSettingsModalUI();
+  applyChartColorSettings(true);
 });
 
 void initApp();
