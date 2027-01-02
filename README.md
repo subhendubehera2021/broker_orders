@@ -60,8 +60,8 @@ stays server-side; only the current TOTP is submitted by the browser.
 Fyers, TV Historical Data, and PFyers use one generic API flow. Register
 `https://trade.brinto.in/api/fyers/auth/callback` as the redirect URL in each
 Fyers app. For each account, send its app ID, app secret, redirect URI, and
-token request field in the login request body. Use `appIdHash` for standard
-Fyers apps and `APP_ID` for PFyers. The secret is accepted only in the HTTPS
+token request field in the login request body. Use `appIdHash` for every
+Fyers app, including PFyers and TV Historical Data. The secret is accepted only in the HTTPS
 request body; do not put it in a URL or log it. The shared login page at
 `/fyers` collects these values, calls the login API, and provides controls to
 retrieve or clear the active session.
@@ -83,7 +83,7 @@ Example login request body for a standard Fyers app:
 }
 ```
 
-Use `"tokenRequestField":"APP_ID"` for PFyers. After completing Fyers consent,
+For PFyers, also use `"tokenRequestField":"appIdHash"`. After completing Fyers consent,
 retrieve its token with
 `GET /api/fyers/auth/session-details?appId=YOUR_APP_ID` and the same `x-api-key`.
 
@@ -175,7 +175,7 @@ valid segment, symbol, product, and order-type combinations.
   session. Broker tokens are never returned.
 - `POST /api/fyers/auth/login` — create a Fyers authorization URL. Requires
   `x-api-key` and JSON fields `appId`, `secretKey`, `redirectUri`, and
-  `tokenRequestField` (`appIdHash` or `APP_ID`).
+  `tokenRequestField` (`appIdHash`).
 - `GET /api/fyers/auth/callback` — shared OAuth callback. Fyers supplies
   `auth_code` and `state` in the query.
 - `GET /api/fyers/auth/session-details?appId=...` — retrieve that app's active

@@ -44,10 +44,7 @@ export function renderFyersPage(): string {
         <label for="redirect-uri">Redirect URI</label>
         <input id="redirect-uri" name="redirectUri" readonly value="https://trade.brinto.in/api/fyers/auth/callback">
         <label for="token-request-field">Fyers token request field</label>
-        <select id="token-request-field" name="tokenRequestField">
-          <option value="appIdHash">appIdHash (standard Fyers / TV Historical Data)</option>
-          <option value="APP_ID">APP_ID (PFyers)</option>
-        </select>
+        <input id="token-request-field" name="tokenRequestField" readonly value="appIdHash">
         <div class="actions">
           <button id="login-button" type="submit">Continue to Fyers</button>
         </div>

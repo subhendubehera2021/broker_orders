@@ -11,7 +11,7 @@ interface FyersLoginBody {
   appId: string;
   secretKey: string;
   redirectUri: string;
-  tokenRequestField: "APP_ID" | "appIdHash";
+  tokenRequestField: "appIdHash";
 }
 
 interface FyersCallbackQuery {
@@ -67,9 +67,8 @@ export function registerFyersRoutes(
             },
             tokenRequestField: {
               type: "string",
-              enum: ["appIdHash", "APP_ID"],
-              description:
-                "Use appIdHash for standard Fyers apps or APP_ID for PFyers.",
+              enum: ["appIdHash"],
+              description: "Use appIdHash for all Fyers apps.",
             },
           },
         },

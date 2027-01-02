@@ -52,32 +52,26 @@ describe("FyersClient", () => {
     assert.equal(url.searchParams.get("state"), "csrf-state");
   });
 
-  it("supports both Fyers token request formats", async () => {
-    for (const tokenRequestField of ["appIdHash", "APP_ID"] as const) {
-      let capturedInit: RequestInit | undefined;
-      const client = new FyersClient(
-        {
-          appId: "test-app-id",
-          secretKey: "test-secret",
-          redirectUri: "https://trade.brinto.in/api/fyers/auth/callback",
-          tokenRequestField,
-        },
-        async (_input, init) => {
-          capturedInit = init;
-          return Response.json({ s: "ok", access_token: "fyers-access-token" });
-        },
-      );
+  it("uses the documented appIdHash token request for every Fyers app", async () => {
+    let capturedInit: RequestInit | undefined;
+    const client = new FyersClient(
+      {
+        appId: "test-app-id",
+        secretKey: "test-secret",
+        redirectUri: "https://trade.brinto.in/api/fyers/auth/callback",
+      },
+      async (_input, init) => {
+        capturedInit = init;
+        return Response.json({ s: "ok", access_token: "fyers-access-token" });
+      },
+    );
 
-      assert.equal(await client.generateAccessToken("authorization-code"), "fyers-access-token");
-      assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
-        grant_type: "authorization_code",
-        [tokenRequestField]:
-          tokenRequestField === "APP_ID"
-            ? "test-app-id"
-            : createHash("sha256").update("test-app-id:test-secret").digest("hex"),
-        code: "authorization-code",
-      });
-    }
+    assert.equal(await client.generateAccessToken("authorization-code"), "fyers-access-token");
+    assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
+      grant_type: "authorization_code",
+      appIdHash: createHash("sha256").update("test-app-id:test-secret").digest("hex"),
+      code: "authorization-code",
+    });
   });
 
   it("rejects unsuccessful or malformed token responses", async () => {
@@ -118,12 +112,14 @@ describe("Fyers generic login APIs", () => {
     assert.equal(loginPage.headers["cache-control"], "no-store");
     assert.match(loginPage.body, /Fyers App ID/);
     assert.match(loginPage.body, /Fyers App Secret/);
+    assert.match(loginPage.body, /value="appIdHash"/);
+    assert.doesNotMatch(loginPage.body, /APP_ID/);
     assert.match(loginPage.body, /api\/fyers\/auth\/login/);
 
     const logins = await Promise.all(
       [
         { appId: "tv-app-id", secretKey: "tv-secret", tokenRequestField: "appIdHash" },
-        { appId: "p-app-id", secretKey: "p-secret", tokenRequestField: "APP_ID" },
+        { appId: "p-app-id", secretKey: "p-secret", tokenRequestField: "appIdHash" },
       ].map(async (account) => {
         const response = await app.inject({
           method: "POST",
