@@ -281,20 +281,74 @@ export async function fetchKotakOptionChain({
 
 export async function fetchBrintoKotakSession() {
   const path = '/api/bharati/kotak-neo/auth/session-details';
+  const parseSessionRes = async (res) => {
+    const text = await res.text();
+    let json = {};
+    try {
+      json = text ? JSON.parse(text) : {};
+    } catch {
+      json = {};
+    }
+    if (res.status === 404 || /no active.*kotak.*session/i.test(String(json?.error || json?.message || ''))) {
+      return {
+        authenticated: false,
+        error: json?.error || json?.message || 'No active Bharati Kotak Neo session found',
+      };
+    }
+    if (!res.ok) {
+      throw new Error(json?.error || json?.message || json?.emsg || `Kotak session HTTP ${res.status}`);
+    }
+    return json;
+  };
+
   try {
     const res = await fetch(`https://trade.brinto.in${path}`, {
       method: 'GET',
+      cache: 'no-store',
       headers: {
         accept: 'application/json',
         'x-api-key': 'SKB9178',
       },
     });
-    return parseKotakJson(res);
+    return await parseSessionRes(res);
   } catch (err) {
     if (err instanceof TypeError) {
       const fallbackRes = await fetch(`/brinto-api${path}`, {
         method: 'GET',
+        cache: 'no-store',
         headers: { accept: 'application/json' },
+      });
+      return await parseSessionRes(fallbackRes);
+    }
+    throw err;
+  }
+}
+
+export async function loginBrintoKotakWithTotp(totp) {
+  const path = '/api/bharati/kotak-neo/auth/login';
+  const body = JSON.stringify({ totp: String(totp || '').trim() });
+  try {
+    const res = await fetch(`https://trade.brinto.in${path}`, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: {
+        accept: 'application/json',
+        'x-api-key': 'SKB9178',
+        'Content-Type': 'application/json',
+      },
+      body,
+    });
+    return parseKotakJson(res);
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const fallbackRes = await fetch(`/brinto-api${path}`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: {
+          accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body,
       });
       return parseKotakJson(fallbackRes);
     }

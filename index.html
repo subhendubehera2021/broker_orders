@@ -1263,6 +1263,55 @@
       </div>
     </div>
 
+    <!-- Kotak Neo TOTP Login Modal -->
+    <div id="kotak-totp-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="kotak-totp-title">
+      <div class="modal-card kotak-totp-card">
+        <div class="kotak-totp-accent-bar"></div>
+        <div class="modal-header kotak-totp-header">
+          <div class="kotak-totp-brand">
+            <div class="kotak-totp-logo-wrap">
+              <img src="https://static.tradingview.com/static/bundles/kotak.652959054e1f56c72b72.svg" alt="Kotak Neo" />
+            </div>
+            <div>
+              <h2 id="kotak-totp-title">Kotak Neo</h2>
+              <p class="kotak-totp-subtitle">Enter 6-digit TOTP to authenticate</p>
+            </div>
+          </div>
+          <button type="button" class="icon-close" id="kotak-totp-close" aria-label="Close">✕</button>
+        </div>
+        <form id="kotak-totp-form" class="modal-body kotak-totp-body">
+          <div class="field-row">
+            <label for="kotak-totp-input">Authenticator TOTP Code</label>
+            <input id="kotak-totp-input" type="text" inputmode="numeric" maxlength="6" class="input-control kotak-totp-input" placeholder="••••••" autocomplete="one-time-code" />
+          </div>
+          <p id="kotak-totp-status" class="status-banner neutral">No active Kotak Neo session found. Enter TOTP to login.</p>
+          <div class="modal-actions">
+            <button type="button" class="action-btn" id="kotak-totp-cancel-btn">Cancel</button>
+            <button type="submit" class="primary-btn kotak-totp-submit-btn" id="kotak-totp-submit-btn">Verify &amp; Connect</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- FYERS Login Confirmation Modal -->
+    <div id="fyers-login-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fyers-login-confirm-title">
+      <div class="modal-card" style="max-width: 400px;">
+        <div class="modal-header">
+          <h2 id="fyers-login-confirm-title">FYERS Login Required</h2>
+          <button type="button" class="icon-close" id="fyers-login-confirm-close" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p style="margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5;">
+            Your FYERS session is not authenticated or has expired. Open the FYERS login page in a new tab?
+          </p>
+          <div class="modal-actions">
+            <button type="button" class="action-btn" id="fyers-login-cancel-btn">Cancel</button>
+            <button type="button" class="primary-btn" id="fyers-login-confirm-btn">Open FYERS Login</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

@@ -27,6 +27,7 @@ import {
   fetchFyersHistory,
   fetchFyersOptionChain,
   openFyersLoginTab,
+  setFyersLoginConfirmHandler,
   startFyersFeed,
 } from './brokers/fyers/feed.js';
 import {
@@ -36,6 +37,7 @@ import {
   fetchKotakOptionChain,
   fetchKotakOrders,
   fetchKotakPositions,
+  loginBrintoKotakWithTotp,
   modifyBrintoKotakOrder,
   placeBrintoKotakOrder,
   placeKotakOrder,
@@ -5111,13 +5113,8 @@ async function connectKotakOrdersFromSession() {
       });
       return;
     }
-    setKotakOrderStatus('error', 'Kotak Neo session not authenticated');
-    showToast({
-      title: 'Kotak Neo Session',
-      message: 'Session not authenticated. Connect manually or check Brinto auth.',
-      type: 'error',
-      duration: 4000,
-    });
+    setKotakOrderStatus('error', data?.error || 'Kotak Neo session not authenticated');
+    openKotakTotpModal('orders', data?.error || 'No active Kotak Neo session found. Enter TOTP to login.');
   } catch (err) {
     setKotakOrderStatus('error', err?.message || 'Failed to fetch Kotak session');
     showToast({
@@ -5267,7 +5264,9 @@ if (tradeBrokerBtn && tradeBrokerModal) {
         });
         return;
       }
-      setKotakOrderStatus('error', 'Kotak Neo session not authenticated');
+      setKotakOrderStatus('error', data?.error || 'Kotak Neo session not authenticated');
+      openKotakTotpModal('chart', data?.error || 'No active Kotak Neo session found. Enter TOTP to login.');
+      return;
     } catch (err) {
       setKotakOrderStatus('error', err?.message || 'Failed to load Kotak session');
     }
@@ -5296,12 +5295,6 @@ if (tradeBrokerBtn && tradeBrokerModal) {
       }
       await openFyersLoginTab({ force: true });
       setFyersStatus('error', 'FYERS login required');
-      showToast({
-        title: 'FYERS Login Opened',
-        message: 'Complete FYERS login in the new tab, then click FYERS again to connect.',
-        type: 'info',
-        duration: 5000,
-      });
       return;
     } catch (err) {
       setFyersStatus('error', err?.message || 'Failed to load FYERS session');
@@ -5380,24 +5373,27 @@ async function initApp() {
 
     const [fyersOutcome, kotakOutcome] = await Promise.allSettled([
       fetchBrintoFyersSession(),
-      fetch('/kotak-order-config').then((r) => (r.ok ? r.json() : null)),
+      fetchBrintoKotakSession(),
     ]);
 
     const fyersSess = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
-    const kCfg = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
+    const kData = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
+    const kSess = kData?.session;
 
-    if (kCfg) {
-      kotakState.envConfigured = Boolean(kCfg.configured);
-      kotakState.envToken = kCfg.token || '';
-      kotakState.envSid = kCfg.sid || '';
-      kotakState.marketToken = kCfg.marketToken || '';
-      if (kCfg.baseUrl) {
-        kotakState.baseUrl = kCfg.baseUrl;
-        kotakBaseUrlEl.value = kCfg.baseUrl;
-      }
-      if (kCfg.configured) {
-        connectKotakOrders({ token: kCfg.token || '', sid: kCfg.sid || '', baseUrl: kCfg.baseUrl });
-      }
+    if (kData?.authenticated && kSess?.tradeToken && kSess?.sid) {
+      const cleanBase = String(kSess.baseUrl || 'https://cis.kotaksecurities.com')
+        .trim()
+        .replace(/\/+$/, '');
+      kotakState.envConfigured = true;
+      kotakState.token = kSess.tradeToken;
+      kotakState.sid = kSess.sid;
+      kotakState.baseUrl = cleanBase;
+      kotakState.chartToken = kSess.tradeToken;
+      kotakState.chartSid = kSess.sid;
+      kotakState.chartBaseUrl = cleanBase;
+      kotakState.feedUrl = kSess.feedUrl || '';
+      kotakBaseUrlEl.value = cleanBase;
+      connectKotakOrders({ token: kSess.tradeToken, sid: kSess.sid, baseUrl: cleanBase });
     }
 
     if (fyersSess?.authenticated && fyersSess?.accessToken) {
@@ -5425,5 +5421,141 @@ async function initApp() {
     hideAppLoader();
   }
 }
+
+const fyersLoginConfirmModal = document.getElementById('fyers-login-confirm-modal');
+const fyersLoginConfirmClose = document.getElementById('fyers-login-confirm-close');
+const fyersLoginCancelBtn = document.getElementById('fyers-login-cancel-btn');
+const fyersLoginConfirmBtn = document.getElementById('fyers-login-confirm-btn');
+let pendingFyersLoginUrl = '';
+
+function closeFyersLoginConfirmModal() {
+  pendingFyersLoginUrl = '';
+  fyersLoginConfirmModal?.classList.add('hidden');
+}
+
+setFyersLoginConfirmHandler((loginUrl) => {
+  pendingFyersLoginUrl = loginUrl;
+  fyersLoginConfirmModal?.classList.remove('hidden');
+});
+
+fyersLoginConfirmClose?.addEventListener('click', closeFyersLoginConfirmModal);
+fyersLoginCancelBtn?.addEventListener('click', closeFyersLoginConfirmModal);
+fyersLoginConfirmModal?.addEventListener('click', (e) => {
+  if (e.target === fyersLoginConfirmModal) closeFyersLoginConfirmModal();
+});
+fyersLoginConfirmBtn?.addEventListener('click', () => {
+  const url = pendingFyersLoginUrl;
+  closeFyersLoginConfirmModal();
+  if (url) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    showToast({
+      title: 'FYERS Login Opened',
+      message: 'Complete FYERS login in the new tab, then click FYERS again to connect.',
+      type: 'info',
+      duration: 5000,
+    });
+  }
+});
+
+const kotakTotpModal = document.getElementById('kotak-totp-modal');
+const kotakTotpClose = document.getElementById('kotak-totp-close');
+const kotakTotpCancelBtn = document.getElementById('kotak-totp-cancel-btn');
+const kotakTotpForm = document.getElementById('kotak-totp-form');
+const kotakTotpInput = document.getElementById('kotak-totp-input');
+const kotakTotpStatus = document.getElementById('kotak-totp-status');
+const kotakTotpSubmitBtn = document.getElementById('kotak-totp-submit-btn');
+let pendingKotakTotpTarget = 'chart';
+
+function openKotakTotpModal(target = 'chart', message = 'No active Kotak Neo session found. Enter TOTP to login.') {
+  pendingKotakTotpTarget = target;
+  if (kotakTotpStatus) {
+    kotakTotpStatus.className = 'status-banner neutral';
+    kotakTotpStatus.textContent = message;
+  }
+  if (kotakTotpInput) kotakTotpInput.value = '';
+  kotakTotpModal?.classList.remove('hidden');
+  setTimeout(() => kotakTotpInput?.focus(), 20);
+}
+
+function closeKotakTotpModal() {
+  kotakTotpModal?.classList.add('hidden');
+}
+
+kotakTotpClose?.addEventListener('click', closeKotakTotpModal);
+kotakTotpCancelBtn?.addEventListener('click', closeKotakTotpModal);
+kotakTotpModal?.addEventListener('click', (e) => {
+  if (e.target === kotakTotpModal) closeKotakTotpModal();
+});
+
+kotakTotpForm?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const totp = (kotakTotpInput?.value || '').trim();
+  if (!/^\d{6}$/.test(totp)) {
+    if (kotakTotpStatus) {
+      kotakTotpStatus.className = 'status-banner error';
+      kotakTotpStatus.textContent = 'Please enter a valid 6-digit TOTP.';
+    }
+    return;
+  }
+
+  if (kotakTotpSubmitBtn) kotakTotpSubmitBtn.disabled = true;
+  if (kotakTotpStatus) {
+    kotakTotpStatus.className = 'status-banner connecting';
+    kotakTotpStatus.textContent = 'Logging in to Kotak Neo...';
+  }
+
+  try {
+    await loginBrintoKotakWithTotp(totp);
+    if (kotakTotpStatus) {
+      kotakTotpStatus.textContent = 'Fetching Kotak Neo session details...';
+    }
+    const data = await fetchBrintoKotakSession();
+    const sess = data?.session;
+    if (!data?.authenticated || !sess?.tradeToken || !sess?.sid) {
+      throw new Error(data?.error || 'Kotak Neo session still not active after login');
+    }
+
+    const cleanBase = String(sess.baseUrl || 'https://cis.kotaksecurities.com')
+      .trim()
+      .replace(/\/+$/, '');
+
+    closeKotakTotpModal();
+    if (pendingKotakTotpTarget === 'orders') {
+      kotakState.token = sess.tradeToken;
+      kotakState.sid = sess.sid;
+      kotakState.baseUrl = cleanBase;
+      kotakBaseUrlEl.value = cleanBase;
+      connectKotakOrders({ token: sess.tradeToken, sid: sess.sid, baseUrl: cleanBase });
+      showToast({
+        title: 'Kotak Order WS Connecting',
+        message: `Session active (${sess.user || 'Kotak'})`,
+        type: 'success',
+        duration: 3000,
+      });
+    } else {
+      kotakState.chartToken = sess.tradeToken;
+      kotakState.chartSid = sess.sid;
+      kotakState.chartBaseUrl = cleanBase;
+      kotakState.feedUrl = sess.feedUrl || '';
+      state.feedSource = 'kotak';
+      localStorage.setItem('tv_feed_source', 'kotak');
+      updateTradePillUI();
+      switchChartSymbol(state.symbol);
+      showToast({
+        title: 'Kotak Neo Chart Connected',
+        message: `Chart feed active (${sess.user || 'Kotak'})`,
+        type: 'success',
+        duration: 3000,
+      });
+    }
+  } catch (err) {
+    if (kotakTotpStatus) {
+      kotakTotpStatus.className = 'status-banner error';
+      kotakTotpStatus.textContent = err?.message || 'Kotak Neo TOTP login failed';
+    }
+  } finally {
+    if (kotakTotpSubmitBtn) kotakTotpSubmitBtn.disabled = false;
+  }
+});
 
 void initApp();

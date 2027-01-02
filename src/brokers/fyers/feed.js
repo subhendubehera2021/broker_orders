@@ -65,6 +65,21 @@ const BRINTO_FYERS_LOGIN_PAYLOAD = {
 
 export async function fetchBrintoFyersSession() {
   const path = `/api/fyers/auth/session-details?appId=${encodeURIComponent(BRINTO_FYERS_APP_ID)}`;
+  const parseSessionResponse = async (res) => {
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404 || /no active fyers session/i.test(String(data?.error || data?.message || ''))) {
+      return {
+        authenticated: false,
+        appId: BRINTO_FYERS_APP_ID,
+        error: data?.error || data?.message || 'No active Fyers session found',
+      };
+    }
+    if (!res.ok) {
+      throw new Error(data?.error || data?.message || `FYERS session HTTP ${res.status}`);
+    }
+    return data;
+  };
+
   try {
     const res = await fetch(`https://trade.brinto.in${path}`, {
       method: 'GET',
@@ -74,9 +89,7 @@ export async function fetchBrintoFyersSession() {
         'x-api-key': 'SKB9178',
       },
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.message || `FYERS session HTTP ${res.status}`);
-    return data;
+    return await parseSessionResponse(res);
   } catch (err) {
     if (err instanceof TypeError) {
       const fallbackRes = await fetch(`/brinto-api${path}`, {
@@ -84,9 +97,7 @@ export async function fetchBrintoFyersSession() {
         cache: 'no-store',
         headers: { accept: 'application/json' },
       });
-      const data = await fallbackRes.json();
-      if (!fallbackRes.ok) throw new Error(data?.message || `FYERS session HTTP ${fallbackRes.status}`);
-      return data;
+      return await parseSessionResponse(fallbackRes);
     }
     throw err;
   }
@@ -129,6 +140,11 @@ export async function fetchBrintoFyersLogin() {
 }
 
 let lastFyersLoginAt = 0;
+let fyersLoginConfirmHandler = null;
+
+export function setFyersLoginConfirmHandler(handler) {
+  fyersLoginConfirmHandler = typeof handler === 'function' ? handler : null;
+}
 
 export async function openFyersLoginTab({ force = false } = {}) {
   const now = Date.now();
@@ -141,7 +157,11 @@ export async function openFyersLoginTab({ force = false } = {}) {
   if (!loginUrl) {
     throw new Error('FYERS loginUrl missing in response');
   }
-  window.open(loginUrl, '_blank', 'noopener,noreferrer');
+  if (fyersLoginConfirmHandler) {
+    fyersLoginConfirmHandler(loginUrl);
+  } else {
+    window.open(loginUrl, '_blank', 'noopener,noreferrer');
+  }
   return loginUrl;
 }
 

@@ -4530,3 +4530,114 @@ html[data-theme='light'] .activity-row {
   font-size: 12px;
   color: #d1d4dc;
 }
+
+/* Kotak Neo TOTP Login Modal */
+.kotak-totp-card {
+  max-width: 400px;
+  border-radius: 14px;
+  background: rgba(19, 21, 28, 0.92);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(237, 28, 36, 0.28);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  overflow: hidden;
+}
+
+.kotak-totp-accent-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #ed1c24 0%, #c8102e 55%, #003874 100%);
+}
+
+.kotak-totp-header {
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.kotak-totp-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.kotak-totp-logo-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(237, 28, 36, 0.12);
+  border: 1px solid rgba(237, 28, 36, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.kotak-totp-logo-wrap img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.kotak-totp-brand h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.kotak-totp-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.kotak-totp-body {
+  padding: 16px 18px 18px;
+}
+
+.kotak-totp-input {
+  text-align: center;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.42em;
+  padding: 10px 14px;
+  height: 46px;
+  font-variant-numeric: tabular-nums;
+  border-radius: 8px;
+}
+
+.kotak-totp-input:focus {
+  border-color: #ed1c24;
+  box-shadow: 0 0 0 3px rgba(237, 28, 36, 0.18);
+}
+
+.kotak-totp-submit-btn {
+  background: linear-gradient(135deg, #ed1c24 0%, #c8102e 100%);
+  border-color: #ed1c24;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(237, 28, 36, 0.28);
+}
+
+.kotak-totp-submit-btn:hover {
+  background: linear-gradient(135deg, #f42a32 0%, #d41434 100%);
+}
+
+html[data-theme='light'] .kotak-totp-card {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(237, 28, 36, 0.25);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme='light'] .kotak-totp-header {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .kotak-totp-brand h2 {
+  color: #131722;
+}
+
+html[data-theme='light'] .kotak-totp-subtitle {
+  color: #6a6d78;
+}
