@@ -5201,12 +5201,20 @@ async function refreshKotakData() {
   }
   kotakRefreshPromise = (async () => {
     try {
-      const [positions, orders] = await Promise.all([
+      const [posRes, ordRes] = await Promise.allSettled([
         fetchKotakPositions(kotakState),
         fetchKotakOrders(kotakState),
       ]);
-      kotakState.positions = positions;
-      kotakState.orders = orders;
+      if (posRes.status === 'fulfilled') {
+        kotakState.positions = posRes.value;
+      } else {
+        appendKotakActivity(`Positions sync error: ${posRes.reason?.message || posRes.reason}`);
+      }
+      if (ordRes.status === 'fulfilled') {
+        kotakState.orders = ordRes.value;
+      } else {
+        appendKotakActivity(`Orders sync error: ${ordRes.reason?.message || ordRes.reason}`);
+      }
       checkFilledParentOrders();
       renderKotakPositions();
       renderKotakOrders();
@@ -5823,21 +5831,37 @@ async function initApp() {
     resetChartSeries();
     applyChartColorSettings(false);
 
-    if (state.feedSource === 'kotak') {
-      const kData = await fetchBrintoKotakSession().catch(() => null);
-      const kSess = kData?.session;
-      if (kData?.authenticated && kSess?.tradeToken && kSess?.sid) {
-        const cleanBase = String(kSess.baseUrl || 'https://cis.kotaksecurities.com')
+    const kData = await fetchBrintoKotakSession().catch(() => null);
+    const kSess = kData?.session;
+    const hasKotakSession = Boolean(kData?.authenticated && kSess?.tradeToken && kSess?.sid);
+    const cleanKotakBase = hasKotakSession
+      ? String(kSess.baseUrl || 'https://cis.kotaksecurities.com')
           .trim()
-          .replace(/\/+$/, '');
-        if (kData.NEO_MARKET_TOKEN) {
-          kotakState.marketToken = String(kData.NEO_MARKET_TOKEN).trim();
-        }
+          .replace(/\/+$/, '')
+      : '';
+
+    if (hasKotakSession) {
+      if (kData.NEO_MARKET_TOKEN) {
+        kotakState.marketToken = String(kData.NEO_MARKET_TOKEN).trim();
+      }
+      kotakState.token = kSess.tradeToken;
+      kotakState.sid = kSess.sid;
+      kotakState.baseUrl = cleanKotakBase;
+      kotakState.user = kSess.user || '';
+      if (kotakBaseUrlEl) kotakBaseUrlEl.value = cleanKotakBase;
+      connectKotakOrders({
+        token: kSess.tradeToken,
+        sid: kSess.sid,
+        baseUrl: cleanKotakBase,
+      });
+    }
+
+    if (state.feedSource === 'kotak') {
+      if (hasKotakSession) {
         kotakState.chartToken = kSess.tradeToken;
         kotakState.chartSid = kSess.sid;
-        kotakState.chartBaseUrl = cleanBase;
+        kotakState.chartBaseUrl = cleanKotakBase;
         kotakState.feedUrl = kSess.feedUrl || '';
-        kotakState.user = kSess.user || '';
       }
     } else {
       const savedFyersAppId = localStorage.getItem('tv_fyers_app_id') || DEFAULT_FYERS_APP_ID;

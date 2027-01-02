@@ -1,7 +1,9 @@
-function buildKotakHeaders({ token, sid, baseUrl }) {
+function buildKotakHeaders({ token, sid, baseUrl, marketToken }) {
   const headers = {
     'X-Kotak-Base-Url': (baseUrl || 'https://cis.kotaksecurities.com').trim(),
+    accept: 'application/json',
   };
+  if (marketToken && marketToken.trim()) headers.Authorization = marketToken.trim();
   if (token && token.trim()) headers.Auth = token.trim();
   if (sid && sid.trim()) headers.Sid = sid.trim();
   return headers;
@@ -32,6 +34,9 @@ export async function fetchKotakPositions(creds) {
   });
   const json = await parseKotakJson(res);
   if (json?.stat === 'Not_Ok') {
+    if (/no\s*(data|position|record)/i.test(String(json?.emsg || ''))) {
+      return [];
+    }
     throw new Error(json?.emsg || 'Kotak Positions API error');
   }
   return Array.isArray(json?.data) ? json.data : [];
@@ -43,6 +48,12 @@ export async function fetchKotakOrders(creds) {
     headers: buildKotakHeaders(creds),
   });
   const json = await parseKotakJson(res);
+  if (json?.stat === 'Not_Ok') {
+    if (/no\s*(data|order|record)/i.test(String(json?.emsg || ''))) {
+      return [];
+    }
+    throw new Error(json?.emsg || 'Kotak Orders API error');
+  }
   return Array.isArray(json?.data) ? json.data : [];
 }
 
