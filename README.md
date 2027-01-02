@@ -62,7 +62,9 @@ Fyers, TV Historical Data, and PFyers use one generic API flow. Register
 Fyers app. For each account, send its app ID, app secret, redirect URI, and
 token request field in the login request body. Use `appIdHash` for standard
 Fyers apps and `appId` for PFyers. The secret is accepted only in the HTTPS
-request body; do not put it in a URL or log it.
+request body; do not put it in a URL or log it. The shared login page at
+`/fyers` collects these values, calls the login API, and provides controls to
+retrieve or clear the active session.
 
 The authorization code is associated with its app using the OAuth state. Active
 tokens are held in memory for 24 hours or until logout/restart. Retrieve a

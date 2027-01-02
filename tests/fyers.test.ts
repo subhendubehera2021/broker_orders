@@ -113,6 +113,13 @@ describe("Fyers generic login APIs", () => {
     });
     apps.push(app);
 
+    const loginPage = await app.inject("/fyers");
+    assert.equal(loginPage.statusCode, 200);
+    assert.equal(loginPage.headers["cache-control"], "no-store");
+    assert.match(loginPage.body, /Fyers App ID/);
+    assert.match(loginPage.body, /Fyers App Secret/);
+    assert.match(loginPage.body, /api\/fyers\/auth\/login/);
+
     const logins = await Promise.all(
       [
         { appId: "tv-app-id", secretKey: "tv-secret", tokenRequestField: "appIdHash" },
@@ -144,11 +151,11 @@ describe("Fyers generic login APIs", () => {
       const callback = await app.inject(
         `/api/fyers/auth/callback?auth_code=auth-code&state=${login.state}`,
       );
-      assert.equal(callback.statusCode, 200);
-      assert.deepEqual(callback.json(), {
-        authenticated: true,
-        appId: login.appId,
-      });
+      assert.equal(callback.statusCode, 302);
+      assert.equal(
+        callback.headers.location,
+        `/fyers?login=success&appId=${encodeURIComponent(login.appId)}`,
+      );
 
       const session = await app.inject({
         url: `/api/fyers/auth/session-details?appId=${login.appId}`,

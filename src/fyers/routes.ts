@@ -141,18 +141,7 @@ export function registerFyersRoutes(
           additionalProperties: true,
         },
         response: {
-          200: {
-            type: "object",
-            required: ["authenticated", "appId"],
-            properties: {
-              authenticated: { type: "boolean", const: true },
-              appId: { type: "string" },
-            },
-          },
-          400: errorResponseSchema,
-          401: errorResponseSchema,
-          502: errorResponseSchema,
-          504: errorResponseSchema,
+          302: { type: "null" },
         },
       },
     },
@@ -160,16 +149,16 @@ export function registerFyersRoutes(
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
       const { state, auth_code: authCode } = request.query;
       if (!state) {
-        return reply.code(400).send({ error: "Fyers login state is missing, expired, or invalid" });
+        return reply.redirect("/fyers?login=failed");
       }
       const context = loginStates.get(state);
       if (!context || context.expiresAt <= Date.now()) {
         loginStates.delete(state);
-        return reply.code(400).send({ error: "Fyers login state is missing, expired, or invalid" });
+        return reply.redirect("/fyers?login=failed");
       }
       loginStates.delete(state);
       if (!authCode?.trim()) {
-        return reply.code(400).send({ error: "Fyers authorization code is missing" });
+        return reply.redirect("/fyers?login=failed");
       }
 
       try {
@@ -178,16 +167,16 @@ export function registerFyersRoutes(
           accessToken,
           expiresAt: Date.now() + SESSION_TTL_MS,
         });
-        return { authenticated: true, appId: context.appId };
+        return reply.redirect(
+          `/fyers?login=success&appId=${encodeURIComponent(context.appId)}`,
+        );
       } catch (error) {
         const statusCode = error instanceof FyersError ? error.statusCode : 502;
         request.log.error(
           { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
           "Fyers authentication failed",
         );
-        return reply.code(statusCode).send({
-          error: error instanceof FyersError ? error.message : "Fyers authentication failed",
-        });
+        return reply.redirect("/fyers?login=failed");
       }
     },
   );

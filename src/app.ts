@@ -31,6 +31,7 @@ import {
 import { renderLoginPage } from "./login-page.js";
 import { renderBharatiOrdersPage } from "./kotak-neo/bharati-orders-page.js";
 import { registerFyersRoutes, type FyersRoutesOptions } from "./fyers/routes.js";
+import { renderFyersPage } from "./fyers/login-page.js";
 import { SahiClient } from "./sahi/client.js";
 import { registerSahiRoutes, type SahiRouteClient } from "./sahi/routes.js";
 import {
@@ -178,6 +179,14 @@ export function buildApp({
       .header("Cache-Control", "no-store")
       .type("text/html; charset=utf-8")
       .send(renderRuntimeStatusPage());
+  });
+
+  app.get("/fyers", async (_request, reply) => {
+    return reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer")
+      .type("text/html; charset=utf-8")
+      .send(renderFyersPage());
   });
 
   app.register(async (api) => {
