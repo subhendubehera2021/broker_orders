@@ -4641,3 +4641,98 @@ html[data-theme='light'] .kotak-totp-brand h2 {
 html[data-theme='light'] .kotak-totp-subtitle {
   color: #6a6d78;
 }
+
+/* FYERS Login Confirmation Modal */
+.fyers-login-card {
+  max-width: 410px;
+  border-radius: 14px;
+  background: rgba(19, 21, 28, 0.92);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  border: 1px solid rgba(41, 98, 255, 0.32);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.05) inset;
+  overflow: hidden;
+}
+
+.fyers-login-accent-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #2962ff 0%, #4361ee 60%, #00b4d8 100%);
+}
+
+.fyers-login-header {
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fyers-login-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fyers-login-logo-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(41, 98, 255, 0.14);
+  border: 1px solid rgba(41, 98, 255, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.fyers-login-logo-wrap img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.fyers-login-brand h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.fyers-login-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #9ca3af;
+}
+
+.fyers-login-body {
+  padding: 16px 18px 18px;
+}
+
+.fyers-login-submit-btn {
+  background: linear-gradient(135deg, #2962ff 0%, #1e4ed8 100%);
+  border-color: #2962ff;
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(41, 98, 255, 0.28);
+}
+
+.fyers-login-submit-btn:hover {
+  background: linear-gradient(135deg, #3b71ff 0%, #2557e6 100%);
+}
+
+html[data-theme='light'] .fyers-login-card {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(41, 98, 255, 0.28);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+}
+
+html[data-theme='light'] .fyers-login-header {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+html[data-theme='light'] .fyers-login-brand h2 {
+  color: #131722;
+}
+
+html[data-theme='light'] .fyers-login-subtitle {
+  color: #6a6d78;
+}

@@ -88,7 +88,7 @@ const state = {
   pendingPoint: null,
   priceLines: [],
   isLive: true,
-  symbol: 'MCX:CRUDEOIL27JANFUT',
+  symbol: 'NSE:NIFTY50-INDEX',
   lotSize: 1,
   auth: '',
   envConfigured: false,
@@ -5100,6 +5100,9 @@ async function connectKotakOrdersFromSession() {
       const cleanBase = String(sess.baseUrl || 'https://cis.kotaksecurities.com')
         .trim()
         .replace(/\/+$/, '');
+      if (data.NEO_MARKET_TOKEN) {
+        kotakState.marketToken = String(data.NEO_MARKET_TOKEN).trim();
+      }
       kotakState.token = sess.tradeToken;
       kotakState.sid = sess.sid;
       kotakState.baseUrl = cleanBase;
@@ -5248,6 +5251,9 @@ if (tradeBrokerBtn && tradeBrokerModal) {
         const cleanBase = String(sess.baseUrl || 'https://cis.kotaksecurities.com')
           .trim()
           .replace(/\/+$/, '');
+        if (data.NEO_MARKET_TOKEN) {
+          kotakState.marketToken = String(data.NEO_MARKET_TOKEN).trim();
+        }
         kotakState.chartToken = sess.tradeToken;
         kotakState.chartSid = sess.sid;
         kotakState.chartBaseUrl = cleanBase;
@@ -5292,6 +5298,11 @@ if (tradeBrokerBtn && tradeBrokerModal) {
           duration: 3000,
         });
         return;
+      }
+      if (fyersLoginConfirmMsg) {
+        fyersLoginConfirmMsg.textContent = data?.error
+          ? `${data.error}. Open FYERS login in a new tab?`
+          : 'No active FYERS session found for this appId. Open FYERS login in a new tab?';
       }
       await openFyersLoginTab({ force: true });
       setFyersStatus('error', 'FYERS login required');
@@ -5371,38 +5382,36 @@ async function initApp() {
     }
     resetChartSeries();
 
-    const [fyersOutcome, kotakOutcome] = await Promise.allSettled([
-      fetchBrintoFyersSession(),
-      fetchBrintoKotakSession(),
-    ]);
-
-    const fyersSess = fyersOutcome.status === 'fulfilled' ? fyersOutcome.value : null;
-    const kData = kotakOutcome.status === 'fulfilled' ? kotakOutcome.value : null;
-    const kSess = kData?.session;
-
-    if (kData?.authenticated && kSess?.tradeToken && kSess?.sid) {
-      const cleanBase = String(kSess.baseUrl || 'https://cis.kotaksecurities.com')
-        .trim()
-        .replace(/\/+$/, '');
-      kotakState.envConfigured = true;
-      kotakState.token = kSess.tradeToken;
-      kotakState.sid = kSess.sid;
-      kotakState.baseUrl = cleanBase;
-      kotakState.chartToken = kSess.tradeToken;
-      kotakState.chartSid = kSess.sid;
-      kotakState.chartBaseUrl = cleanBase;
-      kotakState.feedUrl = kSess.feedUrl || '';
-      kotakBaseUrlEl.value = cleanBase;
-      connectKotakOrders({ token: kSess.tradeToken, sid: kSess.sid, baseUrl: cleanBase });
-    }
-
-    if (fyersSess?.authenticated && fyersSess?.accessToken) {
-      const fyersAuth = buildFyersAuth(fyersSess.appId || '', fyersSess.accessToken);
-      state.envConfigured = true;
-      state.envAuth = fyersAuth;
-      state.auth = fyersAuth;
-      if (fyersAppIdEl && fyersSess.appId) fyersAppIdEl.value = fyersSess.appId;
-      if (fyersTokenEl) fyersTokenEl.value = fyersSess.accessToken;
+    if (state.feedSource === 'kotak') {
+      const kData = await fetchBrintoKotakSession().catch(() => null);
+      const kSess = kData?.session;
+      if (kData?.authenticated && kSess?.tradeToken && kSess?.sid) {
+        const cleanBase = String(kSess.baseUrl || 'https://cis.kotaksecurities.com')
+          .trim()
+          .replace(/\/+$/, '');
+        if (kData.NEO_MARKET_TOKEN) {
+          kotakState.marketToken = String(kData.NEO_MARKET_TOKEN).trim();
+        }
+        kotakState.chartToken = kSess.tradeToken;
+        kotakState.chartSid = kSess.sid;
+        kotakState.chartBaseUrl = cleanBase;
+        kotakState.feedUrl = kSess.feedUrl || '';
+      }
+    } else {
+      const fyersSess = await fetchBrintoFyersSession().catch(() => null);
+      if (fyersSess?.authenticated && fyersSess?.accessToken) {
+        const fyersAuth = buildFyersAuth(fyersSess.appId || '', fyersSess.accessToken);
+        state.envConfigured = true;
+        state.envAuth = fyersAuth;
+        state.auth = fyersAuth;
+        if (fyersAppIdEl && fyersSess.appId) fyersAppIdEl.value = fyersSess.appId;
+        if (fyersTokenEl) fyersTokenEl.value = fyersSess.accessToken;
+      } else {
+        if (fyersLoginConfirmMsg && fyersSess?.error) {
+          fyersLoginConfirmMsg.textContent = `${fyersSess.error}. Open FYERS login in a new tab?`;
+        }
+        void openFyersLoginTab({ force: true }).catch(() => {});
+      }
     }
 
     updateSymbolPillLabel(state.symbol);
@@ -5426,15 +5435,33 @@ const fyersLoginConfirmModal = document.getElementById('fyers-login-confirm-moda
 const fyersLoginConfirmClose = document.getElementById('fyers-login-confirm-close');
 const fyersLoginCancelBtn = document.getElementById('fyers-login-cancel-btn');
 const fyersLoginConfirmBtn = document.getElementById('fyers-login-confirm-btn');
+const fyersLoginConfirmMsg = document.getElementById('fyers-login-confirm-msg');
 let pendingFyersLoginUrl = '';
+let fyersLoginModalStep = 'open';
 
 function closeFyersLoginConfirmModal() {
   pendingFyersLoginUrl = '';
+  fyersLoginModalStep = 'open';
+  if (fyersLoginConfirmBtn) {
+    fyersLoginConfirmBtn.disabled = false;
+    fyersLoginConfirmBtn.textContent = 'Open FYERS Login';
+  }
+  if (fyersLoginConfirmMsg) {
+    fyersLoginConfirmMsg.className = 'status-banner neutral';
+  }
   fyersLoginConfirmModal?.classList.add('hidden');
 }
 
 setFyersLoginConfirmHandler((loginUrl) => {
   pendingFyersLoginUrl = loginUrl;
+  fyersLoginModalStep = 'open';
+  if (fyersLoginConfirmBtn) {
+    fyersLoginConfirmBtn.disabled = false;
+    fyersLoginConfirmBtn.textContent = 'Open FYERS Login';
+  }
+  if (fyersLoginConfirmMsg) {
+    fyersLoginConfirmMsg.className = 'status-banner neutral';
+  }
   fyersLoginConfirmModal?.classList.remove('hidden');
 });
 
@@ -5443,17 +5470,60 @@ fyersLoginCancelBtn?.addEventListener('click', closeFyersLoginConfirmModal);
 fyersLoginConfirmModal?.addEventListener('click', (e) => {
   if (e.target === fyersLoginConfirmModal) closeFyersLoginConfirmModal();
 });
-fyersLoginConfirmBtn?.addEventListener('click', () => {
-  const url = pendingFyersLoginUrl;
-  closeFyersLoginConfirmModal();
-  if (url) {
-    window.open(url, '_blank', 'noopener,noreferrer');
-    showToast({
-      title: 'FYERS Login Opened',
-      message: 'Complete FYERS login in the new tab, then click FYERS again to connect.',
-      type: 'info',
-      duration: 5000,
-    });
+fyersLoginConfirmBtn?.addEventListener('click', async () => {
+  if (fyersLoginModalStep === 'open') {
+    const url = pendingFyersLoginUrl;
+    if (url) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+    fyersLoginModalStep = 'connect';
+    fyersLoginConfirmBtn.textContent = 'Connect';
+    if (fyersLoginConfirmMsg) {
+      fyersLoginConfirmMsg.className = 'status-banner connecting';
+      fyersLoginConfirmMsg.textContent = 'Complete FYERS login in the new tab, then click Connect.';
+    }
+    return;
+  }
+
+  fyersLoginConfirmBtn.disabled = true;
+  if (fyersLoginConfirmMsg) {
+    fyersLoginConfirmMsg.className = 'status-banner connecting';
+    fyersLoginConfirmMsg.textContent = 'Checking FYERS session...';
+  }
+  try {
+    const data = await fetchBrintoFyersSession();
+    if (data?.authenticated && data?.accessToken) {
+      const auth = buildFyersAuth(data.appId || '', data.accessToken);
+      if (fyersAppIdEl && data.appId) fyersAppIdEl.value = data.appId;
+      if (fyersTokenEl) fyersTokenEl.value = data.accessToken;
+      state.envConfigured = true;
+      state.envAuth = auth;
+      state.auth = auth;
+      state.feedSource = 'fyers';
+      localStorage.setItem('tv_feed_source', 'fyers');
+      updateTradePillUI();
+      closeFyersLoginConfirmModal();
+      startFyersConnection({ auth, symbol: state.symbol });
+      showToast({
+        title: 'FYERS Chart Connected',
+        message: `Chart feed active (${data.appId || 'FYERS'})`,
+        type: 'success',
+        duration: 3000,
+      });
+      return;
+    }
+    if (fyersLoginConfirmMsg) {
+      fyersLoginConfirmMsg.className = 'status-banner error';
+      fyersLoginConfirmMsg.textContent =
+        data?.error || 'FYERS session not active yet. Complete login in the new tab and click Connect.';
+    }
+  } catch (err) {
+    if (fyersLoginConfirmMsg) {
+      fyersLoginConfirmMsg.className = 'status-banner error';
+      fyersLoginConfirmMsg.textContent = err?.message || 'Failed to verify FYERS session.';
+    }
+  } finally {
+    fyersLoginConfirmBtn.disabled = false;
   }
 });
 
@@ -5518,6 +5588,10 @@ kotakTotpForm?.addEventListener('submit', async (e) => {
     const cleanBase = String(sess.baseUrl || 'https://cis.kotaksecurities.com')
       .trim()
       .replace(/\/+$/, '');
+
+    if (data.NEO_MARKET_TOKEN) {
+      kotakState.marketToken = String(data.NEO_MARKET_TOKEN).trim();
+    }
 
     closeKotakTotpModal();
     if (pendingKotakTotpTarget === 'orders') {

@@ -81,7 +81,7 @@
       <header class="topbar">
         <div class="topbar-group">
           <button type="button" class="symbol-pill" id="symbol-pill-btn" title="Search FYERS Symbol">
-            <span id="symbol-pill-label" class="symbol-pill-label">CRUDEOIL27JANFUT</span>
+            <span id="symbol-pill-label" class="symbol-pill-label">NIFTY50-INDEX</span>
           </button>
 
           <button type="button" class="circle-plus-btn" id="quick-symbol-btn" title="Search Symbol" aria-label="Search Symbol">
@@ -241,7 +241,7 @@
           <main class="chart-stage">
             <div class="chart-hud">
               <div id="ohlc-legend" class="ohlc-legend">
-                <span id="legend-symbol" class="legend-symbol">MCX:CRUDEOIL27JANFUT · 15m · FYERS</span>
+                <span id="legend-symbol" class="legend-symbol">NSE:NIFTY50-INDEX · 15m · FYERS</span>
                 <span class="legend-item">O<strong id="legend-o">--</strong></span>
                 <span class="legend-item">H<strong id="legend-h">--</strong></span>
                 <span class="legend-item">L<strong id="legend-l">--</strong></span>
@@ -1250,7 +1250,7 @@
 
           <div class="field-row">
             <label for="fyers-symbol">Symbol</label>
-            <input id="fyers-symbol" type="text" class="input-control" value="MCX:CRUDEOIL27JANFUT" />
+            <input id="fyers-symbol" type="text" class="input-control" value="NSE:NIFTY50-INDEX" />
           </div>
 
           <p id="fyers-status-msg" class="status-banner neutral">Disconnected · Set FYERS_TOKEN in .env or enter above</p>
@@ -1295,18 +1295,27 @@
 
     <!-- FYERS Login Confirmation Modal -->
     <div id="fyers-login-confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="fyers-login-confirm-title">
-      <div class="modal-card" style="max-width: 400px;">
-        <div class="modal-header">
-          <h2 id="fyers-login-confirm-title">FYERS Login Required</h2>
+      <div class="modal-card fyers-login-card">
+        <div class="fyers-login-accent-bar"></div>
+        <div class="modal-header fyers-login-header">
+          <div class="fyers-login-brand">
+            <div class="fyers-login-logo-wrap">
+              <img src="https://static.tradingview.com/static/bundles/fyers.3815636937428eb291a0.svg" alt="FYERS" />
+            </div>
+            <div>
+              <h2 id="fyers-login-confirm-title">FYERS</h2>
+              <p class="fyers-login-subtitle">Session authentication required</p>
+            </div>
+          </div>
           <button type="button" class="icon-close" id="fyers-login-confirm-close" aria-label="Close">✕</button>
         </div>
-        <div class="modal-body">
-          <p style="margin: 0; font-size: 13px; color: var(--text-muted); line-height: 1.5;">
-            Your FYERS session is not authenticated or has expired. Open the FYERS login page in a new tab?
+        <div class="modal-body fyers-login-body">
+          <p id="fyers-login-confirm-msg" class="status-banner neutral" style="margin: 0; line-height: 1.5;">
+            No active FYERS session found for this appId. Open FYERS login in a new tab to authenticate?
           </p>
           <div class="modal-actions">
             <button type="button" class="action-btn" id="fyers-login-cancel-btn">Cancel</button>
-            <button type="button" class="primary-btn" id="fyers-login-confirm-btn">Open FYERS Login</button>
+            <button type="button" class="primary-btn fyers-login-submit-btn" id="fyers-login-confirm-btn">Open FYERS Login</button>
           </div>
         </div>
       </div>
