@@ -30,12 +30,7 @@ import {
 } from "./delta-exchange-prod/routes.js";
 import { renderLoginPage } from "./login-page.js";
 import { renderBharatiOrdersPage } from "./kotak-neo/bharati-orders-page.js";
-import { FyersClient } from "./fyers/client.js";
-import { renderFyersPage } from "./fyers/login-page.js";
-import {
-  registerFyersRoutes,
-  type FyersRouteClient,
-} from "./fyers/routes.js";
+import { registerFyersRoutes, type FyersRoutesOptions } from "./fyers/routes.js";
 import { SahiClient } from "./sahi/client.js";
 import { registerSahiRoutes, type SahiRouteClient } from "./sahi/routes.js";
 import {
@@ -50,9 +45,7 @@ interface AppOptions {
   paytmMoneyClient?: PaytmMoneyRouteClient;
   deltaExchangeDemoClient?: DeltaExchangeDemoRouteClient;
   deltaExchangeProdClient?: DeltaExchangeProdRouteClient;
-  fyersClient?: FyersRouteClient;
-  fyersTvHistoricalClient?: FyersRouteClient;
-  pfyersClient?: FyersRouteClient;
+  fyersClientFactory?: FyersRoutesOptions["clientFactory"];
   sahiClient?: SahiRouteClient;
   optionChainCsvLoader?: () => Promise<string>;
   runtimeStatusFetch?: typeof fetch;
@@ -65,9 +58,7 @@ export function buildApp({
   paytmMoneyClient,
   deltaExchangeDemoClient,
   deltaExchangeProdClient,
-  fyersClient,
-  fyersTvHistoricalClient,
-  pfyersClient,
+  fyersClientFactory,
   sahiClient,
   optionChainCsvLoader,
   runtimeStatusFetch = fetch,
@@ -150,16 +141,6 @@ export function buildApp({
     deltaExchangeProdClient ??
     (config.deltaProd ? new DeltaExchangeProdClient(config.deltaProd) : undefined);
 
-  const configuredFyersClient =
-    fyersClient ?? (config.fyers ? new FyersClient(config.fyers) : undefined);
-  const configuredFyersTvHistoricalClient =
-    fyersTvHistoricalClient ??
-    (config.fyersTvHistorical ? new FyersClient(config.fyersTvHistorical) : undefined);
-  const configuredPFyersClient =
-    pfyersClient ??
-    (config.pfyers
-      ? new FyersClient({ ...config.pfyers, tokenRequestAppId: true })
-      : undefined);
   const configuredSahiClient =
     sahiClient ?? (config.sahi ? new SahiClient(config.sahi) : undefined);
 
@@ -197,46 +178,6 @@ export function buildApp({
       .header("Cache-Control", "no-store")
       .type("text/html; charset=utf-8")
       .send(renderRuntimeStatusPage());
-  });
-
-  app.get("/fyers", async (_request, reply) => {
-    return reply
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .type("text/html; charset=utf-8")
-      .send(renderFyersPage());
-  });
-
-  app.get("/fyers/tv-historical", async (_request, reply) => {
-    return reply
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .type("text/html; charset=utf-8")
-      .send(
-        renderFyersPage({
-          apiBasePath: "/api/fyers/tv-historical/auth",
-          pagePath: "/fyers/tv-historical",
-          heading: "Fyers · TV Historical Data",
-          description:
-            "Connect the separate Fyers account used for TV Historical Data. The app secret remains server-side; this browser session displays its access token.",
-        }),
-      );
-  });
-
-  app.get("/pfyers", async (_request, reply) => {
-    return reply
-      .header("Cache-Control", "no-store")
-      .header("Referrer-Policy", "no-referrer")
-      .type("text/html; charset=utf-8")
-      .send(
-        renderFyersPage({
-          apiBasePath: "/api/pfyers/auth",
-          pagePath: "/pfyers",
-          heading: "PFyers login",
-          description:
-            "Connect the separate PFyers account. The app secret remains server-side; this browser session displays its access token.",
-        }),
-      );
   });
 
   app.register(async (api) => {
@@ -312,27 +253,8 @@ export function buildApp({
     }
     registerPaytmMoneyRoutes(api, { config, paytmMoneyClient: paytmClient });
     registerFyersRoutes(api, {
-      ...(config.fyers ? { config: config.fyers } : {}),
-      ...(configuredFyersClient ? { client: configuredFyersClient } : {}),
-    });
-    registerFyersRoutes(api, {
-      ...(config.fyersTvHistorical ? { config: config.fyersTvHistorical } : {}),
-      ...(configuredFyersTvHistoricalClient
-        ? { client: configuredFyersTvHistoricalClient }
-        : {}),
-      routeBase: "/api/fyers/tv-historical/auth",
-      pagePath: "/fyers/tv-historical",
-      cookiePrefix: "fyers_tv_historical",
-      swaggerTag: "Fyers TV Historical Data",
-      includeAppIdInSession: true,
-    });
-    registerFyersRoutes(api, {
-      ...(config.pfyers ? { config: config.pfyers } : {}),
-      ...(configuredPFyersClient ? { client: configuredPFyersClient } : {}),
-      routeBase: "/api/pfyers/auth",
-      pagePath: "/pfyers",
-      cookiePrefix: "pfyers",
-      swaggerTag: "PFyers",
+      apiKey: config.apiKey,
+      ...(fyersClientFactory ? { clientFactory: fyersClientFactory } : {}),
     });
     registerSahiRoutes(api, {
       config,

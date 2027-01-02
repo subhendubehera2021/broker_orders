@@ -9,7 +9,7 @@ export interface FyersClientOptions {
   secretKey: string;
   redirectUri: string;
   requestTimeoutMs?: number;
-  tokenRequestAppId?: boolean;
+  tokenRequestField?: "appId" | "appIdHash";
 }
 
 export class FyersError extends Error {
@@ -64,7 +64,7 @@ export class FyersClient {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           grant_type: "authorization_code",
-          ...(this.options.tokenRequestAppId
+          ...(this.options.tokenRequestField === "appId"
             ? { appId: this.options.appId }
             : {
                 appIdHash: createHash("sha256")

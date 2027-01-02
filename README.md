@@ -57,35 +57,33 @@ The Kotak Neo login screen is available at [http://127.0.0.1:3000/](http://127.0
 It pre-fills the mobile number and UCC from local server settings. The MPIN
 stays server-side; only the current TOTP is submitted by the browser.
 
-For Fyers OAuth, configure `FYERS_APP_ID`, `FYERS_SECRET_KEY`, and
-`FYERS_REDIRECT_URI` in `.env`, then register that exact HTTPS redirect URI in
-the Fyers developer console. Open `/fyers` to sign in. The authorization code
-is exchanged on the server; the access token is shown in the browser that
-completed login and can be copied there. It is held in memory and cleared when
-that browser session is disconnected or the service restarts. Open `/fyers`
-using the same public HTTPS host configured in the callback URL.
+Fyers, TV Historical Data, and PFyers use one generic API flow. Register
+`https://trade.brinto.in/api/fyers/auth/callback` as the redirect URL in each
+Fyers app. For each account, send its app ID, app secret, redirect URI, and
+token request field in the login request body. Use `appIdHash` for standard
+Fyers apps and `appId` for PFyers. The secret is accepted only in the HTTPS
+request body; do not put it in a URL or log it.
 
-For a separate Fyers app/account dedicated to TV Historical Data, set
-`FYERS_TV_HISTORICAL_APP_ID` and `FYERS_TV_HISTORICAL_SECRET_KEY`. Register
-`https://trade.brinto.in/api/fyers/tv-historical/auth/callback` as the redirect
-URL in that Fyers app, then set the exact same value in
-`FYERS_TV_HISTORICAL_REDIRECT_URI`. This assumes the API is served at
-`https://trade.brinto.in`; if the API uses a different public host, use that
-host with the same callback path. Start login from `/fyers/tv-historical`.
-Its token session is separate from `/fyers` and is in-memory, so it ends on
-logout or service restart. The four login/callback/session/logout endpoints
-are listed in Swagger under **Fyers TV Historical Data**. Its authenticated
-`GET /api/fyers/tv-historical/auth/session` response includes `appId` and
-`accessToken`.
+The authorization code is associated with its app using the OAuth state. Active
+tokens are held in memory for 24 hours or until logout/restart. Retrieve a
+token from any browser with the app ID and this service's `x-api-key`. Swagger
+lists the shared login, callback, session-details, and logout endpoints under
+**Fyers**.
 
-For the separate PFyers login/session, set `PFYERS_APP_ID`,
-`PFYERS_SECRET_KEY`, and `PFYERS_REDIRECT_URI`. Register
-`https://trade.brinto.in/api/pfyers/auth/callback` in that Fyers app and set the
-same redirect URI in the environment. Open `/pfyers` to log in. PFyers keeps a
-separate in-memory browser session and its token exchange sends `appId` instead
-of `appIdHash`; the existing Fyers and TV Historical Data exchanges continue
-using `appIdHash`. Its login, callback, session, and logout endpoints are in
-Swagger under **PFyers**.
+Example login request body for a standard Fyers app:
+
+```json
+{
+  "appId": "YOUR_APP_ID",
+  "secretKey": "YOUR_APP_SECRET",
+  "redirectUri": "https://trade.brinto.in/api/fyers/auth/callback",
+  "tokenRequestField": "appIdHash"
+}
+```
+
+Use `"tokenRequestField":"appId"` for PFyers. After completing Fyers consent,
+retrieve its token with
+`GET /api/fyers/auth/session-details?appId=YOUR_APP_ID` and the same `x-api-key`.
 
 To enable Sahi, configure `SAHI_KEY_ID` and `SAHI_SECRET` in `.env` from the
 Sahi API dashboard. The service uses Sahi's REST API directly (no SDK). For a
@@ -173,15 +171,15 @@ valid segment, symbol, product, and order-type combinations.
   server-side mobile number, UCC, and MPIN to complete authentication.
 - `GET /api/auth/session` — check whether this process has an authenticated
   session. Broker tokens are never returned.
-- `GET /fyers` — start Fyers OAuth and display the resulting access token in the
-  browser session that completed login.
-- `GET /api/fyers/auth/login` — create a short-lived Fyers authorization URL
-  and OAuth state.
-- `GET /api/fyers/auth/callback` — validate the OAuth state and exchange the
-  Fyers authorization code for an access token.
-- `GET /api/fyers/auth/session` — return the access token to the browser
-  session established by the Fyers callback.
-- `POST /api/fyers/auth/logout` — clear that browser's in-memory Fyers token.
+- `POST /api/fyers/auth/login` — create a Fyers authorization URL. Requires
+  `x-api-key` and JSON fields `appId`, `secretKey`, `redirectUri`, and
+  `tokenRequestField` (`appIdHash` or `appId`).
+- `GET /api/fyers/auth/callback` — shared OAuth callback. Fyers supplies
+  `auth_code` and `state` in the query.
+- `GET /api/fyers/auth/session-details?appId=...` — retrieve that app's active
+  access token from any browser. Requires `x-api-key`.
+- `POST /api/fyers/auth/logout` — clear the active token for a JSON `appId`.
+  Requires `x-api-key`.
 - `GET /api/market/nifty/stream` — stream live NIFTY 50 index prices from the
   Kotak Neo market-data feed, relayed as Server-Sent Events. Broker WebSocket
   streams are currently disabled, so live prices are unavailable.

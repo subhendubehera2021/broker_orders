@@ -47,24 +47,6 @@ export interface AppConfig {
     apiSecretKey: string;
     requestTimeoutMs: number;
   };
-  fyers?: {
-    appId: string;
-    secretKey: string;
-    redirectUri: string;
-    requestTimeoutMs: number;
-  };
-  fyersTvHistorical?: {
-    appId: string;
-    secretKey: string;
-    redirectUri: string;
-    requestTimeoutMs: number;
-  };
-  pfyers?: {
-    appId: string;
-    secretKey: string;
-    redirectUri: string;
-    requestTimeoutMs: number;
-  };
   sahi?: {
     keyId: string;
     secret: string;
@@ -180,100 +162,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (Boolean(deltaProdApiKey) !== Boolean(deltaProdApiSecret)) {
     throw new Error("DELTA_PROD_API_KEY and DELTA_PROD_API_SECRET must be configured together");
   }
-  const fyersAppId = env.FYERS_APP_ID?.trim() || undefined;
-  const fyersSecretKey = env.FYERS_SECRET_KEY?.trim() || undefined;
-  const fyersRedirectUri = env.FYERS_REDIRECT_URI?.trim() || undefined;
-  const fyersConfigSupplied = [fyersAppId, fyersSecretKey, fyersRedirectUri].some(Boolean);
-  if (fyersConfigSupplied && !(fyersAppId && fyersSecretKey && fyersRedirectUri)) {
-    throw new Error(
-      "FYERS_APP_ID, FYERS_SECRET_KEY, and FYERS_REDIRECT_URI must be configured together",
-    );
-  }
   const sahiKeyId = env.SAHI_KEY_ID?.trim() || undefined;
   const sahiSecret = env.SAHI_SECRET?.trim() || undefined;
   if (Boolean(sahiKeyId) !== Boolean(sahiSecret)) {
     throw new Error("SAHI_KEY_ID and SAHI_SECRET must be configured together");
-  }
-  if (fyersRedirectUri) {
-    let parsedRedirectUri: URL;
-    try {
-      parsedRedirectUri = new URL(fyersRedirectUri);
-    } catch {
-      throw new Error("FYERS_REDIRECT_URI must be a valid HTTPS URL");
-    }
-    if (
-      parsedRedirectUri.protocol !== "https:" ||
-      parsedRedirectUri.username ||
-      parsedRedirectUri.password ||
-      parsedRedirectUri.hash
-    ) {
-      throw new Error(
-        "FYERS_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
-      );
-    }
-  }
-  const fyersTvHistoricalAppId = env.FYERS_TV_HISTORICAL_APP_ID?.trim() || undefined;
-  const fyersTvHistoricalSecretKey =
-    env.FYERS_TV_HISTORICAL_SECRET_KEY?.trim() || undefined;
-  const fyersTvHistoricalRedirectUri =
-    env.FYERS_TV_HISTORICAL_REDIRECT_URI?.trim() || undefined;
-  const fyersTvHistoricalConfigSupplied = [
-    fyersTvHistoricalAppId,
-    fyersTvHistoricalSecretKey,
-    fyersTvHistoricalRedirectUri,
-  ].some(Boolean);
-  if (
-    fyersTvHistoricalConfigSupplied &&
-    !(fyersTvHistoricalAppId && fyersTvHistoricalSecretKey && fyersTvHistoricalRedirectUri)
-  ) {
-    throw new Error(
-      "FYERS_TV_HISTORICAL_APP_ID, FYERS_TV_HISTORICAL_SECRET_KEY, and FYERS_TV_HISTORICAL_REDIRECT_URI must be configured together",
-    );
-  }
-  if (fyersTvHistoricalRedirectUri) {
-    let parsedRedirectUri: URL;
-    try {
-      parsedRedirectUri = new URL(fyersTvHistoricalRedirectUri);
-    } catch {
-      throw new Error("FYERS_TV_HISTORICAL_REDIRECT_URI must be a valid HTTPS URL");
-    }
-    if (
-      parsedRedirectUri.protocol !== "https:" ||
-      parsedRedirectUri.username ||
-      parsedRedirectUri.password ||
-      parsedRedirectUri.hash
-    ) {
-      throw new Error(
-        "FYERS_TV_HISTORICAL_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
-      );
-    }
-  }
-  const pfyersAppId = env.PFYERS_APP_ID?.trim() || undefined;
-  const pfyersSecretKey = env.PFYERS_SECRET_KEY?.trim() || undefined;
-  const pfyersRedirectUri = env.PFYERS_REDIRECT_URI?.trim() || undefined;
-  const pfyersConfigSupplied = [pfyersAppId, pfyersSecretKey, pfyersRedirectUri].some(Boolean);
-  if (pfyersConfigSupplied && !(pfyersAppId && pfyersSecretKey && pfyersRedirectUri)) {
-    throw new Error(
-      "PFYERS_APP_ID, PFYERS_SECRET_KEY, and PFYERS_REDIRECT_URI must be configured together",
-    );
-  }
-  if (pfyersRedirectUri) {
-    let parsedRedirectUri: URL;
-    try {
-      parsedRedirectUri = new URL(pfyersRedirectUri);
-    } catch {
-      throw new Error("PFYERS_REDIRECT_URI must be a valid HTTPS URL");
-    }
-    if (
-      parsedRedirectUri.protocol !== "https:" ||
-      parsedRedirectUri.username ||
-      parsedRedirectUri.password ||
-      parsedRedirectUri.hash
-    ) {
-      throw new Error(
-        "PFYERS_REDIRECT_URI must be a valid HTTPS URL without credentials or fragment",
-      );
-    }
   }
 
   return {
@@ -335,38 +227,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
           paytmMoney: {
             apiKey: paytmMoneyApiKey,
             apiSecretKey: paytmMoneyApiSecretKey,
-            requestTimeoutMs,
-          },
-        }
-      : {}),
-    ...(fyersAppId && fyersSecretKey && fyersRedirectUri
-      ? {
-          fyers: {
-            appId: fyersAppId,
-            secretKey: fyersSecretKey,
-            redirectUri: fyersRedirectUri,
-            requestTimeoutMs,
-          },
-        }
-      : {}),
-    ...(fyersTvHistoricalAppId &&
-    fyersTvHistoricalSecretKey &&
-    fyersTvHistoricalRedirectUri
-      ? {
-          fyersTvHistorical: {
-            appId: fyersTvHistoricalAppId,
-            secretKey: fyersTvHistoricalSecretKey,
-            redirectUri: fyersTvHistoricalRedirectUri,
-            requestTimeoutMs,
-          },
-        }
-      : {}),
-    ...(pfyersAppId && pfyersSecretKey && pfyersRedirectUri
-      ? {
-          pfyers: {
-            appId: pfyersAppId,
-            secretKey: pfyersSecretKey,
-            redirectUri: pfyersRedirectUri,
             requestTimeoutMs,
           },
         }

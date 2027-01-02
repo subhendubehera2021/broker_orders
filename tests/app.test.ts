@@ -220,22 +220,20 @@ describe("app routes", () => {
     });
     assert.ok(openapi.paths["/api/paytm-money/auth/login"]);
     assert.ok(openapi.paths["/api/paytm-money/auth/callback"]);
-    assert.ok(openapi.paths["/api/fyers/auth/login"]);
-    assert.ok(openapi.paths["/api/fyers/auth/callback"]);
-    assert.ok(openapi.paths["/api/fyers/auth/session"]);
-    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/login"]);
-    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/callback"]);
-    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/session"]);
-    assert.ok(openapi.paths["/api/fyers/tv-historical/auth/logout"]);
+    assert.ok(openapi.paths["/api/fyers/auth/login"].post);
+    assert.ok(openapi.paths["/api/fyers/auth/callback"].get);
+    assert.ok(openapi.paths["/api/fyers/auth/session-details"].get);
+    assert.ok(openapi.paths["/api/fyers/auth/logout"].post);
+    assert.equal(openapi.paths["/api/fyers/tv-historical/auth/login"], undefined);
+    assert.equal(openapi.paths["/api/pfyers/auth/login"], undefined);
     assert.deepEqual(
-      openapi.paths["/api/fyers/tv-historical/auth/session"].get.responses["200"]
-        .content["application/json"].schema.properties.appId,
-      { type: "string" },
+      openapi.paths["/api/fyers/auth/login"].post.security,
+      [{ AppApiKey: [] }],
     );
-    assert.ok(openapi.paths["/api/pfyers/auth/login"]);
-    assert.ok(openapi.paths["/api/pfyers/auth/callback"]);
-    assert.ok(openapi.paths["/api/pfyers/auth/session"]);
-    assert.ok(openapi.paths["/api/pfyers/auth/logout"]);
+    assert.deepEqual(
+      openapi.paths["/api/fyers/auth/session-details"].get.security,
+      [{ AppApiKey: [] }],
+    );
     assert.ok(openapi.paths["/api/paytm-money/user-details"]);
     assert.ok(openapi.paths["/api/paytm-money/orders"]);
     assert.ok(openapi.paths["/api/paytm-money/orders/regular"]);

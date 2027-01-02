@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyInstance, FastifyRequest } from "fastify";
-import { errorResponseSchema } from "../http-utils.js";
-import { FyersError } from "./client.js";
+import type { FastifyInstance } from "fastify";
+import { errorResponseSchema, validateApiKey } from "../http-utils.js";
+import { FyersClient, FyersError, type FyersClientOptions } from "./client.js";
 
+const CALLBACK_PATH = "/api/fyers/auth/callback";
 const STATE_TTL_MS = 5 * 60 * 1000;
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface FyersLoginBody {
+  appId: string;
+  secretKey: string;
+  redirectUri: string;
+  tokenRequestField: "appId" | "appIdHash";
+}
 
 interface FyersCallbackQuery {
   auth_code?: string;
@@ -16,79 +24,114 @@ export interface FyersRouteClient {
   generateAccessToken(authCode: string): Promise<string>;
 }
 
-interface FyersRouteConfig {
-  appId: string;
-  secretKey: string;
-  redirectUri: string;
-}
-
 export interface FyersRoutesOptions {
-  config?: FyersRouteConfig;
-  client?: FyersRouteClient;
-  routeBase?: string;
-  pagePath?: string;
-  cookiePrefix?: string;
-  swaggerTag?: string;
-  includeAppIdInSession?: boolean;
+  apiKey: string;
+  clientFactory?: (options: FyersClientOptions) => FyersRouteClient;
 }
 
 export function registerFyersRoutes(
   api: FastifyInstance,
-  {
-    config,
-    client,
-    routeBase = "/api/fyers/auth",
-    pagePath = "/fyers",
-    cookiePrefix = "fyers",
-    swaggerTag = "Fyers",
-    includeAppIdInSession = false,
-  }: FyersRoutesOptions,
+  { apiKey, clientFactory = (options) => new FyersClient(options) }: FyersRoutesOptions,
 ): void {
-  const loginStates = new Map<string, number>();
+  const loginStates = new Map<
+    string,
+    { client: FyersRouteClient; appId: string; expiresAt: number }
+  >();
   const sessions = new Map<string, { accessToken: string; expiresAt: number }>();
-  const stateCookie = `${cookiePrefix}_oauth_state`;
-  const sessionCookie = `${cookiePrefix}_ui_session`;
-  const cookiePath = `${routeBase.replace(/\/auth$/, "")}/`;
 
-  api.get(
-    `${routeBase}/login`,
+  api.post<{ Body: FyersLoginBody }>(
+    "/api/fyers/auth/login",
     {
       schema: {
-        tags: [swaggerTag],
-        summary: "Start Fyers login",
+        tags: ["Fyers"],
+        summary: "Start Fyers login for any configured app",
+        description:
+          "Creates an authorization URL for the supplied Fyers app. Requires this app's x-api-key. The secret is accepted only in the HTTPS request body and is never returned or logged.",
+        headers: {
+          type: "object",
+          properties: { "x-api-key": { type: "string" } },
+        },
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["appId", "secretKey", "redirectUri", "tokenRequestField"],
+          additionalProperties: false,
+          properties: {
+            appId: { type: "string", minLength: 1, maxLength: 256 },
+            secretKey: { type: "string", minLength: 1, maxLength: 512 },
+            redirectUri: {
+              type: "string",
+              format: "uri",
+              maxLength: 2048,
+              description: `Must be HTTPS and use the shared callback path ${CALLBACK_PATH}.`,
+            },
+            tokenRequestField: {
+              type: "string",
+              enum: ["appIdHash", "appId"],
+              description:
+                "Use appIdHash for standard Fyers apps and appId for PFyers.",
+            },
+          },
+        },
         response: {
           200: {
             type: "object",
-            required: ["loginUrl"],
-            properties: { loginUrl: { type: "string", format: "uri" } },
+            required: ["loginUrl", "state", "appId"],
+            properties: {
+              loginUrl: { type: "string", format: "uri" },
+              state: { type: "string" },
+              appId: { type: "string" },
+            },
           },
-          503: errorResponseSchema,
+          400: errorResponseSchema,
+          401: errorResponseSchema,
         },
       },
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-      if (!client || !config) {
-        return reply.code(503).send({ error: "Fyers API credentials are not configured" });
+      if (!hasValidApiKey(request.headers["x-api-key"], apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
       }
 
-      const state = randomUUID();
-      const now = Date.now();
-      for (const [value, expiresAt] of loginStates) {
-        if (expiresAt <= now) loginStates.delete(value);
+      const appId = request.body.appId.trim();
+      const secretKey = request.body.secretKey.trim();
+      const redirectUri = request.body.redirectUri.trim();
+      if (!appId || !secretKey || !isValidCallbackUri(redirectUri)) {
+        return reply.code(400).send({
+          error: `appId and secretKey are required, and redirectUri must be an HTTPS URL ending in ${CALLBACK_PATH}`,
+        });
       }
-      loginStates.set(state, now + STATE_TTL_MS);
-      reply.header("Set-Cookie", cookieHeader(stateCookie, state, STATE_TTL_MS, cookiePath));
-      return { loginUrl: client.createLoginUrl(state).toString() };
+
+      const now = Date.now();
+      for (const [state, context] of loginStates) {
+        if (context.expiresAt <= now) loginStates.delete(state);
+      }
+
+      const client = clientFactory({
+        appId,
+        secretKey,
+        redirectUri,
+        tokenRequestField: request.body.tokenRequestField,
+      });
+      const state = randomUUID();
+      loginStates.set(state, { client, appId, expiresAt: now + STATE_TTL_MS });
+      return {
+        loginUrl: client.createLoginUrl(state).toString(),
+        state,
+        appId,
+      };
     },
   );
 
   api.get<{ Querystring: FyersCallbackQuery }>(
-    `${routeBase}/callback`,
+    "/api/fyers/auth/callback",
     {
       schema: {
-        tags: [swaggerTag],
-        summary: "Complete Fyers login",
+        tags: ["Fyers"],
+        summary: "Complete a Fyers login",
+        description:
+          "Shared OAuth callback for all Fyers apps. The state maps the callback to the app credentials supplied to the login endpoint.",
         querystring: {
           type: "object",
           properties: {
@@ -97,143 +140,179 @@ export function registerFyersRoutes(
           },
           additionalProperties: true,
         },
+        response: {
+          200: {
+            type: "object",
+            required: ["authenticated", "appId"],
+            properties: {
+              authenticated: { type: "boolean", const: true },
+              appId: { type: "string" },
+            },
+          },
+          400: errorResponseSchema,
+          401: errorResponseSchema,
+          502: errorResponseSchema,
+          504: errorResponseSchema,
+        },
       },
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-      const state = request.query.state;
-      const stateExpiry = state ? loginStates.get(state) : undefined;
-      const requestStateCookie = getCookie(request, stateCookie);
-      if (
-        !client ||
-        !config ||
-        !state ||
-        !request.query.auth_code ||
-        requestStateCookie !== state ||
-        !stateExpiry ||
-        stateExpiry <= Date.now()
-      ) {
-        if (state) loginStates.delete(state);
-        clearCookie(reply, stateCookie, cookiePath);
-        return reply.redirect(`${pagePath}?login=failed`);
+      const { state, auth_code: authCode } = request.query;
+      if (!state) {
+        return reply.code(400).send({ error: "Fyers login state is missing, expired, or invalid" });
+      }
+      const context = loginStates.get(state);
+      if (!context || context.expiresAt <= Date.now()) {
+        loginStates.delete(state);
+        return reply.code(400).send({ error: "Fyers login state is missing, expired, or invalid" });
+      }
+      loginStates.delete(state);
+      if (!authCode?.trim()) {
+        return reply.code(400).send({ error: "Fyers authorization code is missing" });
       }
 
-      loginStates.delete(state);
-      clearCookie(reply, stateCookie, cookiePath);
       try {
-        const accessToken = await client.generateAccessToken(request.query.auth_code);
-        const sessionId = randomUUID();
-        sessions.set(sessionId, { accessToken, expiresAt: Date.now() + SESSION_TTL_MS });
-        reply.header(
-          "Set-Cookie",
-          [
-            expiredCookie(stateCookie, cookiePath),
-            cookieHeader(sessionCookie, sessionId, SESSION_TTL_MS, cookiePath),
-          ],
-        );
-        return reply.redirect(`${pagePath}?login=success`);
+        const accessToken = await context.client.generateAccessToken(authCode);
+        sessions.set(context.appId, {
+          accessToken,
+          expiresAt: Date.now() + SESSION_TTL_MS,
+        });
+        return { authenticated: true, appId: context.appId };
       } catch (error) {
         const statusCode = error instanceof FyersError ? error.statusCode : 502;
         request.log.error(
           { statusCode, errorName: error instanceof Error ? error.name : "UnknownError" },
           "Fyers authentication failed",
         );
-        return reply.redirect(`${pagePath}?login=failed`);
+        return reply.code(statusCode).send({
+          error: error instanceof FyersError ? error.message : "Fyers authentication failed",
+        });
       }
     },
   );
 
-  api.get(
-    `${routeBase}/session`,
+  api.get<{ Querystring: { appId: string } }>(
+    "/api/fyers/auth/session-details",
     {
       schema: {
-        tags: [swaggerTag],
-        summary: "Get the current browser's Fyers access token",
+        tags: ["Fyers"],
+        summary: "Get the active session for a Fyers app",
+        description:
+          "Returns the app ID and active access token for any browser. Requires this app's x-api-key; treat the response as highly sensitive.",
+        headers: {
+          type: "object",
+          properties: { "x-api-key": { type: "string" } },
+        },
+        security: [{ AppApiKey: [] }],
+        querystring: {
+          type: "object",
+          required: ["appId"],
+          properties: { appId: { type: "string", minLength: 1, maxLength: 256 } },
+        },
         response: {
           200: {
             type: "object",
-            required: ["authenticated"],
+            required: ["authenticated", "appId", "accessToken", "expiresAt"],
             properties: {
-              authenticated: { type: "boolean" },
+              authenticated: { type: "boolean", const: true },
+              appId: { type: "string" },
               accessToken: { type: "string" },
-              ...(includeAppIdInSession ? { appId: { type: "string" } } : {}),
+              expiresAt: { type: "string", format: "date-time" },
             },
           },
+          401: errorResponseSchema,
+          400: errorResponseSchema,
+          404: errorResponseSchema,
         },
       },
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
-      const sessionId = getCookie(request, sessionCookie);
-      const session = sessionId ? sessions.get(sessionId) : undefined;
+      if (!hasValidApiKey(request.headers["x-api-key"], apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      const appId = request.query.appId.trim();
+      if (!appId) {
+        return reply.code(400).send({ error: "appId is required" });
+      }
+      const session = sessions.get(appId);
       if (!session || session.expiresAt <= Date.now()) {
-        if (sessionId) sessions.delete(sessionId);
-        clearCookie(reply, sessionCookie, cookiePath);
-        return {
-          authenticated: false,
-          ...(includeAppIdInSession && config ? { appId: config.appId } : {}),
-        };
+        if (session) sessions.delete(appId);
+        return reply.code(404).send({ error: "No active Fyers session found for this appId" });
       }
       return {
         authenticated: true,
+        appId,
         accessToken: session.accessToken,
-        ...(includeAppIdInSession && config ? { appId: config.appId } : {}),
+        expiresAt: new Date(session.expiresAt).toISOString(),
       };
     },
   );
 
-  api.post(
-    `${routeBase}/logout`,
+  api.post<{ Body: { appId: string } }>(
+    "/api/fyers/auth/logout",
     {
       schema: {
-        tags: [swaggerTag],
-        summary: "Clear this browser's Fyers session",
+        tags: ["Fyers"],
+        summary: "Clear the active session for a Fyers app",
+        headers: {
+          type: "object",
+          properties: { "x-api-key": { type: "string" } },
+        },
+        security: [{ AppApiKey: [] }],
+        body: {
+          type: "object",
+          required: ["appId"],
+          additionalProperties: false,
+          properties: { appId: { type: "string", minLength: 1, maxLength: 256 } },
+        },
         response: {
           200: {
             type: "object",
-            required: ["authenticated"],
-            properties: { authenticated: { type: "boolean", const: false } },
+            required: ["authenticated", "appId"],
+            properties: {
+              authenticated: { type: "boolean", const: false },
+              appId: { type: "string" },
+            },
           },
+          401: errorResponseSchema,
+          400: errorResponseSchema,
         },
       },
     },
     async (request, reply) => {
       reply.header("Cache-Control", "no-store");
-      const sessionId = getCookie(request, sessionCookie);
-      if (sessionId) sessions.delete(sessionId);
-      clearCookie(reply, sessionCookie, cookiePath);
-      return { authenticated: false };
+      if (!hasValidApiKey(request.headers["x-api-key"], apiKey)) {
+        return reply.code(401).send({ error: "Invalid or missing x-api-key header" });
+      }
+      const appId = request.body.appId.trim();
+      if (!appId) {
+        return reply.code(400).send({ error: "appId is required" });
+      }
+      sessions.delete(appId);
+      return { authenticated: false, appId };
     },
   );
 }
 
-function getCookie(request: FastifyRequest, name: string): string | undefined {
-  const cookieHeader = request.headers.cookie;
-  if (!cookieHeader) return undefined;
-  for (const part of cookieHeader.split(";")) {
-    const [key, ...valueParts] = part.trim().split("=");
-    if (key === name) return valueParts.join("=");
+function hasValidApiKey(header: string | string[] | undefined, apiKey: string): boolean {
+  const providedKey = typeof header === "string" ? header.trim() : undefined;
+  return validateApiKey(providedKey, apiKey);
+}
+
+function isValidCallbackUri(value: string): boolean {
+  try {
+    const uri = new URL(value);
+    return (
+      uri.protocol === "https:" &&
+      !uri.username &&
+      !uri.password &&
+      !uri.search &&
+      !uri.hash &&
+      uri.pathname === CALLBACK_PATH
+    );
+  } catch {
+    return false;
   }
-  return undefined;
-}
-
-function cookieHeader(
-  name: string,
-  value: string,
-  maxAgeMs: number,
-  path: string,
-): string {
-  return `${name}=${value}; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
-}
-
-function expiredCookie(name: string, path: string): string {
-  return `${name}=; HttpOnly; Secure; SameSite=Lax; Path=${path}; Max-Age=0`;
-}
-
-function clearCookie(
-  reply: { header(name: string, value: string | string[]): unknown },
-  name: string,
-  path: string,
-): void {
-  reply.header("Set-Cookie", expiredCookie(name, path));
 }
